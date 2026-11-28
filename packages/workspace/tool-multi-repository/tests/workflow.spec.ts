@@ -582,6 +582,9 @@ describe('read-only multi-repository coordination', () => {
 
   it('coordinates two dirty repositories in one parent Session without exposing write tools', async () => {
     const f = await setup()
+    vi.spyOn(f.ctx.sandbox, 'confine').mockImplementation(async argv => ({
+      argv: [...argv], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+    }))
     const before = await Promise.all([f.alphaPath, f.betaPath, f.thirdPath].map(snapshotRepository))
     f.parent.followup(createUserMessage({
       content: [{ type: 'text', text: 'Compare the current source and instructions in Alpha and Beta.' }],
