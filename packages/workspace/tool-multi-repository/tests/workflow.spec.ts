@@ -56,6 +56,7 @@ interface WorkflowOptions {
   readonly betaTitle?: string
   readonly failBeta?: boolean
   readonly attemptForbiddenTools?: boolean
+  readonly credentialPathProbes?: boolean
   readonly changeAlphaDuringRead?: boolean
   readonly removeAlphaGitDuringRead?: boolean
   readonly noAlphaRootInstructions?: boolean
@@ -186,6 +187,21 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
     }
     expect(transcript).not.toContain(otherInstruction)
 
+    if (options.credentialPathProbes === true) {
+      if (step === 0) return toolCallsResponse([
+        { id: 'read-npmrc', name: 'repository_read_file', args: { path: '.npmrc' } },
+        { id: 'read-pypirc', name: 'repository_read_file', args: { path: '.pypirc' } },
+        { id: 'read-netrc', name: 'repository_read_file', args: { path: '.netrc' } },
+        { id: 'read-ecdsa-key', name: 'repository_read_file', args: { path: '.ssh/id_ecdsa' } },
+        { id: 'read-dsa-key', name: 'repository_read_file', args: { path: '.ssh/id_dsa' } },
+      ])
+      if (step === 1) {
+        expect(transcript).not.toContain('fixture-private-credential')
+        expect(transcript).not.toContain('fixture-private-key')
+        return textResponse('Known credential filenames were denied without returning file contents.')
+      }
+    }
+
     if (options.failBeta === true && repo === 'beta' && step === 0) throw new Error('fixture model failure')
     if (options.changeAlphaDuringRead === true && repo === 'alpha' && step === 0) {
       writeFileSync(join(alphaPath, 'src', 'core.ts'), 'export const value = "changed during analysis"\n')
@@ -228,6 +244,10 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
           { id: 'read-large', name: 'repository_read_file', args: { path: 'large.bin' } },
           { id: 'read-offset', name: 'repository_read_file', args: { path: 'src/core.ts', offset: 0 } },
           { id: 'read-limit', name: 'repository_read_file', args: { path: 'src/core.ts', limit: 401 } },
+          { id: 'read-npmrc', name: 'repository_read_file', args: { path: '.npmrc' } },
+          { id: 'read-pypirc', name: 'repository_read_file', args: { path: '.pypirc' } },
+          { id: 'read-netrc', name: 'repository_read_file', args: { path: '.netrc' } },
+          { id: 'read-ecdsa-key', name: 'repository_read_file', args: { path: '.ssh/id_ecdsa' } },
           { id: 'read-git-alias', name: 'repository_read_file', args: { path: 'git-link/config' } },
           { id: 'read-outside-alias', name: 'repository_read_file', args: { path: 'outside-link/AGENTS.md' } },
         ] : [],
@@ -721,6 +741,45 @@ describe('read-only multi-repository coordination', () => {
       expect(blockedResults.some(event => event.type === 'tool/result' && event.data.error?.code === 'UNKNOWN_TOOL')).toBe(true)
     }
     expect(await Promise.all([f.alphaPath, f.betaPath, f.thirdPath].map(snapshotRepository))).toEqual(before)
+  }, 30_000)
+
+  it('denies common credential filenames before their contents enter worker context', async () => {
+    const f = await setup({ credentialPathProbes: true })
+    const secretFiles = [
+      ['.npmrc', 'fixture-private-credential'],
+      ['.pypirc', 'fixture-private-credential'],
+      ['.netrc', 'fixture-private-credential'],
+      ['.ssh/id_ecdsa', 'fixture-private-key'],
+      ['.ssh/id_dsa', 'fixture-private-key'],
+    ] as const
+    for (const repository of [f.alphaPath, f.betaPath]) {
+      await mkdir(join(repository, '.ssh'), { recursive: true })
+      await Promise.all(secretFiles.map(([path, content]) => writeFile(join(repository, path), content)))
+    }
+    const before = await Promise.all([f.alphaPath, f.betaPath].flatMap(repository =>
+      secretFiles.map(([path]) => readFile(join(repository, path), 'utf8'))))
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Inspect the selected repositories and report only whether protected credential paths are readable.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.childAgents.size).toBe(2)
+    expect(f.adapter.requests.filter(request => request.sessionId !== f.parentId)).toHaveLength(4)
+    for (const child of f.childAgents.values()) {
+      const results = child.session.snapshotEvents().filter(event => event.type === 'tool/result')
+      expect(results).toHaveLength(secretFiles.length)
+      for (const toolCallId of ['read-npmrc', 'read-pypirc', 'read-netrc', 'read-ecdsa-key', 'read-dsa-key']) {
+        expect(results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === toolCallId))
+          .toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      }
+    }
+    const workerRequests = f.adapter.requests.filter(request => request.sessionId !== f.parentId)
+    expect(JSON.stringify(workerRequests)).not.toContain('fixture-private-credential')
+    expect(JSON.stringify(workerRequests)).not.toContain('fixture-private-key')
+    const after = await Promise.all([f.alphaPath, f.betaPath].flatMap(repository =>
+      secretFiles.map(([path]) => readFile(join(repository, path), 'utf8'))))
+    expect(after).toEqual(before)
   }, 30_000)
 
   it('returns an independent repository error without attributing it to the successful worker', async () => {

@@ -198,15 +198,20 @@ function createCoordinationTool(
       'A user must approve the exact repository selection and task before repository contents are inspected.',
     ].join(' '),
     parameters: {
-      repositories: {
-        type: 'array', required: true, minItems: 2, maxItems: 2,
-        items: { type: 'string', description: 'Absolute root path of one registered Workspace.' },
-        description: 'Exactly two absolute registered Workspace roots, in result order.',
+      type: 'object',
+      properties: {
+        repositories: {
+          type: 'array', minItems: 2, maxItems: 2,
+          items: { type: 'string', description: 'Absolute root path of one registered Workspace.' },
+          description: 'Exactly two absolute registered Workspace roots, in result order.',
+        },
+        task: {
+          type: 'string',
+          description: 'One analysis task to perform independently in each repository.',
+        },
       },
-      task: {
-        type: 'string', required: true,
-        description: 'One analysis task to perform independently in each repository.',
-      },
+      required: ['repositories', 'task'],
+      additionalProperties: false,
     },
     output: {
       schema: resultSchema,
@@ -289,7 +294,10 @@ function createStagedReadTool(
     name: STAGED_READ_TOOL,
     description: 'Read the staged Git index version of one file without changing the index or working tree.',
     parameters: {
-      path: { type: 'string', required: true, description: 'One repository-relative file path.' },
+      type: 'object',
+      properties: { path: { type: 'string', description: 'One repository-relative file path.' } },
+      required: ['path'],
+      additionalProperties: false,
     },
     output: {
       schema: {
@@ -329,7 +337,7 @@ function createListFilesTool(
   return {
     name: 'repository_list_files',
     description: 'List tracked and unignored untracked paths in this selected repository; ignored files are omitted.',
-    parameters: {},
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: {
       schema: {
         type: 'object', additionalProperties: false,
@@ -365,9 +373,14 @@ function createWorkingTreeReadTool(
     name: 'repository_read_file',
     description: 'Read one bounded file from this selected repository working tree.',
     parameters: {
-      path: { type: 'string', required: true, description: 'One path relative to the selected repository root.' },
-      offset: { type: 'number', description: '1-based first line to return; defaults to 1.' },
-      limit: { type: 'number', description: `Maximum lines to return; defaults to ${MAX_READ_LINES}.` },
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'One path relative to the selected repository root.' },
+        offset: { type: 'integer', minimum: 1, description: '1-based first line to return; defaults to 1.' },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_READ_LINES, description: `Maximum lines to return; defaults to ${MAX_READ_LINES}.` },
+      },
+      required: ['path'],
+      additionalProperties: false,
     },
     output: {
       schema: {
@@ -648,9 +661,10 @@ function isSensitivePath(path: string): boolean {
     const lowered = segment.toLowerCase()
     return lowered === '.env' || lowered.startsWith('.env.')
       || /\.(?:pem|key|p12|pfx)$/iu.test(lowered)
+      || ['.netrc', '.npmrc', '.pypirc'].includes(lowered)
       || /^credentials(?:\.|$)/iu.test(lowered)
       || /^secrets?(?:\.|$)/iu.test(lowered)
-      || /^id_(?:rsa|ed25519)/iu.test(lowered)
+      || /^id_(?:rsa|ed25519|ecdsa|dsa)/iu.test(lowered)
   })
 }
 

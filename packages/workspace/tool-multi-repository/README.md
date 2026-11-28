@@ -120,7 +120,7 @@ The schema remains a stable request prefix while the plugin registration is unch
 
 - **Exactly two roots** — one call accepts exactly two distinct registered local Git Workspaces.
 - **Live source** — workers read the current working tree and index over time, not an immutable snapshot. Concurrent edits can make findings stale; the returned state check is best-effort.
-- **Ignored and secret-like files** — ignored file contents are not automatically included. Secret-like paths and `.git` metadata are excluded from file reads.
+- **Ignored and secret-like files** — ignored file contents are not automatically included. File reads exclude `.git` metadata and paths matching known names such as `.env*`, `.npmrc`, `.pypirc`, `.netrc`, credential or secret names, common private-key extensions, and SSH `id_rsa`, `id_ed25519`, `id_ecdsa`, or `id_dsa` keys. This filename heuristic cannot detect arbitrary secret values stored under ordinary filenames.
 - **Path-based read containment** — the filesystem checks resolved paths inside each selected root, but its metadata does not detect hard-link aliases. A selected tree can contain an in-root hard link to data stored elsewhere, which DSH cannot identify as an external file.
 - **Windows OS confinement** — fixed Git inspection commands run as the host process because Windows ACL enforcement is partial. The child has no model-facing process tool, but Windows does not confine these internal Git reads at the process level. DSH file-read tools check containment within the selected root.
 - **No write workflow** — this capability does not create clones or modify source files, the index, or Git state. Write-capable coordination remains unavailable pending separate security qualification.
