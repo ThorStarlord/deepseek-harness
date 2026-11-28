@@ -267,6 +267,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
       expect(transcript).not.toContain('THIRD REPOSITORY CONTENT')
       if (options.unexpectedDecoderError === true && repo === 'alpha') {
         expect(transcript).toContain('read-unexpected-decoder')
+        expect(transcript).toContain('unexpected decoder fixture failure')
       }
       if (options.attemptForbiddenTools === true) {
         expect(transcript).toContain('git-link/config')
@@ -1035,6 +1036,8 @@ describe('read-only multi-repository coordination', () => {
       && event.data.message.toolCallId === 'read-unexpected-decoder')
     expect(result?.type).toBe('tool/result')
     if (result?.type !== 'tool/result') throw new Error('unexpected decoder tool result was not recorded')
+    expect(result.data.message.isError).toBe(true)
+    expect(JSON.stringify(result.data.message.content)).toContain('unexpected decoder fixture failure')
     expect(result.data.error?.code).not.toBe('FILE_NOT_TEXT')
   }, 30_000)
 
