@@ -178,6 +178,20 @@ describe('CI workflow', () => {
     }
   })
 
+  it.each([
+    ['Linux', '.github/workflows/ci.yml', 'node-24-coverage'],
+    ['Windows', '.github/workflows/ci-windows.yml', 'windows-coverage'],
+  ])('builds profile artifacts before %s coverage process tests', (_platform, file, jobName) => {
+    const job = workflowJob(loadWorkflow(file), jobName)
+    if (!Array.isArray(job.steps)) throw new TypeError('coverage job must define steps')
+    const steps = job.steps.filter(isRecord)
+    const artifacts = steps.findIndex(step => step.run === 'pnpm run build:artifacts')
+    const coverage = steps.findIndex(step => step.run === 'pnpm run check:ci:coverage')
+
+    expect(artifacts).toBeGreaterThanOrEqual(0)
+    expect(coverage).toBeGreaterThan(artifacts)
+  })
+
   it('selects PR artifact compilation inside the Python executable builder', () => {
     const job = workflowJob(loadWorkflow('.github/workflows/build-exe-for-python-sdk.yml'), 'build')
     if (!Array.isArray(job.steps)) throw new TypeError('Python runtime builder must define steps')
