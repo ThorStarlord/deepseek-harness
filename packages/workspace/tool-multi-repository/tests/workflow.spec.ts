@@ -192,6 +192,8 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
         { id: 'read-npmrc', name: 'repository_read_file', args: { path: '.npmrc' } },
         { id: 'read-pypirc', name: 'repository_read_file', args: { path: '.pypirc' } },
         { id: 'read-netrc', name: 'repository_read_file', args: { path: '.netrc' } },
+        { id: 'read-git-credentials', name: 'repository_read_file', args: { path: '.git-credentials' } },
+        { id: 'read-docker-config', name: 'repository_read_file', args: { path: '.docker/config.json' } },
         { id: 'read-ecdsa-key', name: 'repository_read_file', args: { path: '.ssh/id_ecdsa' } },
         { id: 'read-dsa-key', name: 'repository_read_file', args: { path: '.ssh/id_dsa' } },
       ])
@@ -746,14 +748,17 @@ describe('read-only multi-repository coordination', () => {
   it('denies common credential filenames before their contents enter worker context', async () => {
     const f = await setup({ credentialPathProbes: true })
     const secretFiles = [
+      ['.git-credentials', 'fixture-private-credential'],
       ['.npmrc', 'fixture-private-credential'],
       ['.pypirc', 'fixture-private-credential'],
       ['.netrc', 'fixture-private-credential'],
+      ['.docker/config.json', 'fixture-private-credential'],
       ['.ssh/id_ecdsa', 'fixture-private-key'],
       ['.ssh/id_dsa', 'fixture-private-key'],
     ] as const
     for (const repository of [f.alphaPath, f.betaPath]) {
       await mkdir(join(repository, '.ssh'), { recursive: true })
+      await mkdir(join(repository, '.docker'), { recursive: true })
       await Promise.all(secretFiles.map(([path, content]) => writeFile(join(repository, path), content)))
     }
     const before = await Promise.all([f.alphaPath, f.betaPath].flatMap(repository =>
@@ -769,7 +774,8 @@ describe('read-only multi-repository coordination', () => {
     for (const child of f.childAgents.values()) {
       const results = child.session.snapshotEvents().filter(event => event.type === 'tool/result')
       expect(results).toHaveLength(secretFiles.length)
-      for (const toolCallId of ['read-npmrc', 'read-pypirc', 'read-netrc', 'read-ecdsa-key', 'read-dsa-key']) {
+      for (const toolCallId of ['read-git-credentials', 'read-npmrc', 'read-pypirc', 'read-netrc',
+        'read-docker-config', 'read-ecdsa-key', 'read-dsa-key']) {
         expect(results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === toolCallId))
           .toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
       }

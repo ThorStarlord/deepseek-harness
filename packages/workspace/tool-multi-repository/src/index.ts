@@ -657,11 +657,13 @@ function displayPaths(paths: readonly string[]): string[] {
 
 function isSensitivePath(path: string): boolean {
   const normalized = normalizeGitPath(path)
-  return normalized.split('/').some((segment) => {
+  const segments = normalized.split('/')
+  return segments.some((segment, index) => {
     const lowered = segment.toLowerCase()
     return lowered === '.env' || lowered.startsWith('.env.')
       || /\.(?:pem|key|p12|pfx)$/iu.test(lowered)
-      || ['.netrc', '.npmrc', '.pypirc'].includes(lowered)
+      || ['.git-credentials', '.netrc', '.npmrc', '.pypirc'].includes(lowered)
+      || (lowered === 'config.json' && segments[index - 1]?.toLowerCase() === '.docker')
       || /^credentials(?:\.|$)/iu.test(lowered)
       || /^secrets?(?:\.|$)/iu.test(lowered)
       || /^id_(?:rsa|ed25519|ecdsa|dsa)/iu.test(lowered)
