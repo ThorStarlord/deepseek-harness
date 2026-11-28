@@ -89,8 +89,10 @@ it.skipIf(MODE === 'record')('replays repository listing and paged staged reads 
     traceStage('two child Sessions created')
     const workerCwds = children.map(session => scaffold.ctx.workingDirectory.get(session))
     expect(new Set(workerCwds)).toEqual(new Set(repositoryPaths))
-    const orderedChildren = children.toSorted((left, right) => left.header.createdAt - right.header.createdAt
-      || scaffold.ctx.workingDirectory.get(left).localeCompare(scaffold.ctx.workingDirectory.get(right)))
+    const repositoryOrder = new Map(repositoryPaths.map((path, index) => [path, index]))
+    const repositoryIndex = (child: Session): number =>
+      repositoryOrder.get(scaffold.ctx.workingDirectory.get(child)) ?? repositoryPaths.length
+    const orderedChildren = children.toSorted((left, right) => repositoryIndex(left) - repositoryIndex(right))
     for (const child of orderedChildren) {
       const events = child.snapshotEvents()
       const requestHeaders = events.filter(event => event.type === 'request/header')
