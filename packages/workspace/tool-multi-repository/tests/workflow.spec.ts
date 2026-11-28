@@ -419,6 +419,39 @@ describe('read-only multi-repository coordination', () => {
     30_000,
   )
 
+  it('ignores inherited command-scoped Git filters during host fallback inspection', async () => {
+    const f = await setup()
+    await writeFile(join(f.alphaPath, 'src', '.gitattributes'), 'core.ts filter=dsh-injected\n')
+    await git(f.alphaPath, ['add', '--', 'src/.gitattributes'])
+    await git(f.alphaPath, [
+      '-c', 'user.name=DSH fixture', '-c', 'user.email=dsh-fixture@example.invalid',
+      'commit', '--no-gpg-sign', '-m', 'select synthetic content filter',
+    ])
+
+    const previousParameters = process.env.GIT_CONFIG_PARAMETERS
+    process.env.GIT_CONFIG_PARAMETERS =
+      "'filter.dsh-injected.clean=missing-dsh-filter-command' 'filter.dsh-injected.required=true'"
+    try {
+      vi.spyOn(f.ctx.sandbox, 'confine').mockImplementation(async argv => ({
+        argv: ['unavailable-sandbox-wrapper', ...argv],
+        enforcement: 'partial',
+        denialSignatures: [],
+        runnerFailureRules: [],
+      }))
+      const spawn = vi.spyOn(f.ctx.subprocess, 'spawn')
+
+      const result = await authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'inspect despite ambient Git config')
+
+      expect(result).toBeDefined()
+      expect(spawn.mock.calls.some(([request]) => request.argv.includes('diff'))).toBe(true)
+      expect(spawn.mock.calls.every(([request]) => request.env?.GIT_CONFIG_PARAMETERS === undefined)).toBe(true)
+      expect(f.starts).toHaveLength(2)
+    } finally {
+      if (previousParameters === undefined) Reflect.deleteProperty(process.env, 'GIT_CONFIG_PARAMETERS')
+      else process.env.GIT_CONFIG_PARAMETERS = previousParameters
+    }
+  }, 30_000)
+
   it('checks enabled worktree configuration when no filters are present', async () => {
     const f = await setup()
     await git(f.alphaPath, ['config', 'extensions.worktreeConfig', 'true'])

@@ -6,6 +6,7 @@ describe('read-only Git subprocess environment', () => {
     expect(readOnlyGitEnvironment('win32')).toEqual({
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: 'NUL',
+      GIT_CONFIG_PARAMETERS: undefined,
       GIT_CONFIG_COUNT: '2',
       GIT_CONFIG_KEY_0: 'core.fsmonitor',
       GIT_CONFIG_VALUE_0: 'false',
@@ -28,6 +29,7 @@ describe('read-only Git subprocess environment', () => {
   it('uses the POSIX null device without inheriting process state', () => {
     expect(readOnlyGitEnvironment('linux')).toMatchObject({
       GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_PARAMETERS: undefined,
       GIT_CONFIG_VALUE_1: '/dev/null',
       GIT_PAGER: '/dev/null',
       GIT_DIR: undefined,

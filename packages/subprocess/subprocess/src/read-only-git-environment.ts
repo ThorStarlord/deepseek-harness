@@ -4,16 +4,17 @@
  */
 
 /**
- * Build Git settings that ignore ambient user, system, and repository-selection state.
+ * Build Git settings that ignore ambient user, system, command-scoped, and repository-selection state.
  * Callers still own the Git command allowlist, sandbox policy, output bounds, and process lifecycle.
  * @param platform - Host platform used to select the null device.
- * @returns A fresh environment with system/global configuration and ambient repository selectors disabled.
+ * @returns A fresh environment with ambient Git configuration and repository selectors disabled.
  */
 export function readOnlyGitEnvironment(platform: NodeJS.Platform): Record<string, string | undefined> {
   const nullDevice = platform === 'win32' ? 'NUL' : '/dev/null'
   return {
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_CONFIG_GLOBAL: nullDevice,
+    GIT_CONFIG_PARAMETERS: undefined,
     GIT_CONFIG_COUNT: '2',
     GIT_CONFIG_KEY_0: 'core.fsmonitor',
     GIT_CONFIG_VALUE_0: 'false',

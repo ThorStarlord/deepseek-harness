@@ -79,7 +79,7 @@ A terminal request can opt into `shellActivity`. `inspectActivity()` combines su
 
 ### Environment every child starts from
 
-readOnlyGitEnvironment(process.platform) returns a fresh Git-specific environment that suppresses system and global configuration, hooks, fsmonitor, paging, prompts, and inherited repository selectors. It does not restrict command arguments or apply a sandbox; callers retain those checks and their output and lifecycle policies.
+readOnlyGitEnvironment(process.platform) returns a fresh Git-specific environment that suppresses system, global, and inherited command-scoped configuration, hooks, fsmonitor, paging, prompts, and repository selectors. It does not restrict command arguments or apply a sandbox; callers retain those checks and their output and lifecycle policies.
 
 Children never inherit the harness's ambient secrets: credential-shaped names and ambient `DSH_*` facts are scrubbed, and the caller's explicit `env` merges after that scrub. A deliberately forwarded credential or a current `DSH_*` deployment fact still reaches the child; an explicit `undefined` tombstone removes an ordinary ambient entry.
 

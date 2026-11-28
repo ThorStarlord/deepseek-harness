@@ -34,7 +34,7 @@ Both selected paths must resolve to absolute registered Workspace roots and dist
 
 Each child receives one repository's root instructions, current branch and committed `HEAD`, staged paths, unstaged paths, untracked non-ignored paths, and an ignored-file count. Working-tree reads observe live file contents; staged reads use the Git index. Both file readers return line-numbered pages of at most 400 lines and include the total line count. File listings return at most 500 safe paths and report how many additional safe paths were omitted. DSH does not create an immutable snapshot, stash changes, or copy, commit, reset, or clean the source repositories.
 
-Inspection stops before status calculation when the repository's local or worktree Git configuration defines a `clean`, `process`, or `smudge` content filter. Git may run those configured commands while calculating working-tree differences, so DSH does not execute repositories with configured content filters.
+Inspection stops before status calculation when the repository's local or worktree Git configuration defines a `clean`, `process`, or `smudge` content filter. Read-only Git also ignores inherited command-scoped configuration, which the local and worktree checks cannot see. Git may run configured filters while calculating working-tree differences, so DSH does not execute repositories with configured content filters.
 
 The result identifies each Workspace and Git directory, child Session, run, stop reason, and findings. It reports the observation interval and whether a final Git and filesystem check detected a source-state change. Treat findings as potentially stale when the source changed or could not be rechecked.
 
