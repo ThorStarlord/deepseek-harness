@@ -330,7 +330,7 @@ function panelProps(
 ): ApprovalComposerProps {
   const messages: Record<string, string> = {
     waiting: 'Waiting',
-    'detail.aria': 'Approval details',
+    'detail.aria': 'Approval details. Scroll to the end to reach the decision buttons.',
     escalation: `Tool ${pending.toolName} asks`,
     reject: 'Reject',
     allowOnce: 'Allow once',
@@ -353,7 +353,7 @@ describe('ApprovalPanel', () => {
 
     expect(screen.getByText('Tool bash asks')).toBeTruthy()
     expect(document.querySelector('[data-approval-key] [data-state="warning"]')).not.toBeNull()
-    expect(screen.getByRole('group', { name: 'Approval details' })).toBeTruthy()
+    expect(screen.getByRole('group', { name: 'Approval details. Scroll to the end to reach the decision buttons.' })).toBeTruthy()
     expect(screen.queryByText('pnpm test')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
 
@@ -403,7 +403,7 @@ describe('ApprovalPanel', () => {
     'answers the focused container with %s through the pending request', async (key, outcome) => {
       const pending = new PendingApproval(id('s1'), { toolName: 'bash' })
       render(<ApprovalPanel {...panelProps(pending)} />)
-      const group = screen.getByRole('group', { name: 'Approval details' })
+      const group = screen.getByRole('group', { name: 'Approval details. Scroll to the end to reach the decision buttons.' })
       group.focus()
       const bubbled = vi.fn()
       window.addEventListener('keydown', bubbled)
@@ -415,6 +415,25 @@ describe('ApprovalPanel', () => {
       } finally { window.removeEventListener('keydown', bubbled) }
     },
   )
+
+  it('keeps approval actions after overflowing scope and gates Enter until the end', async () => {
+    const pending = new PendingApproval(id('s1'), { toolName: 'bash', reason: 'x'.repeat(2_000) })
+    render(<ApprovalPanel {...panelProps(pending)} />)
+    const details = screen.getByRole('group', { name: 'Approval details. Scroll to the end to reach the decision buttons.' })
+    const allow = screen.getByRole('button', { name: 'Allow once' })
+    expect(details.contains(allow)).toBe(true)
+    Object.defineProperties(details, {
+      clientHeight: { configurable: true, value: 100 },
+      scrollHeight: { configurable: true, value: 400 },
+      scrollTop: { configurable: true, writable: true, value: 0 },
+    })
+    details.focus()
+    fireEvent.keyDown(details, { key: 'Enter', code: 'Enter' })
+    expect(pending.answerable).toBe(true)
+    Object.defineProperty(details, 'scrollTop', { configurable: true, writable: true, value: 300 })
+    fireEvent.keyDown(details, { key: 'Enter', code: 'Enter' })
+    await expect(pending.result).resolves.toBe('allowed-once')
+  })
 
   it('leaves button Enter to its native click and rejects from the reject button', async () => {
     const pending = new PendingApproval(id('s1'), { toolName: 'bash' })
@@ -432,7 +451,7 @@ describe('ApprovalPanel', () => {
     const pending = new PendingApproval(id('s1'), { toolName: 'bash', callId: 'call-1' as ToolCallId })
     const renderSlot = () => <input aria-label="Approval input" />
     render(<ApprovalPanel {...panelProps(pending, renderSlot)} />)
-    const group = screen.getByRole('group', { name: 'Approval details' })
+    const group = screen.getByRole('group', { name: 'Approval details. Scroll to the end to reach the decision buttons.' })
     fireEvent.keyDown(group, { key: 'Enter', code: 'Enter' })
     expect(pending.answerable).toBe(true)
     const input = screen.getByRole('textbox', { name: 'Approval input' })
@@ -460,7 +479,7 @@ describe('ApprovalPanel', () => {
     const gate = Promise.withResolvers<undefined>()
     const answer = vi.spyOn(pending, 'answer').mockImplementation(() => gate.promise)
     render(<ApprovalPanel {...panelProps(pending)} />)
-    const group = screen.getByRole('group', { name: 'Approval details' })
+    const group = screen.getByRole('group', { name: 'Approval details. Scroll to the end to reach the decision buttons.' })
     group.focus()
     fireEvent.keyDown(group, { key: 'Enter', code: 'Enter' })
     fireEvent.keyDown(group, { key: 'Escape', code: 'Escape' })
@@ -476,7 +495,7 @@ describe('ApprovalPanel', () => {
     const gate = Promise.withResolvers<undefined>()
     vi.spyOn(first, 'answer').mockImplementation(() => gate.promise)
     const view = render(<ApprovalPanel {...panelProps(first)} />)
-    let group = screen.getByRole('group', { name: 'Approval details' })
+    let group = screen.getByRole('group', { name: 'Approval details. Scroll to the end to reach the decision buttons.' })
     group.focus()
     fireEvent.keyDown(group, { key: 'Enter', code: 'Enter' })
     first.abort(new Error('request withdrawn'))
@@ -488,7 +507,7 @@ describe('ApprovalPanel', () => {
     second.abort(new Error('request withdrawn'))
     await second.result.catch(() => {})
     const answer = vi.spyOn(second, 'answer')
-    group = screen.getByRole('group', { name: 'Approval details' })
+    group = screen.getByRole('group', { name: 'Approval details. Scroll to the end to reach the decision buttons.' })
     group.focus()
     fireEvent.keyDown(group, { key: 'Enter', code: 'Enter' })
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }))

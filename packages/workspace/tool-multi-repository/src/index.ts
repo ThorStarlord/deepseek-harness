@@ -16,7 +16,7 @@ import { defineTool, lineNumberedTextRowsSchema } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolExecution, PreToolDecision, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { Workspace, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
-import { assertReadOnlyGitCommand } from './read-only-git-command.ts'
+import { assertReadOnlyGitCommand, READ_ONLY_GIT_FILTER_CONFIG_PATTERN } from './read-only-git-command.ts'
 
 /** Cordis plugin name used by Loader composition. */
 export const name = 'tool-multi-repository'
@@ -45,6 +45,7 @@ const MAX_STATUS_PATHS = 120
 const MAX_INSTRUCTION_BYTES = 16 * 1024
 const MAX_READ_FILE_BYTES = 1024 * 1024
 const MAX_READ_LINES = 400
+const MAX_ANALYSIS_TASK_CHARS = 500
 const SAFE_PRESET_MODULES = new Set(['@deepseek-ai/dsh-persona'])
 const READ_ONLY_TOOLS = ['repository_list_files', 'repository_read_file', STAGED_READ_TOOL] as const
 
@@ -203,7 +204,7 @@ function createCoordinationTool(
       },
       task: {
         type: 'string', required: true,
-        description: 'One analysis task to perform independently in each repository.',
+        description: `One analysis task of at most ${MAX_ANALYSIS_TASK_CHARS} characters to perform independently in each repository.`,
       },
     },
     output: {
@@ -449,8 +450,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => {
     const stopBeforeExecute = ctx.on('tools/pre-execute', async (execution, next) => {
       if (execution.name === TOOL_NAME) {
-        if (execution.agent === undefined || execution.agent.session.header.parentSession !== undefined) return next()
-        return repositoryReadApprovalDecision(ctx, execution, approvals)
+        const coordinator = execution.agent
+        if (coordinator === undefined || coordinator.session.header.parentSession !== undefined) return next()
+        return repositoryReadApprovalDecision(ctx, execution, coordinator, approvals)
       }
       const root = execution.agent === undefined
         ? undefined
@@ -480,10 +482,9 @@ export function apply(ctx: Context, config: Config): void {
 async function repositoryReadApprovalDecision(
   ctx: Context,
   execution: ToolExecution,
+  coordinator: ApprovalAgent,
   approvals: PendingApprovals,
 ): Promise<PreToolDecision> {
-  const coordinator = execution.agent
-  if (coordinator === undefined) return { kind: 'deny', reason: 'repository coordination requires a live coordinator Session' }
   const args = readToolArgs(execution.arguments)
   if (args === undefined) return { kind: 'deny', reason: 'select exactly two registered Workspace roots and provide one analysis task' }
   const selections = await Promise.all(args.repositories.map(path => resolveRegisteredSelection(
@@ -508,7 +509,8 @@ async function repositoryReadApprovalDecision(
     displayReason: {
       en: [
         'Allow one read-only analysis of these two repositories?',
-        'Important: If sandbox restrictions are only partial, the app runs Git in a host process outside the operating-system sandbox.',
+        'Review both repository roots and the task below; scroll to the decision buttons after reading the scope.',
+        'Warning: With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. Repositories with local or worktree Git content filters are refused.',
         `Repository 1: ${selection[0]}`,
         `Repository 2: ${selection[1]}`,
         `Task: ${args.task}`,
@@ -516,7 +518,8 @@ async function repositoryReadApprovalDecision(
       ].join('\n'),
       zh: [
         '是否允许只读分析以下两个仓库？',
-        '重要：如果沙箱仅部分限制访问，应用会在操作系统沙箱之外的主机进程中运行 Git。',
+        '请在允许前检查两个仓库根目录和下方任务；阅读完整范围后再滚动到决策按钮。',
+        '警告：沙箱仅部分强制执行时，DSH 会在操作系统沙箱外的主机进程中运行固定的 Git 读取命令。若仓库配置了 Git 内容过滤器，DSH 会拒绝检查。',
         `仓库 1：${selection[0]}`,
         `仓库 2：${selection[1]}`,
         `任务：${args.task}`,
@@ -565,7 +568,8 @@ function readToolArgs(value: unknown): ToolArgs | undefined {
   const first: unknown = value.repositories[0]
   const second: unknown = value.repositories[1]
   const task: unknown = value.task
-  if (typeof first !== 'string' || typeof second !== 'string' || typeof task !== 'string' || task.trim().length === 0) return undefined
+  if (typeof first !== 'string' || typeof second !== 'string' || typeof task !== 'string'
+    || task.trim().length === 0 || task.length > MAX_ANALYSIS_TASK_CHARS) return undefined
   return { repositories: [first, second], task }
 }
 
@@ -647,6 +651,7 @@ async function canonicalProcessPath(fs: FileSystem, path: string, signal: AbortS
 }
 
 async function captureSourceState(ctx: Context, root: string, signal: AbortSignal): Promise<SourceState> {
+  await assertNoConfiguredGitFilters(ctx, root, signal)
   const headResult = await runGit(ctx, root, ['rev-parse', 'HEAD'], signal)
   const head = headResult.stdout.trim()
   const branchText = (await runGit(ctx, root, ['branch', '--show-current'], signal)).stdout.trim()
@@ -687,6 +692,34 @@ async function captureSourceState(ctx: Context, root: string, signal: AbortSigna
     ignoredPathCount: ignored.length,
     signature,
   }
+}
+
+/** Reject repositories whose local Git content filters could execute during status inspection.
+ * @param ctx - Runtime services used to run fixed Git queries.
+ * @param root - Selected repository root.
+ * @param signal - Cancellation signal for the inspection.
+ */
+async function assertNoConfiguredGitFilters(ctx: Context, root: string, signal: AbortSignal): Promise<void> {
+  const local = await runGit(ctx, root, [
+    'config', '--local', '--name-only', '-z', '--get-regexp', READ_ONLY_GIT_FILTER_CONFIG_PATTERN,
+  ], signal, { acceptedExitCodes: [0, 1] })
+  if (local.exitCode === 0) throw configuredGitFiltersError()
+
+  const worktreeConfig = await runGit(ctx, root,
+    ['config', '--local', '--bool', '--get', 'extensions.worktreeConfig'], signal, { acceptedExitCodes: [0, 1] })
+  if (worktreeConfig.stdout.trim() !== 'true') return
+
+  const worktree = await runGit(ctx, root, [
+    'config', '--worktree', '--name-only', '-z', '--get-regexp', READ_ONLY_GIT_FILTER_CONFIG_PATTERN,
+  ], signal, { acceptedExitCodes: [0, 1] })
+  if (worktree.exitCode === 0) throw configuredGitFiltersError()
+}
+
+function configuredGitFiltersError(): MultiRepositoryError {
+  return new MultiRepositoryError(
+    'repository status cannot be inspected safely while a Git content filter is configured',
+    'GIT_FILTERS_UNSUPPORTED',
+  )
 }
 
 function splitGitPaths(value: string): string[] {

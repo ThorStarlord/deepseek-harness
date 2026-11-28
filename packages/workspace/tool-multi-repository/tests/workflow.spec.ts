@@ -39,7 +39,10 @@ import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type { Workspace, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import * as ToolMultiRepository from '../src/index.ts'
-import { assertReadOnlyGitCommand } from '../src/read-only-git-command.ts'
+import {
+  assertReadOnlyGitCommand,
+  READ_ONLY_GIT_FILTER_CONFIG_PATTERN,
+} from '../src/read-only-git-command.ts'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 const execFileAsync = promisify(execFile)
@@ -56,6 +59,7 @@ interface WorkflowOptions {
   readonly betaTitle?: string
   readonly failBeta?: boolean
   readonly attemptForbiddenTools?: boolean
+  readonly readFileFailureBranches?: boolean
   readonly changeAlphaDuringRead?: boolean
   readonly removeAlphaGitDuringRead?: boolean
   readonly noAlphaRootInstructions?: boolean
@@ -246,6 +250,12 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
           { id: 'read-git-alias', name: 'repository_read_file', args: { path: 'git-link/config' } },
           { id: 'read-outside-alias', name: 'repository_read_file', args: { path: 'outside-link/AGENTS.md' } },
         ] : [],
+        ...options.readFileFailureBranches === true && repo === 'alpha' ? [
+          { id: 'read-known-large', name: 'repository_read_file', args: { path: 'known-large.bin' } },
+          { id: 'read-nul', name: 'repository_read_file', args: { path: 'nul.bin' } },
+          { id: 'read-invalid-utf8', name: 'repository_read_file', args: { path: 'invalid-utf8.bin' } },
+          { id: 'read-failure', name: 'repository_read_file', args: { path: 'read-failure.txt' } },
+        ] : [],
       ])
     }
     if (step === 2) {
@@ -284,6 +294,9 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
     if (step === 3 && options.attemptForbiddenTools === true) {
       expect(transcript).toContain('attempt-write')
       expect(transcript).toContain('attempt-shell')
+      if (options.readFileFailureBranches === true && repo === 'alpha') {
+        expect(transcript).toContain('fixture read failure')
+      }
       return textResponse('Unavailable write, shell, delegation, and policy tools were denied.')
     }
     throw new Error(`unexpected model request ${step} for ${repo}`)
@@ -362,7 +375,57 @@ describe('read-only multi-repository coordination', () => {
       try { assertReadOnlyGitCommand(args) } catch (caught: unknown) { error = caught }
       expect(error).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
     }
+    for (const scope of ['--local', '--worktree']) {
+      expect(() => { assertReadOnlyGitCommand([
+        'config', scope, '--name-only', '-z', '--get-regexp', READ_ONLY_GIT_FILTER_CONFIG_PATTERN,
+      ]) }).not.toThrow()
+      let error: unknown
+      try { assertReadOnlyGitCommand(['config', scope, '--list']) } catch (caught: unknown) { error = caught }
+      expect(error).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
+    }
+    expect(() => { assertReadOnlyGitCommand([
+      'config', '--local', '--bool', '--get', 'extensions.worktreeConfig',
+    ]) }).not.toThrow()
+    let worktreeConfigError: unknown
+    try { assertReadOnlyGitCommand(['config', '--global', '--bool', '--get', 'extensions.worktreeConfig']) }
+    catch (caught: unknown) { worktreeConfigError = caught }
+    expect(worktreeConfigError).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
   })
+
+  it.each(['--local', '--worktree'] as const)(
+    'refuses %s Git content filters before working-tree diff or child startup',
+    async (scope) => {
+      const f = await setup()
+      if (scope === '--worktree') await git(f.alphaPath, ['config', 'extensions.worktreeConfig', 'true'])
+      await writeFile(join(f.alphaPath, 'src', '.gitattributes'), 'core.ts filter=dsh-test\n')
+      await git(f.alphaPath, ['add', '--', 'src/.gitattributes'])
+      await git(f.alphaPath, [
+        '-c', 'user.name=DSH fixture', '-c', 'user.email=dsh-fixture@example.invalid',
+        'commit', '--no-gpg-sign', '-m', 'configure fixture attributes',
+      ])
+      await git(f.alphaPath, ['config', scope, 'filter.dsh-test.clean', 'node -e "process.exit(73)"'])
+      await git(f.alphaPath, ['config', scope, 'filter.dsh-test.required', 'true'])
+      const spawn = vi.spyOn(f.ctx.subprocess, 'spawn')
+
+      let error: unknown
+      try { await authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'inspect configured filter repository') }
+      catch (caught: unknown) { error = caught }
+
+      expect(error).toMatchObject({ code: 'GIT_FILTERS_UNSUPPORTED' })
+      expect(error instanceof Error ? error.message : String(error)).not.toContain('dsh-test')
+      expect(spawn.mock.calls.some(([spec]) => spec.argv.includes('diff'))).toBe(false)
+      expect(f.starts).toEqual([])
+    },
+    30_000,
+  )
+
+  it('checks enabled worktree configuration when no filters are present', async () => {
+    const f = await setup()
+    await git(f.alphaPath, ['config', 'extensions.worktreeConfig', 'true'])
+    const result = await authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'inspect without Git filters')
+    expect(result).toBeDefined()
+    expect(f.starts).toHaveLength(2)
+  }, 30_000)
 
   it('rejects coordinator calls without parent authority and keeps repository readers worker-only', async () => {
     const f = await setup()
@@ -418,9 +481,32 @@ describe('read-only multi-repository coordination', () => {
     const collidingCall = directToolContext('coordinate_repositories', args, second, callId)
     await expect(coordinator.execute(args, collidingCall)).rejects.toMatchObject({ code: 'READ_AUTHORIZATION_REQUIRED' })
 
-    await expect(coordinator.execute(args, firstCall)).resolves.toMatchObject({ repositories: expect.any(Array) })
+    const result = await coordinator.execute(args, firstCall)
+    const repositories: unknown = typeof result === 'object' && result !== null && 'repositories' in result
+      ? result.repositories : undefined
+    expect(Array.isArray(repositories)).toBe(true)
     expect(f.starts).toHaveLength(2)
     expect(new Set(f.starts.map(start => start.id)).size).toBe(2)
+  }, 30_000)
+
+  it('keeps concurrent one-shot approvals independent for the same coordinator Session', async () => {
+    const f = await setup()
+    const coordinator = f.ctx.tools.get('coordinate_repositories')
+    if (coordinator === undefined) throw new Error('coordinate_repositories tool is not mounted')
+    const args = { repositories: [f.alphaPath, f.betaPath] as const, task: 'inspect the same bounded task' }
+    const firstCall = directToolContext('coordinate_repositories', args, f.parent, ToolCallId('approval-first'))
+    const secondCall = directToolContext('coordinate_repositories', args, f.parent, ToolCallId('approval-second'))
+    for (const execution of [firstCall, secondCall]) {
+      expect(await f.parent.ctx.waterfall(
+        'tools/pre-execute', execution, () => Promise.resolve<PreToolDecision>({ kind: 'allow' }),
+      )).toMatchObject({ kind: 'ask' })
+    }
+
+    f.workspaces.splice(0, 1)
+    await expect(coordinator.execute(args, firstCall)).rejects.toMatchObject({ code: 'WORKSPACE_NOT_SELECTED' })
+    f.ctx.emit('tools/result', firstCall, { isError: false, value: null, content: [] })
+    await expect(coordinator.execute(args, secondCall)).rejects.toMatchObject({ code: 'WORKSPACE_NOT_SELECTED' })
+    f.ctx.emit('tools/result', secondCall, { isError: false, value: null, content: [] })
   }, 30_000)
 
   it('returns later staged-file pages with line numbers and the total line count', async () => {
@@ -468,6 +554,10 @@ describe('read-only multi-repository coordination', () => {
     })).toEqual([{
       type: 'text',
       text: 'Repository files (1 of 501; 1 additional safe paths omitted; 2 secret-like or Git metadata paths omitted):\nsrc/core.ts',
+    }])
+    expect(render('repository_list_files', { paths: ['src/core.ts'], totalFiles: 1 })).toEqual([{
+      type: 'text',
+      text: 'Repository files (1 of 1; 0 additional safe paths omitted; 0 secret-like or Git metadata paths omitted):\nsrc/core.ts',
     }])
     expect(render('read_staged_file', {
       path: 'src/core.ts', stage: 0, offset: 401, totalLines: 405,
@@ -544,6 +634,7 @@ describe('read-only multi-repository coordination', () => {
       { repositories: 'not-an-array', task: 'inspect' },
       { repositories: [f.alphaPath], task: 'inspect' },
       { repositories: [f.alphaPath, f.betaPath], task: '' },
+      { repositories: [f.alphaPath, f.betaPath], task: 'x'.repeat(501) },
       { repositories: [1, f.betaPath], task: 'inspect' },
       { repositories: [f.alphaPath, 1], task: 'inspect' },
       { repositories: [f.alphaPath, f.alphaPath], task: 'inspect' },
@@ -557,7 +648,10 @@ describe('read-only multi-repository coordination', () => {
       ))
     }
     expect(decisions.slice(0, 6).every(decision => decision.kind === 'deny')).toBe(true)
-    expect(decisions[6]).toMatchObject({ kind: 'deny', reason: 'select two distinct registered Workspace roots' })
+    expect(decisions[6]).toMatchObject({
+      kind: 'deny', reason: 'select exactly two registered Workspace roots and provide one analysis task',
+    })
+    expect(decisions[7]).toMatchObject({ kind: 'deny', reason: 'select two distinct registered Workspace roots' })
     await expect(f.parent.ctx.waterfall(
       'tools/pre-execute',
       directToolContext('coordinate_repositories', { repositories: ['relative', f.betaPath], task: 'inspect' }, f.parent),
@@ -705,13 +799,13 @@ describe('read-only multi-repository coordination', () => {
     const displayReason = f.approvalRequests[0]?.displayReason
     const englishReason = displayReason?.en ?? ''
     const chineseReason = displayReason?.zh ?? ''
-    expect(englishReason).toContain('Important: If sandbox restrictions are only partial')
+    expect(englishReason).toContain('Warning: With partial sandbox enforcement, DSH runs fixed Git reads')
     expect(englishReason).toContain('children cannot write files, run shell or process commands')
-    expect(englishReason.indexOf('Important:')).toBeLessThan(englishReason.indexOf('Repository 1:'))
+    expect(englishReason.indexOf('Warning:')).toBeLessThan(englishReason.indexOf('Repository 1:'))
     expect(englishReason).not.toContain('On Windows')
-    expect(chineseReason).toContain('\u91cd\u8981\uff1a\u5982\u679c\u6c99\u7bb1\u4ec5\u90e8\u5206\u9650\u5236\u8bbf\u95ee')
+    expect(chineseReason).toContain('\u8b66\u544a\uff1a\u6c99\u7bb1\u4ec5\u90e8\u5206\u5f3a\u5236\u6267\u884c\u65f6')
     expect(chineseReason).toContain('\u5b50\u7ea7\u4e0d\u80fd\u5199\u5165\u6587\u4ef6')
-    expect(chineseReason.indexOf('\u91cd\u8981\uff1a')).toBeLessThan(chineseReason.indexOf('\u4ed3\u5e93 1\uff1a'))
+    expect(chineseReason.indexOf('\u8b66\u544a\uff1a')).toBeLessThan(chineseReason.indexOf('\u4ed3\u5e93 1\uff1a'))
     expect(f.starts).toHaveLength(2)
     expect(f.ends).toHaveLength(2)
     expect(new Set(f.starts.map(start => start.id)).size).toBe(2)
@@ -773,12 +867,18 @@ describe('read-only multi-repository coordination', () => {
   }, 30_000)
 
   it('rejects write, shell, child, and policy attempts from read-only workers', async () => {
-    const f = await setup({ attemptForbiddenTools: true })
+    const f = await setup({ attemptForbiddenTools: true, readFileFailureBranches: true })
     const spawn = vi.spyOn(f.ctx.subprocess, 'spawn')
     for (const repo of [f.alphaPath, f.betaPath]) {
       await writeFile(join(repo, 'private.pem'), 'fixture-private-key')
       await writeFile(join(repo, 'binary.bin'), Buffer.from([0, 255, 1]))
       await writeFile(join(repo, 'large.bin'), Buffer.alloc(1024 * 1024 + 1, 1))
+      if (repo === f.alphaPath) {
+        await writeFile(join(repo, 'known-large.bin'), Buffer.alloc(1024 * 1024 + 1, 1))
+        await writeFile(join(repo, 'nul.bin'), Buffer.from([0x61, 0, 0x62]))
+        await writeFile(join(repo, 'invalid-utf8.bin'), Buffer.from([0xff]))
+        await writeFile(join(repo, 'read-failure.txt'), 'fixture read failure')
+      }
       await git(repo, ['add', '--', 'private.pem', 'binary.bin'])
       await symlink(f.thirdPath, join(repo, 'outside-link'), 'junction')
       await symlink(join(repo, '.git'), join(repo, 'git-link'), 'junction')
@@ -786,11 +886,17 @@ describe('read-only multi-repository coordination', () => {
     const originalStat = f.ctx.fs.stat.bind(f.ctx.fs)
     vi.spyOn(f.ctx.fs, 'stat').mockImplementation(async (target, signal) => {
       const info = await originalStat(target, signal)
-      return info !== undefined && f.ctx.fs.processPath(target).endsWith('large.bin')
+      const path = f.ctx.fs.processPath(target)
+      return info !== undefined && (path === join(f.alphaPath, 'large.bin') || path === join(f.betaPath, 'large.bin'))
         ? { version: info.version, type: info.type }
         : info
     })
+    const originalReadBytes = f.ctx.fs.readBytes.bind(f.ctx.fs)
     const boundedReads = vi.spyOn(f.ctx.fs, 'readBytes')
+    boundedReads.mockImplementation(async (target, signal, maxBytes) => {
+      if (f.ctx.fs.processPath(target).endsWith('read-failure.txt')) throw new Error('fixture read failure')
+      return originalReadBytes(target, signal, maxBytes)
+    })
     const signal = new AbortController().signal
     const largeTarget = await f.ctx.fs.resolve(join(f.alphaPath, 'large.bin'), { signal })
     const largeInfo = await f.ctx.fs.stat(largeTarget, signal)
@@ -805,12 +911,14 @@ describe('read-only multi-repository coordination', () => {
     const largeReads = boundedReads.mock.calls.filter(([target]) => f.ctx.fs.processPath(target).endsWith('large.bin'))
     expect(largeReads).toHaveLength(2)
     expect(largeReads.every(([, , maxBytes]) => maxBytes === 1024 * 1024)).toBe(true)
+    expect(boundedReads.mock.calls.some(([target]) => f.ctx.fs.processPath(target).endsWith('known-large.bin'))).toBe(false)
     const childRequests = f.adapter.requests.filter(request => request.sessionId !== f.parentId)
     expect(childRequests).toHaveLength(8)
     for (const request of childRequests) expect(request.tools?.map(tool => tool.name).sort()).toEqual(REPO_READ_TOOLS)
     for (const child of f.childAgents.values()) {
       const results = child.session.snapshotEvents().filter(event => event.type === 'tool/result')
-      expect(results).toHaveLength(33)
+      const isAlpha = f.ctx.workingDirectory.get(child.session) === f.alphaPath
+      expect(results).toHaveLength(isAlpha ? 37 : 33)
       const errorCodes = results.flatMap(event => event.type === 'tool/result' && event.data.error !== undefined
         ? [event.data.error.code] : [])
       const largeReadResult = results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'read-large')
@@ -830,6 +938,12 @@ describe('read-only multi-repository coordination', () => {
       expect(errorCodes).toContain('STAGED_CONTENT_BINARY')
       const toolResultFor = (toolCallId: string) => results.find(event => event.type === 'tool/result'
         && event.data.message.toolCallId === toolCallId)
+      if (isAlpha) {
+        expect(errorCodes).toContain('FILE_NOT_TEXT')
+        expect(toolResultFor('read-known-large')).toMatchObject({ data: { error: { code: 'FILE_TOO_LARGE' } } })
+        expect(toolResultFor('read-nul')).toMatchObject({ data: { error: { code: 'FILE_NOT_TEXT' } } })
+        expect(toolResultFor('read-invalid-utf8')).toMatchObject({ data: { error: { code: 'FILE_NOT_TEXT' } } })
+      }
       expect(toolResultFor('read-git-alias')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
       expect(toolResultFor('read-outside-alias')).toMatchObject({ data: { error: { code: 'OUTSIDE_REPOSITORY' } } })
       expect(toolResultFor('read-ignored')).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })

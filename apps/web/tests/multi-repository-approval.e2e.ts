@@ -70,7 +70,7 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
     expect(probeDecision.kind).toBe('ask')
     if (probeDecision.kind !== 'ask') throw new Error('read-only repository request was not presented for approval')
     expect(probeDecision.displayReason?.en).toContain(
-      'Important: If sandbox restrictions are only partial',
+      'Warning: With partial sandbox enforcement, DSH runs fixed Git reads',
     )
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
@@ -96,8 +96,13 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
 
     const approval = page.locator('[data-approval-key]')
     await approval.waitFor({ timeout: 30_000 })
-    const partialWarning = 'Important: If sandbox restrictions are only partial, the app runs Git in a host process outside the operating-system sandbox.'
-    const approvalText = await approval.locator('[data-approval-scroll]').innerText()
+    const partialWarning = 'Warning: With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. Repositories with local or worktree Git content filters are refused.'
+    const scroll = approval.locator('[data-approval-scroll]')
+    const approvalText = await scroll.innerText()
+    expect(approvalText).toContain('Review both repository roots and the task below')
+    expect(approvalText).toContain('Repository 1:')
+    expect(approvalText).toContain('Repository 2:')
+    expect(approvalText).toContain(`Task: ${args.task}`)
     expect(approvalText).toContain(partialWarning)
     expect(approvalText.indexOf(partialWarning)).toBeLessThan(approvalText.indexOf('Repository 1:'))
     const warningViewport = await approval.evaluate((root, phrase) => {
@@ -138,6 +143,28 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
     }, partialWarning)
     expect(warningViewport).toEqual({ atTop: true, visible: true })
     expect(await approval.getByText(/On Windows/u).count()).toBe(0)
+    await page.setViewportSize({ width: 390, height: 640 })
+    const scrollState = await scroll.evaluate((element) => {
+      const button = element.querySelector('button')
+      if (button === null) return undefined
+      const viewport = element.getBoundingClientRect()
+      const action = button.getBoundingClientRect()
+      return {
+        overflows: element.scrollHeight > element.clientHeight,
+        actionIsInsideScroll: element.contains(button),
+        actionFollowsVisibleScope: action.top >= viewport.bottom,
+      }
+    })
+    expect(scrollState).toEqual({ overflows: true, actionIsInsideScroll: true, actionFollowsVisibleScope: true })
+    await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
+    const actionVisibleAtEnd = await scroll.evaluate((element) => {
+      const button = element.querySelector('button')
+      if (button === null) return false
+      const viewport = element.getBoundingClientRect()
+      const action = button.getBoundingClientRect()
+      return action.top >= viewport.top && action.bottom <= viewport.bottom
+    })
+    expect(actionVisibleAtEnd).toBe(true)
     await approval.getByRole('button', { name: 'Reject' }).click()
 
     const settledSessionId = await settled

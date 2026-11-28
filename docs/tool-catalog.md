@@ -2670,7 +2670,7 @@ Coordinate one read-only analysis across exactly two explicitly selected registe
     },
     "task": {
       "type": "string",
-      "description": "One analysis task to perform independently in each repository."
+      "description": "One analysis task of at most 500 characters to perform independently in each repository."
     }
   },
   "required": [
