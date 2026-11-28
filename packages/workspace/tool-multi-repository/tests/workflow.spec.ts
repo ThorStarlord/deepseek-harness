@@ -60,6 +60,7 @@ interface WorkflowOptions {
   readonly failBeta?: boolean
   readonly attemptForbiddenTools?: boolean
   readonly readFileFailureBranches?: boolean
+  readonly unexpectedDecoderError?: boolean
   readonly changeAlphaDuringRead?: boolean
   readonly removeAlphaGitDuringRead?: boolean
   readonly noAlphaRootInstructions?: boolean
@@ -256,11 +257,17 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
           { id: 'read-invalid-utf8', name: 'repository_read_file', args: { path: 'invalid-utf8.bin' } },
           { id: 'read-failure', name: 'repository_read_file', args: { path: 'read-failure.txt' } },
         ] : [],
+        ...options.unexpectedDecoderError === true && repo === 'alpha' ? [
+          { id: 'read-unexpected-decoder', name: 'repository_read_file', args: { path: 'unexpected-decoder.txt' } },
+        ] : [],
       ])
     }
     if (step === 2) {
       expect(transcript).not.toContain('fixture-private-secret')
       expect(transcript).not.toContain('THIRD REPOSITORY CONTENT')
+      if (options.unexpectedDecoderError === true && repo === 'alpha') {
+        expect(transcript).toContain('read-unexpected-decoder')
+      }
       if (options.attemptForbiddenTools === true) {
         expect(transcript).toContain('git-link/config')
         expect(transcript).toContain('.git/config')
@@ -1002,6 +1009,34 @@ describe('read-only multi-repository coordination', () => {
     expect(checkedPaths).not.toContain('outside-link/AGENTS.md')
     expect(await Promise.all([f.alphaPath, f.betaPath, f.thirdPath].map(snapshotRepository))).toEqual(before)
   }, 90_000)
+
+  it('preserves unexpected decoder failures instead of reporting invalid UTF-8', async () => {
+    const f = await setup({ unexpectedDecoderError: true })
+    const contents = Buffer.from('unexpected decoder fixture failure')
+    await writeFile(join(f.alphaPath, 'unexpected-decoder.txt'), contents)
+    const NativeTextDecoder = globalThis.TextDecoder
+    class FixtureTextDecoder extends NativeTextDecoder {
+      override decode(...args: Parameters<TextDecoder['decode']>): string {
+        const [input] = args
+        if (input instanceof Uint8Array && Buffer.from(input).equals(contents)) {
+          throw new Error('unexpected decoder fixture failure')
+        }
+        return super.decode(...args)
+      }
+    }
+    vi.stubGlobal('TextDecoder', FixtureTextDecoder)
+    try {
+      await authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'inspect a decoder failure')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    const alpha = [...f.childAgents.values()].find(agent => f.ctx.workingDirectory.get(agent.session) === f.alphaPath)
+    const result = alpha?.session.snapshotEvents().find(event => event.type === 'tool/result'
+      && event.data.message.toolCallId === 'read-unexpected-decoder')
+    expect(result?.type).toBe('tool/result')
+    if (result?.type !== 'tool/result') throw new Error('unexpected decoder tool result was not recorded')
+    expect(result.data.error?.code).not.toBe('FILE_NOT_TEXT')
+  }, 30_000)
 
   it('returns an independent repository error without attributing it to the successful worker', async () => {
     const f = await setup({ failBeta: true })
