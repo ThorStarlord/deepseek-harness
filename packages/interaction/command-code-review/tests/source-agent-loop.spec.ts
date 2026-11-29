@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { Context, FiberState } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
+import type { SubprocessHandle, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentRunId } from '@deepseek-ai/dsh-subagent'
 import type { SubagentActivation, SubagentActivationSpec, SubagentResult } from '@deepseek-ai/dsh-subagent'
@@ -116,6 +116,30 @@ describe('code review source workflow', () => {
         reviewerSessions.set(String(child.session.id), child.session)
         activeReviewer = reviewerRuns.length - 1
       })
+
+      const unsupportedVersionSpecs: Array<{ readonly args: readonly string[]; readonly spec: SubprocessSpawnSpec }> = []
+      const unsupportedVersionGit = installFakeGit(
+        runtime,
+        repositoryRoot,
+        args => args[0] === 'config'
+          ? { stdout: 'filter.fixture.process\0' }
+          : args[0] === 'version' ? { stdout: 'git version 2.30.9\n' } : undefined,
+        'partial',
+        (args, spec) => unsupportedVersionSpecs.push({ args, spec }),
+      )
+      try {
+        const result = await runtime.commands.execute(parent, '/review requires filter-safe Git', [], new AbortController().signal)
+        expect(result?.result.kind).toBe('error')
+        expect(result?.result.text).toContain('requires Git 2.31 or newer')
+        const commands = unsupportedVersionSpecs.map(({ args }) => args[0])
+        expect(commands).toContain('config')
+        expect(commands).toContain('version')
+        expect(commands).not.toContain('status')
+        expect(commands).not.toContain('diff')
+        expect(reviewerRuns).toEqual([])
+      } finally {
+        unsupportedVersionGit()
+      }
 
       const execution = await runtime.commands.execute(parent, '/review preserve staged and working values', [], new AbortController().signal)
       if (execution?.result.kind !== 'success') {
@@ -481,12 +505,36 @@ describe('code review source workflow', () => {
           ],
         })
       })
-      const stableReviewGit = installFakeGit(runtime, repositoryRoot, changedFakeGit)
+      const filterGitSpecs: Array<{ readonly args: readonly string[]; readonly spec: SubprocessSpawnSpec }> = []
+      const stableReviewGit = installFakeGit(
+        runtime,
+        repositoryRoot,
+        args => args[0] === 'config'
+          ? { stdout: 'filter.demo.clean\0filter.some.nested.driver.process\0' }
+          : args[0] === 'version'
+            ? { stdout: 'git version 2.50.0\n' }
+            : changedFakeGit(args),
+        'partial',
+        (args, spec) => filterGitSpecs.push({ args, spec }),
+      )
       try {
         const result = await runtime.commands.execute(parent, '/review', [], new AbortController().signal)
-        expect(result?.result.kind, result?.result.text).toBe('success')
+        expect(result?.result.kind).toBe('success')
         expect(result?.result.text).toContain('run not reported')
         expect(result?.result.text).toContain('remained unchanged during review')
+        const comparisons = filterGitSpecs.filter(({ args }) => args[0] === 'status' || args.includes('diff'))
+        expect(comparisons.length).toBeGreaterThan(0)
+        expect(filterGitSpecs.some(({ args }) => args[0] === 'config')).toBe(true)
+        for (const { spec } of comparisons) {
+          const overrides = Array.from({ length: Number(spec.env?.GIT_CONFIG_COUNT) }, (_, index) => [
+            spec.env?.[`GIT_CONFIG_KEY_${index}`], spec.env?.[`GIT_CONFIG_VALUE_${index}`],
+          ])
+          expect(overrides).toEqual(expect.arrayContaining([
+            ['filter.demo.clean', ''], ['filter.demo.process', ''], ['filter.demo.required', 'false'],
+            ['filter.some.nested.driver.clean', ''], ['filter.some.nested.driver.process', ''],
+            ['filter.some.nested.driver.required', 'false'],
+          ]))
+        }
       } finally {
         stableReviewGit()
         unmatchedStart.mockRestore()
@@ -744,6 +792,7 @@ function installFakeGit(
   repositoryRoot: string,
   respond?: FakeGitResponder,
   enforcement: 'full' | 'partial' = 'partial',
+  observeSpawn?: (args: readonly string[], spec: SubprocessSpawnSpec) => void,
 ): () => void {
   const confine = vi.spyOn(runtime.sandbox, 'confine').mockImplementation(async argv => ({
     argv: [...argv],
@@ -753,6 +802,7 @@ function installFakeGit(
   }))
   const spawn = vi.spyOn(runtime.subprocess, 'spawn').mockImplementation((spec) => {
     const args = spec.argv.slice(1)
+    observeSpawn?.(args, spec)
     const fallback: FakeGitOutput = args.includes('--show-toplevel')
       ? { stdout: `${repositoryRoot}\n` }
       : args[0] === 'rev-parse' && args.includes('HEAD')

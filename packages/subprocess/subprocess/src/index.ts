@@ -17,7 +17,7 @@ import type { SubprocessTerminalEnvironment, SubprocessTerminalHandle, Subproces
 export { DSH_ENV_PREFIX } from './types.ts'
 export { collectSubprocessResult } from './collect-subprocess-result.ts'
 export type { CollectedSubprocessResult } from './collect-subprocess-result.ts'
-export { readOnlyGitEnvironment } from './read-only-git-environment.ts'
+export { readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported } from './read-only-git-environment.ts'
 export type {
   CollectedOutput,
   DshEnvironment,

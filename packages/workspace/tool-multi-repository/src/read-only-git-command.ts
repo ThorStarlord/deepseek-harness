@@ -9,6 +9,9 @@ const READ_ONLY_GIT_VERBS = new Set(['rev-parse', 'branch', 'diff', 'ls-files', 
  */
 export function assertReadOnlyGitCommand(args: readonly string[]): void {
   const verb = args.find(argument => argument !== '--' && !argument.startsWith('-'))
+  if (verb === 'version' && args.length === 1) return
+  if (verb === 'config' && args.length === 5 && args[1] === '--null' && args[2] === '--name-only'
+    && args[3] === '--get-regexp' && args[4] === '^filter\\.') return
   if (verb === undefined || !READ_ONLY_GIT_VERBS.has(verb)) {
     throw new HarnessError('repository inspection only permits fixed read-only Git commands', 'GIT_COMMAND_DENIED')
   }

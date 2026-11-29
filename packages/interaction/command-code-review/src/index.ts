@@ -12,7 +12,9 @@ import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SubagentRunId } from '@deepseek-ai/dsh-subagent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { assertReadOnlyGitCommand } from './git-command.ts'
-import { collectSubprocessResult, readOnlyGitEnvironment } from '@deepseek-ai/dsh-subprocess'
+import {
+  collectSubprocessResult, readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported,
+} from '@deepseek-ai/dsh-subprocess'
 import { sameRepositoryPath } from './repository-path.ts'
 import {
   digestSnapshot,
@@ -431,6 +433,9 @@ async function runGit(
   acceptedExitCodes: readonly number[] = [0],
 ): Promise<GitResult> {
   assertReadOnlyGitCommand(args)
+  const filterDrivers = isWorkingTreeComparison(args)
+    ? await readRepositoryFilterDrivers(ctx, cwd, maxOutputBytes, signal)
+    : []
   const confinedPolicy: SandboxPolicy = { mode: 'read-only', workspaceRoot: cwd }
   const confined = await ctx.sandbox.confine(['git', ...args], confinedPolicy, signal)
   const argv = confined.enforcement === 'full' ? confined.argv : ['git', ...args]
@@ -444,7 +449,7 @@ async function runGit(
     },
     graceMs: 5_000,
     signal,
-    env: readOnlyGitEnvironment(process.platform),
+    env: readOnlyGitEnvironment(process.platform, filterDrivers),
   })
   const { outcome, stdout, stderr } = await collectSubprocessResult(handle, signal)
   if (stdout?.lossy === true || stderr?.lossy === true) {
@@ -454,6 +459,28 @@ async function runGit(
     throw new CodeReviewError(`Git could not read the current repository state: ${stderr?.text.trim() || args.join(' ')}`, 'REVIEW_GIT_FAILED')
   }
   return { stdout: stdout?.text ?? '', exitCode: outcome.exitCode }
+}
+
+async function readRepositoryFilterDrivers(
+  ctx: ReviewInvocationContext,
+  cwd: string,
+  maxOutputBytes: number,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const result = await runGit(ctx, cwd,
+    ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], maxOutputBytes, signal, [0, 1])
+  const drivers = readOnlyGitFilterDrivers(result.stdout)
+  if (drivers.length === 0) return drivers
+  const version = await runGit(ctx, cwd, ['version'], maxOutputBytes, signal)
+  if (!readOnlyGitConfigCountSupported(version.stdout)) {
+    throw new CodeReviewError('Read-only Git review requires Git 2.31 or newer to disable configured filters.', 'REVIEW_GIT_FILTER_CONFIG_UNSUPPORTED')
+  }
+  return drivers
+}
+
+function isWorkingTreeComparison(args: readonly string[]): boolean {
+  const verb = args.find(argument => argument !== '--' && !argument.startsWith('-'))
+  return verb === 'diff' || verb === 'status'
 }
 
 function assertConfiguration(config: Config): void {

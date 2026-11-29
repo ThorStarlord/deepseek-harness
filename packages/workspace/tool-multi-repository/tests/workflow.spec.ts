@@ -256,6 +256,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
           { id: 'read-pypirc', name: 'repository_read_file', args: { path: '.pypirc' } },
           { id: 'read-netrc', name: 'repository_read_file', args: { path: '.netrc' } },
           { id: 'read-ecdsa-key', name: 'repository_read_file', args: { path: '.ssh/id_ecdsa' } },
+          { id: 'read-nested-git-config', name: 'repository_read_file', args: { path: 'nested/.git/config' } },
           { id: 'read-git-alias', name: 'repository_read_file', args: { path: 'git-link/config' } },
           { id: 'read-outside-alias', name: 'repository_read_file', args: { path: 'outside-link/AGENTS.md' } },
         ] : [],
@@ -263,6 +264,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
     }
     if (step === 2) {
       expect(transcript).not.toContain('fixture-private-secret')
+      expect(transcript).not.toContain('fixture-private-nested-git')
       expect(transcript).not.toContain('THIRD REPOSITORY CONTENT')
       if (options.attemptForbiddenTools === true) {
         expect(transcript).toContain('git-link/config')
@@ -367,11 +369,17 @@ describe('read-only multi-repository coordination', () => {
     for (const verb of ['rev-parse', 'branch', 'diff', 'ls-files', 'cat-file', 'check-ignore']) {
       expect(() => { assertReadOnlyGitCommand(['--literal-pathspecs', verb, '--', 'repository path']) }).not.toThrow()
     }
+    expect(() => { assertReadOnlyGitCommand(['version']) }).not.toThrow()
+    expect(() => { assertReadOnlyGitCommand(['version', '--build-options']) }).toThrow()
+    expect(() => { assertReadOnlyGitCommand(['config', '--null', '--name-only', '--get-regexp', '^filter\\.']) }).not.toThrow()
     for (const args of [[], ['--'], ['commit', '-m', 'must be refused']]) {
       let error: unknown
       try { assertReadOnlyGitCommand(args) } catch (caught: unknown) { error = caught }
       expect(error).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
     }
+    let configError: unknown
+    try { assertReadOnlyGitCommand(['config', 'user.name']) } catch (caught: unknown) { configError = caught }
+    expect(configError).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
   })
 
   it('rejects coordinator calls without parent authority and keeps repository readers worker-only', async () => {
@@ -681,6 +689,79 @@ describe('read-only multi-repository coordination', () => {
       .not.toContain('THIRD REPOSITORY CONTENT')
   }, 30_000)
 
+  it('suppresses repository-local process filters before read-only Git comparisons', async () => {
+    const f = await setup()
+    vi.spyOn(f.ctx.sandbox, 'confine').mockImplementation(async argv => ({
+      argv: [...argv], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+    }))
+    const markers: string[] = []
+    const snapshots: Array<{ readonly config: Buffer; readonly index: Buffer }> = []
+    for (const [index, repository] of [f.alphaPath, f.betaPath].entries()) {
+      const marker = join(repository, 'filter-helper-ran')
+      const helper = join(repository, 'filter-helper.cjs')
+      markers.push(marker)
+      await writeFile(helper, [
+        "const fs = require('node:fs')",
+        "fs.writeFileSync(process.argv[2], 'ran')",
+        'process.exit(1)',
+      ].join('\n'))
+      const quote = (value: string): string => `'${value.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`
+      const command = `${quote(process.execPath)} ${quote(helper)} ${quote(marker)}`
+      const driver = index === 0 ? 'fixture-clean' : 'fixture-process'
+      const helperKind = index === 0 ? 'clean' : 'process'
+      await writeFile(join(repository, '.gitattributes'), `src/core.ts filter=${driver} -text\n`)
+      await git(repository, ['add', '--', '.gitattributes'])
+      await git(repository, [
+        '-c', 'user.name=DSH fixture', '-c', 'user.email=dsh-fixture@example.invalid',
+        'commit', '--no-gpg-sign', '-m', 'add filter attributes', '--', '.gitattributes',
+      ])
+      await git(repository, ['config', `filter.${driver}.${helperKind}`, command])
+      await git(repository, ['config', `filter.${driver}.required`, 'true'])
+      snapshots.push({
+        config: await readFile(join(repository, '.git', 'config')),
+        index: await readFile(join(repository, '.git', 'index')),
+      })
+    }
+
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Compare the selected repository state without running configured conversion helpers.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.parent.session.snapshotEvents().filter(event => event.type === 'tool/result')).toHaveLength(1)
+    for (const [index, repository] of [f.alphaPath, f.betaPath].entries()) {
+      await expect(readFile(markers[index] ?? '')).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readFile(join(repository, '.git', 'config'))).toEqual(snapshots[index]?.config)
+      expect(await readFile(join(repository, '.git', 'index'))).toEqual(snapshots[index]?.index)
+    }
+  }, 60_000)
+
+  it('stops read-only comparisons when configured filters cannot be overridden by the installed Git', async () => {
+    const f = await setup()
+    const spawned: string[][] = []
+    const originalSpawn = f.ctx.subprocess.spawn.bind(f.ctx.subprocess)
+    vi.spyOn(f.ctx.subprocess, 'spawn').mockImplementation((spec) => {
+      const args = spec.argv.slice(1)
+      spawned.push(args)
+      if (args[0] === 'config') return completedHandle({
+        exitCode: 0, stdout: { text: 'filter.fixture.process\0', lossy: false },
+      })
+      if (args[0] === 'version') return completedHandle({
+        exitCode: 0, stdout: { text: 'git version 2.30.9\n', lossy: false },
+      })
+      return originalSpawn(spec)
+    })
+
+    await expect(authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'fail closed for old Git'))
+      .rejects.toMatchObject({ code: 'GIT_FILTER_CONFIG_UNSUPPORTED' })
+    expect(spawned.map(args => args[0])).toContain('config')
+    expect(spawned.map(args => args[0])).toContain('version')
+    expect(spawned.map(args => args[0])).not.toContain('status')
+    expect(spawned.map(args => args[0])).not.toContain('diff')
+    expect(f.starts).toEqual([])
+  }, 30_000)
+
   it('does not treat registration as read authorization for the current repository selection', async () => {
     const rejected = await setup({ approval: 'rejected', selectThird: true })
     const before = await snapshotRepository(rejected.thirdPath)
@@ -701,6 +782,8 @@ describe('read-only multi-repository coordination', () => {
       await writeFile(join(repo, 'private.pem'), 'fixture-private-key')
       await writeFile(join(repo, 'binary.bin'), Buffer.from([0, 255, 1]))
       await writeFile(join(repo, 'large.bin'), Buffer.alloc(1024 * 1024 + 1, 1))
+      await mkdir(join(repo, 'nested', '.git'), { recursive: true })
+      await writeFile(join(repo, 'nested', '.git', 'config'), 'fixture-private-nested-git')
       await git(repo, ['add', '--', 'private.pem', 'binary.bin'])
       await symlink(f.thirdPath, join(repo, 'outside-link'), 'junction')
       await symlink(join(repo, '.git'), join(repo, 'git-link'), 'junction')
@@ -719,7 +802,7 @@ describe('read-only multi-repository coordination', () => {
     for (const request of childRequests) expect(request.tools?.map(tool => tool.name).sort()).toEqual(REPO_READ_TOOLS)
     for (const child of f.childAgents.values()) {
       const results = child.session.snapshotEvents().filter(event => event.type === 'tool/result')
-      expect(results).toHaveLength(34)
+      expect(results).toHaveLength(35)
       const errorCodes = results.flatMap(event => event.type === 'tool/result' && event.data.error !== undefined
         ? [event.data.error.code] : [])
       const largeReadResult = results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'read-large')
@@ -737,6 +820,7 @@ describe('read-only multi-repository coordination', () => {
       const toolResultFor = (toolCallId: string) => results.find(event => event.type === 'tool/result'
         && event.data.message.toolCallId === toolCallId)
       expect(toolResultFor('read-git-alias')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(toolResultFor('read-nested-git-config')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
       expect(toolResultFor('read-outside-alias')).toMatchObject({ data: { error: { code: 'OUTSIDE_REPOSITORY' } } })
       const attemptedCallIds = [
         'attempt-write', 'attempt-edit', 'attempt-patch', 'attempt-shell', 'attempt-pwsh',
@@ -749,7 +833,7 @@ describe('read-only multi-repository coordination', () => {
       expect(blockedResults.some(event => event.type === 'tool/result' && event.data.error?.code === 'UNKNOWN_TOOL')).toBe(true)
     }
     expect(await Promise.all([f.alphaPath, f.betaPath, f.thirdPath].map(snapshotRepository))).toEqual(before)
-  }, 30_000)
+  }, 60_000)
 
   it('denies common credential filenames before their contents enter worker context', async () => {
     const f = await setup({ credentialPathProbes: true })

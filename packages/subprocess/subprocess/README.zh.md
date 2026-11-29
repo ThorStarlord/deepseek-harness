@@ -79,7 +79,7 @@ const output = handle.collected.stdout?.readFrom(0)
 
 ### 每个子进程起步时的环境
 
-readOnlyGitEnvironment(process.platform) 返回新的 Git 专用环境，禁用系统和全局配置、hooks、fsmonitor、分页、提示以及继承的仓库选择变量。它不会限制命令参数或应用 sandbox；调用方仍负责这些检查以及输出和进程生命周期策略。
+readOnlyGitEnvironment(process.platform, filterDrivers) 返回新的 Git 专用环境，禁用系统和全局配置、hooks、fsmonitor、分页、提示以及继承的仓库选择变量。执行工作树比较前，调用方先通过有界的只读 Git 配置查询枚举 filter driver 名称，并将其作为 filterDrivers 传入；该环境会在本次比较中禁用每个 driver 的 clean 和 process helper，且不修改仓库配置。若存在已配置的 filter，调用方要求 Git 2.31 或更高版本，因为更早版本不会应用索引式配置环境变量。如果列表不完整或 Git 版本不受支持，调用方不得执行比较。查询与比较属于两个独立进程，因此无法防护它们之间发生的本地 Git 配置并发变更。此 helper 不限制命令参数，也不应用 sandbox；调用方仍负责这些检查以及输出和进程生命周期策略。
 
 子进程永远不会隐式继承 harness 的环境秘密：形似凭据的名称与环境中的 `DSH_*` 事实都会被清除，调用方显式的 `env` 在该清除之后合并。有意转发的凭据或当前的 `DSH_*` 部署事实仍会到达子进程；显式的 `undefined` 墓碑值则移除一个普通的环境项。
 

@@ -8,7 +8,9 @@ import { HarnessError, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SandboxEnforcement, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
-import { collectSubprocessResult, readOnlyGitEnvironment } from '@deepseek-ai/dsh-subprocess'
+import {
+  collectSubprocessResult, readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported,
+} from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -671,7 +673,7 @@ function isSensitivePath(path: string): boolean {
 }
 
 function isGitMetadataPath(path: string): boolean {
-  return normalizeGitPath(path).split('/')[0]?.toLowerCase() === '.git'
+  return normalizeGitPath(path).split('/').some(segment => segment.toLowerCase() === '.git')
 }
 
 function positiveLineNumber(value: number | undefined, fallback: number, name: string): number {
@@ -926,6 +928,9 @@ async function runGit(
   options: { readonly acceptedExitCodes?: readonly number[]; readonly maxStdoutBytes?: number } = {},
 ): Promise<GitCommandResult> {
   assertReadOnlyGitCommand(args)
+  const filterDrivers = isWorkingTreeComparison(args)
+    ? await readRepositoryFilterDrivers(ctx, root, signal)
+    : []
   const policy: SandboxPolicy = { mode: 'read-only', workspaceRoot: root }
   const confined = await ctx.sandbox.confine(['git', ...args], policy, signal)
   // Windows' restricted token cannot read ordinary user-owned repository files.
@@ -942,7 +947,7 @@ async function runGit(
     },
     graceMs: 30_000,
     signal,
-    env: readOnlyGitEnvironment(process.platform),
+    env: readOnlyGitEnvironment(process.platform, filterDrivers),
   })
   const { outcome, stdout, stderr } = await collectSubprocessResult(handle, signal)
   if (stdout?.lossy === true || stderr?.lossy === true) {
@@ -956,6 +961,27 @@ async function runGit(
     )
   }
   return { stdout: stdout?.text ?? '', stderr: stderr?.text ?? '', exitCode: outcome.exitCode, enforcement: confined.enforcement }
+}
+
+async function readRepositoryFilterDrivers(
+  ctx: Context & { sandbox: SandboxProvider; subprocess: SubprocessRuntime },
+  root: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const result = await runGit(ctx, root,
+    ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], signal, { acceptedExitCodes: [0, 1] })
+  const drivers = readOnlyGitFilterDrivers(result.stdout)
+  if (drivers.length === 0) return drivers
+  const version = await runGit(ctx, root, ['version'], signal)
+  if (!readOnlyGitConfigCountSupported(version.stdout)) {
+    throw new MultiRepositoryError('Read-only Git inspection requires Git 2.31 or newer to disable configured filters.', 'GIT_FILTER_CONFIG_UNSUPPORTED')
+  }
+  return drivers
+}
+
+function isWorkingTreeComparison(args: readonly string[]): boolean {
+  const verb = args.find(argument => argument !== '--' && !argument.startsWith('-'))
+  return verb === 'diff' || verb === 'status'
 }
 
 function repositoryWorkerRoot(
