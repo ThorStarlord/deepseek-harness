@@ -88,6 +88,7 @@ describe('read-only Git subprocess environment', () => {
     expect(readOnlyGitConfigCountSupported('git version 2.30.9')).toBe(false)
     expect(readOnlyGitConfigCountSupported('git version 2.31.0garbage')).toBe(false)
     expect(readOnlyGitConfigCountSupported('git version 2.31.0.rc1')).toBe(false)
+    expect(readOnlyGitConfigCountSupported('git version 999999999999999999999.31.0')).toBe(false)
     expect(readOnlyGitConfigCountSupported('unknown')).toBe(false)
   })
 })

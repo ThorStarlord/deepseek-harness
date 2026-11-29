@@ -80,5 +80,7 @@ export function readOnlyGitConfigCountSupported(output: string): boolean {
   if (match === null) return false
   const major = Number(match[1])
   const minor = Number(match[2])
+  const patch = Number(match[3])
+  if (![major, minor, patch].every(Number.isSafeInteger)) return false
   return major > 2 || major === 2 && minor >= 31
 }
