@@ -178,6 +178,20 @@ describe('CI workflow', () => {
     }
   })
 
+  it.each([
+    ['Linux', '.github/workflows/ci.yml', 'node-24-coverage'],
+    ['Windows', '.github/workflows/ci-windows.yml', 'windows-coverage'],
+  ])('builds profile artifacts before %s coverage process tests', (_platform, file, jobName) => {
+    const job = workflowJob(loadWorkflow(file), jobName)
+    if (!Array.isArray(job.steps)) throw new TypeError('coverage job must define steps')
+    const steps = job.steps.filter(isRecord)
+    const artifacts = steps.findIndex(step => step.run === 'pnpm run build:artifacts')
+    const coverage = steps.findIndex(step => step.run === 'pnpm run check:ci:coverage')
+
+    expect(artifacts).toBeGreaterThanOrEqual(0)
+    expect(coverage).toBeGreaterThan(artifacts)
+  })
+
   it('selects PR artifact compilation inside the Python executable builder', () => {
     const job = workflowJob(loadWorkflow('.github/workflows/build-exe-for-python-sdk.yml'), 'build')
     if (!Array.isArray(job.steps)) throw new TypeError('Python runtime builder must define steps')
@@ -1524,6 +1538,7 @@ describe('Issue lifecycle workflow', () => {
 
     expect(lifecycle.on).toHaveProperty('pull_request')
     expect(lifecycle.on).toHaveProperty('pull_request_review')
+    expect(lifecycleJob.if).toContain("github.repository == 'deepseek-harness/deepseek-harness'")
     expect(lifecycleJob.if).toContain("github.event.review.state == 'changes_requested'")
     expect(lifecycleJob.if).toContain('github.event.changes.body != null')
     // Keep the subscription-type gates: issue-lifecycle does not re-subscribe
@@ -1566,7 +1581,7 @@ describe('Issue lifecycle workflow', () => {
     expect(preflightStep?.run).toContain('if [ -f .github/issue-management/selective-preflight.json ]; then')
     expect(preflightStep?.run).toContain('node .github/issue-management/policy.mjs pr-preflight')
     expect(preflightStep?.if).toBeUndefined()
-    expect(policyJob.if).toBeUndefined()
+    expect(policyJob.if).toBe("github.repository == 'deepseek-harness/deepseek-harness'")
     expect(validateStep?.if).toBe("${{ steps.preflight.outputs.legacy-automated != 'true' }}")
 
     expect(tokenStep).toMatchObject({

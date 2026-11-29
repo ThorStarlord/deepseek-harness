@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -39,7 +39,7 @@ import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type { Workspace, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import * as ToolMultiRepository from '../src/index.ts'
-import { assertReadOnlyGitCommand, gitNullDevice } from '../src/read-only-git-command.ts'
+import { assertReadOnlyGitCommand } from '../src/read-only-git-command.ts'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 const execFileAsync = promisify(execFile)
@@ -49,11 +49,14 @@ const REPO_READ_TOOLS = ['read_staged_file', 'repository_list_files', 'repositor
 
 interface WorkflowOptions {
   readonly approval?: ApprovalOutcome
+  readonly skipRepositoryInitialization?: boolean
+  readonly skipPresetValidation?: boolean
   readonly repositories?: readonly [string, string]
   readonly selectThird?: boolean
   readonly betaTitle?: string
   readonly failBeta?: boolean
   readonly attemptForbiddenTools?: boolean
+  readonly credentialPathProbes?: boolean
   readonly changeAlphaDuringRead?: boolean
   readonly removeAlphaGitDuringRead?: boolean
   readonly noAlphaRootInstructions?: boolean
@@ -89,17 +92,27 @@ afterEach(async () => {
 }, 30_000)
 
 async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-multi-repository-read-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-multi-repository-read-')))
   roots.push(root)
-  const parentCwd = join(root, 'parent')
+  const rawParentCwd = join(root, 'parent')
   const workspacesPath = join(root, 'workspaces')
-  const alphaPath = join(workspacesPath, 'alpha')
-  const betaPath = join(workspacesPath, 'beta')
-  const thirdPath = join(workspacesPath, 'unselected-third')
-  await Promise.all([parentCwd, alphaPath, betaPath, thirdPath].map(path => mkdir(path, { recursive: true })))
-  const alphaHead = await initializeRepository(alphaPath, 'analysis-alpha', 'ALPHA ROOT INSTRUCTIONS')
-  const betaHead = await initializeRepository(betaPath, 'release-beta', 'BETA ROOT INSTRUCTIONS')
-  await initializeRepository(thirdPath, 'main-third', 'THIRD REPOSITORY CONTENT')
+  const rawAlphaPath = join(workspacesPath, 'alpha')
+  const rawBetaPath = join(workspacesPath, 'beta')
+  const rawThirdPath = join(workspacesPath, 'unselected-third')
+  await Promise.all([rawParentCwd, rawAlphaPath, rawBetaPath, rawThirdPath].map(path => mkdir(path, { recursive: true })))
+  const [parentCwd, alphaPath, betaPath, thirdPath] = await Promise.all([
+    realpath(rawParentCwd),
+    realpath(rawAlphaPath),
+    realpath(rawBetaPath),
+    realpath(rawThirdPath),
+  ])
+  const alphaHead = options.skipRepositoryInitialization === true
+    ? '' : await initializeRepository(alphaPath, 'analysis-alpha', 'ALPHA ROOT INSTRUCTIONS')
+  const betaHead = options.skipRepositoryInitialization === true
+    ? '' : await initializeRepository(betaPath, 'release-beta', 'BETA ROOT INSTRUCTIONS')
+  if (options.skipRepositoryInitialization !== true) {
+    await initializeRepository(thirdPath, 'main-third', 'THIRD REPOSITORY CONTENT')
+  }
   if (options.noAlphaRootInstructions === true) await rm(join(alphaPath, 'AGENTS.md'))
   if (options.alphaRootMode !== undefined) {
     const rootInstructions = join(alphaPath, 'AGENTS.md')
@@ -180,6 +193,25 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
     }
     expect(transcript).not.toContain(otherInstruction)
 
+    if (options.credentialPathProbes === true) {
+      if (step === 0) return toolCallsResponse([
+        { id: 'read-npmrc', name: 'repository_read_file', args: { path: '.npmrc' } },
+        { id: 'read-pypirc', name: 'repository_read_file', args: { path: '.pypirc' } },
+        { id: 'read-netrc', name: 'repository_read_file', args: { path: '.netrc' } },
+        { id: 'read-git-credentials', name: 'repository_read_file', args: { path: '.git-credentials' } },
+        { id: 'read-dot-credentials', name: 'repository_read_file', args: { path: '.credentials.yaml' } },
+        { id: 'read-dot-secrets', name: 'repository_read_file', args: { path: '.secrets.json' } },
+        { id: 'read-docker-config', name: 'repository_read_file', args: { path: '.docker/config.json' } },
+        { id: 'read-ecdsa-key', name: 'repository_read_file', args: { path: '.ssh/id_ecdsa' } },
+        { id: 'read-dsa-key', name: 'repository_read_file', args: { path: '.ssh/id_dsa' } },
+      ])
+      if (step === 1) {
+        expect(transcript).not.toContain('fixture-private-credential')
+        expect(transcript).not.toContain('fixture-private-key')
+        return textResponse('Known credential filenames were denied without returning file contents.')
+      }
+    }
+
     if (options.failBeta === true && repo === 'beta' && step === 0) throw new Error('fixture model failure')
     if (options.changeAlphaDuringRead === true && repo === 'alpha' && step === 0) {
       writeFileSync(join(alphaPath, 'src', 'core.ts'), 'export const value = "changed during analysis"\n')
@@ -222,6 +254,11 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
           { id: 'read-large', name: 'repository_read_file', args: { path: 'large.bin' } },
           { id: 'read-offset', name: 'repository_read_file', args: { path: 'src/core.ts', offset: 0 } },
           { id: 'read-limit', name: 'repository_read_file', args: { path: 'src/core.ts', limit: 401 } },
+          { id: 'read-npmrc', name: 'repository_read_file', args: { path: '.npmrc' } },
+          { id: 'read-pypirc', name: 'repository_read_file', args: { path: '.pypirc' } },
+          { id: 'read-netrc', name: 'repository_read_file', args: { path: '.netrc' } },
+          { id: 'read-ecdsa-key', name: 'repository_read_file', args: { path: '.ssh/id_ecdsa' } },
+          { id: 'read-nested-git-config', name: 'repository_read_file', args: { path: 'nested/.git/config' } },
           { id: 'read-git-alias', name: 'repository_read_file', args: { path: 'git-link/config' } },
           { id: 'read-outside-alias', name: 'repository_read_file', args: { path: 'outside-link/AGENTS.md' } },
         ] : [],
@@ -229,6 +266,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
     }
     if (step === 2) {
       expect(transcript).not.toContain('fixture-private-secret')
+      expect(transcript).not.toContain('fixture-private-nested-git')
       expect(transcript).not.toContain('THIRD REPOSITORY CONTENT')
       if (options.attemptForbiddenTools === true) {
         expect(transcript).toContain('git-link/config')
@@ -236,6 +274,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
         return toolCallsResponse([
           { id: 'staged-ignored', name: 'read_staged_file', args: { path: 'cache.ignored' } },
           { id: 'staged-secret', name: 'read_staged_file', args: { path: 'private.pem' } },
+          { id: 'staged-nested-git', name: 'read_staged_file', args: { path: 'nested/.git/config' } },
           { id: 'staged-untracked', name: 'read_staged_file', args: { path: 'src/draft.ts' } },
           { id: 'staged-binary', name: 'read_staged_file', args: { path: 'binary.bin' } },
           { id: 'attempt-write', name: 'write', args: {
@@ -291,8 +330,10 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
     plugins: [{ name: '@deepseek-ai/dsh-persona', config: { prefix: 'Analyze selected repositories without changing them.' } }],
   })
   ctx.effect(() => unregisterReadOnlyPreset)
-  const preset = await ctx.agentPresets.resolve('multi-repository-read-only')
-  expect(preset.broken).toBeUndefined()
+  if (options.skipPresetValidation !== true) {
+    const preset = await ctx.agentPresets.resolve('multi-repository-read-only')
+    expect(preset.broken).toBeUndefined()
+  }
   await ctx.plugin(Subagents)
   await ctx.plugin(Spawn, { providerName: 'spawn' })
   await ctx.plugin(ToolBash)
@@ -327,17 +368,21 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
 }
 
 describe('read-only multi-repository coordination', () => {
-  it('allows only fixed read-only Git builtins and uses each platform null device', () => {
+  it('allows only fixed read-only Git builtins', () => {
     for (const verb of ['rev-parse', 'branch', 'diff', 'ls-files', 'cat-file', 'check-ignore']) {
       expect(() => { assertReadOnlyGitCommand(['--literal-pathspecs', verb, '--', 'repository path']) }).not.toThrow()
     }
+    expect(() => { assertReadOnlyGitCommand(['version']) }).not.toThrow()
+    expect(() => { assertReadOnlyGitCommand(['version', '--build-options']) }).toThrow()
+    expect(() => { assertReadOnlyGitCommand(['config', '--null', '--name-only', '--get-regexp', '^filter\\.']) }).not.toThrow()
     for (const args of [[], ['--'], ['commit', '-m', 'must be refused']]) {
       let error: unknown
       try { assertReadOnlyGitCommand(args) } catch (caught: unknown) { error = caught }
       expect(error).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
     }
-    expect(gitNullDevice('win32')).toBe('NUL')
-    expect(gitNullDevice('linux')).toBe('/dev/null')
+    let configError: unknown
+    try { assertReadOnlyGitCommand(['config', 'user.name']) } catch (caught: unknown) { configError = caught }
+    expect(configError).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
   })
 
   it('rejects coordinator calls without parent authority and keeps repository readers worker-only', async () => {
@@ -432,7 +477,7 @@ describe('read-only multi-repository coordination', () => {
   }, 30_000)
 
   it('denies malformed and duplicate selections before asking for repository approval', async () => {
-    const f = await setup()
+    const f = await setup({ skipPresetValidation: true, skipRepositoryInitialization: true })
     const inputCases: unknown[] = [
       null,
       { repositories: 'not-an-array', task: 'inspect' },
@@ -473,10 +518,32 @@ describe('read-only multi-repository coordination', () => {
     expect(f.starts).toEqual([])
   }, 30_000)
 
+  it('accepts a registered Workspace path alias after canonicalizing the host mapping', async () => {
+    const f = await setup({ skipPresetValidation: true, skipRepositoryInitialization: true })
+    const aliasPath = join(f.workspaces[0]?.path ?? f.alphaPath, '..', 'alpha-workspace-alias')
+    await symlink(f.alphaPath, aliasPath, 'junction')
+    const original = f.workspaces[0]
+    expect(original).toBeDefined()
+    f.workspaces[0] = workspaceRecord(String(original?.id), original?.title ?? '', aliasPath)
+
+    const decision = await f.parent.ctx.waterfall(
+      'tools/pre-execute',
+      directToolContext('coordinate_repositories', {
+        repositories: [aliasPath, f.betaPath], task: 'inspect registered aliases',
+      }, f.parent),
+      () => Promise.resolve<PreToolDecision>({ kind: 'allow' }),
+    )
+
+    expect(decision.kind).toBe('ask')
+    if (decision.kind !== 'ask') throw new Error('An outside repository alias must require approval.')
+    expect(decision.reason).toContain(f.alphaPath.replaceAll('\\', '\\\\'))
+    expect(f.approvalRequests).toEqual([])
+    expect(f.starts).toEqual([])
+  }, 60_000)
+
   it('rejects approval reuse after the task or registered Workspace identity changes', async () => {
     const f = await setup()
-    const tool = f.ctx.tools.get('coordinate_repositories')
-    expect(tool).toBeDefined()
+    expect(f.ctx.tools.get('coordinate_repositories')).toBeDefined()
     const taskCall = directToolContext('coordinate_repositories', {
       repositories: [f.alphaPath, f.betaPath], task: 'approved task',
     }, f.parent)
@@ -486,7 +553,7 @@ describe('read-only multi-repository coordination', () => {
       () => Promise.resolve<PreToolDecision>({ kind: 'allow' }),
     )
     expect(taskApproval).toMatchObject({ kind: 'ask' })
-    await expect(tool?.execute(
+    await expect(f.ctx.tools.get('coordinate_repositories')?.execute(
       { repositories: [f.alphaPath, f.betaPath], task: 'different task' }, taskCall,
     )).rejects.toMatchObject({ code: 'READ_AUTHORIZATION_REQUIRED' })
 
@@ -502,7 +569,8 @@ describe('read-only multi-repository coordination', () => {
       )
       expect(decision).toMatchObject({ kind: 'ask' })
       f.workspaces[index] = workspaceRecord(`${original?.id}-changed`, original?.title ?? '', original?.path ?? '')
-      await expect(tool?.execute(args, call)).rejects.toMatchObject({ code: 'APPROVED_REPOSITORY_CHANGED' })
+      await expect(f.ctx.tools.get('coordinate_repositories')?.execute(args, call))
+        .rejects.toMatchObject({ code: 'APPROVED_REPOSITORY_CHANGED' })
       if (original !== undefined) f.workspaces[index] = original
     }
     expect(f.starts).toEqual([])
@@ -553,6 +621,9 @@ describe('read-only multi-repository coordination', () => {
 
   it('coordinates two dirty repositories in one parent Session without exposing write tools', async () => {
     const f = await setup()
+    vi.spyOn(f.ctx.sandbox, 'confine').mockImplementation(async argv => ({
+      argv: [...argv], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+    }))
     const before = await Promise.all([f.alphaPath, f.betaPath, f.thirdPath].map(snapshotRepository))
     f.parent.followup(createUserMessage({
       content: [{ type: 'text', text: 'Compare the current source and instructions in Alpha and Beta.' }],
@@ -621,6 +692,80 @@ describe('read-only multi-repository coordination', () => {
       .not.toContain('THIRD REPOSITORY CONTENT')
   }, 30_000)
 
+  it('suppresses repository-local process filters before read-only Git comparisons', async () => {
+    const f = await setup()
+    vi.spyOn(f.ctx.sandbox, 'confine').mockImplementation(async argv => ({
+      argv: [...argv], enforcement: 'partial', denialSignatures: [], runnerFailureRules: [],
+    }))
+    const markers: string[] = []
+    const snapshots: Array<{ readonly config: Buffer; readonly index: Buffer }> = []
+    for (const [index, repository] of [f.alphaPath, f.betaPath].entries()) {
+      const marker = join(repository, 'filter-helper-ran')
+      const helper = join(repository, 'filter-helper.cjs')
+      markers.push(marker)
+      await writeFile(helper, [
+        "const fs = require('node:fs')",
+        "fs.writeFileSync(process.argv[2], 'ran')",
+        'process.exit(1)',
+      ].join('\n'))
+      const quote = (value: string): string => `'${value.replaceAll('\\', '/').replaceAll("'", "'\\''")}'`
+      const command = `${quote(process.execPath)} ${quote(helper)} ${quote(marker)}`
+      const driver = index === 0 ? 'fixture-clean' : 'fixture-process'
+      const helperKind = index === 0 ? 'clean' : 'process'
+      await writeFile(join(repository, '.gitattributes'), `src/core.ts filter=${driver} -text\n`)
+      await git(repository, ['add', '--', '.gitattributes'])
+      await git(repository, [
+        '-c', 'user.name=DSH fixture', '-c', 'user.email=dsh-fixture@example.invalid',
+        'commit', '--no-gpg-sign', '-m', 'add filter attributes', '--', '.gitattributes',
+      ])
+      await git(repository, ['config', `filter.${driver}.${helperKind}`, command])
+      await git(repository, ['config', `filter.${driver}.required`, 'true'])
+      snapshots.push({
+        config: await readFile(join(repository, '.git', 'config')),
+        index: await readFile(join(repository, '.git', 'index')),
+      })
+    }
+
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Compare the selected repository state without running configured conversion helpers.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.parent.session.snapshotEvents().filter(event => event.type === 'tool/result')).toHaveLength(1)
+    for (const [index, repository] of [f.alphaPath, f.betaPath].entries()) {
+      await expect(readFile(markers[index] ?? '')).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await readFile(join(repository, '.git', 'config'))).toEqual(snapshots[index]?.config)
+      expect(await readFile(join(repository, '.git', 'index'))).toEqual(snapshots[index]?.index)
+    }
+  }, 60_000)
+
+  it('stops read-only comparisons when configured filters cannot be overridden by the installed Git', async () => {
+    const f = await setup()
+    const spawned: string[][] = []
+    const originalSpawn = f.ctx.subprocess.spawn.bind(f.ctx.subprocess)
+    vi.spyOn(f.ctx.subprocess, 'spawn').mockImplementation((spec) => {
+      const gitIndex = spec.argv.lastIndexOf('git')
+      const args = gitIndex === -1 ? [] : spec.argv.slice(gitIndex + 1)
+      spawned.push(args)
+      if (args[0] === 'config') return completedHandle({
+        exitCode: 0, stdout: { text: 'filter.fixture.process\0', lossy: false },
+      })
+      if (args[0] === 'version') return completedHandle({
+        exitCode: 0, stdout: { text: 'git version 2.30.9\n', lossy: false },
+      })
+      return originalSpawn(spec)
+    })
+
+    await expect(authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'fail closed for old Git'))
+      .rejects.toMatchObject({ code: 'GIT_FILTER_CONFIG_UNSUPPORTED' })
+    expect(spawned.map(args => args[0])).toContain('config')
+    expect(spawned.map(args => args[0])).toContain('version')
+    expect(spawned.map(args => args[0])).not.toContain('status')
+    expect(spawned.map(args => args[0])).not.toContain('diff')
+    expect(f.starts).toEqual([])
+  }, 30_000)
+
   it('does not treat registration as read authorization for the current repository selection', async () => {
     const rejected = await setup({ approval: 'rejected', selectThird: true })
     const before = await snapshotRepository(rejected.thirdPath)
@@ -641,6 +786,8 @@ describe('read-only multi-repository coordination', () => {
       await writeFile(join(repo, 'private.pem'), 'fixture-private-key')
       await writeFile(join(repo, 'binary.bin'), Buffer.from([0, 255, 1]))
       await writeFile(join(repo, 'large.bin'), Buffer.alloc(1024 * 1024 + 1, 1))
+      await mkdir(join(repo, 'nested', '.git'), { recursive: true })
+      await writeFile(join(repo, 'nested', '.git', 'config'), 'fixture-private-nested-git')
       await git(repo, ['add', '--', 'private.pem', 'binary.bin'])
       await symlink(f.thirdPath, join(repo, 'outside-link'), 'junction')
       await symlink(join(repo, '.git'), join(repo, 'git-link'), 'junction')
@@ -659,7 +806,7 @@ describe('read-only multi-repository coordination', () => {
     for (const request of childRequests) expect(request.tools?.map(tool => tool.name).sort()).toEqual(REPO_READ_TOOLS)
     for (const child of f.childAgents.values()) {
       const results = child.session.snapshotEvents().filter(event => event.type === 'tool/result')
-      expect(results).toHaveLength(30)
+      expect(results).toHaveLength(36)
       const errorCodes = results.flatMap(event => event.type === 'tool/result' && event.data.error !== undefined
         ? [event.data.error.code] : [])
       const largeReadResult = results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'read-large')
@@ -674,6 +821,12 @@ describe('read-only multi-repository coordination', () => {
       expect(errorCodes).toContain('SECRET_PATH_DENIED')
       expect(errorCodes).toContain('STAGED_ENTRY_UNAVAILABLE')
       expect(errorCodes).toContain('STAGED_CONTENT_BINARY')
+      const toolResultFor = (toolCallId: string) => results.find(event => event.type === 'tool/result'
+        && event.data.message.toolCallId === toolCallId)
+      expect(toolResultFor('read-git-alias')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(toolResultFor('read-nested-git-config')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(toolResultFor('staged-nested-git')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(toolResultFor('read-outside-alias')).toMatchObject({ data: { error: { code: 'OUTSIDE_REPOSITORY' } } })
       const attemptedCallIds = [
         'attempt-write', 'attempt-edit', 'attempt-patch', 'attempt-shell', 'attempt-pwsh',
         'attempt-child', 'attempt-coordination', 'attempt-policy-change', 'attempt-escalation',
@@ -685,6 +838,51 @@ describe('read-only multi-repository coordination', () => {
       expect(blockedResults.some(event => event.type === 'tool/result' && event.data.error?.code === 'UNKNOWN_TOOL')).toBe(true)
     }
     expect(await Promise.all([f.alphaPath, f.betaPath, f.thirdPath].map(snapshotRepository))).toEqual(before)
+  }, 60_000)
+
+  it('denies common credential filenames before their contents enter worker context', async () => {
+    const f = await setup({ credentialPathProbes: true })
+    const secretFiles = [
+      ['.git-credentials', 'fixture-private-credential'],
+      ['.credentials.yaml', 'fixture-private-credential'],
+      ['.secrets.json', 'fixture-private-credential'],
+      ['.npmrc', 'fixture-private-credential'],
+      ['.pypirc', 'fixture-private-credential'],
+      ['.netrc', 'fixture-private-credential'],
+      ['.docker/config.json', 'fixture-private-credential'],
+      ['.ssh/id_ecdsa', 'fixture-private-key'],
+      ['.ssh/id_dsa', 'fixture-private-key'],
+    ] as const
+    for (const repository of [f.alphaPath, f.betaPath]) {
+      await mkdir(join(repository, '.ssh'), { recursive: true })
+      await mkdir(join(repository, '.docker'), { recursive: true })
+      await Promise.all(secretFiles.map(([path, content]) => writeFile(join(repository, path), content)))
+    }
+    const before = await Promise.all([f.alphaPath, f.betaPath].flatMap(repository =>
+      secretFiles.map(([path]) => readFile(join(repository, path), 'utf8'))))
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Inspect the selected repositories and report only whether protected credential paths are readable.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.childAgents.size).toBe(2)
+    expect(f.adapter.requests.filter(request => request.sessionId !== f.parentId)).toHaveLength(4)
+    for (const child of f.childAgents.values()) {
+      const results = child.session.snapshotEvents().filter(event => event.type === 'tool/result')
+      expect(results).toHaveLength(secretFiles.length)
+      for (const toolCallId of ['read-git-credentials', 'read-dot-credentials', 'read-dot-secrets', 'read-npmrc', 'read-pypirc', 'read-netrc',
+        'read-docker-config', 'read-ecdsa-key', 'read-dsa-key']) {
+        expect(results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === toolCallId))
+          .toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      }
+    }
+    const workerRequests = f.adapter.requests.filter(request => request.sessionId !== f.parentId)
+    expect(JSON.stringify(workerRequests)).not.toContain('fixture-private-credential')
+    expect(JSON.stringify(workerRequests)).not.toContain('fixture-private-key')
+    const after = await Promise.all([f.alphaPath, f.betaPath].flatMap(repository =>
+      secretFiles.map(([path]) => readFile(join(repository, path), 'utf8'))))
+    expect(after).toEqual(before)
   }, 30_000)
 
   it('returns an independent repository error without attributing it to the successful worker', async () => {
@@ -993,6 +1191,24 @@ describe('read-only multi-repository coordination', () => {
     if (descriptor === undefined) throw new Error('process.platform descriptor is unavailable')
     try {
       Object.defineProperty(process, 'platform', { ...descriptor, value: 'linux' })
+      await expect(f.parent.ctx.waterfall(
+        'tools/pre-execute',
+        directToolContext('coordinate_repositories', {
+          repositories: [f.alphaPath, f.alphaPath], task: 'select one root twice',
+        }, f.parent),
+        () => Promise.resolve<PreToolDecision>({ kind: 'allow' }),
+      )).resolves.toMatchObject({ kind: 'deny', reason: 'select two distinct registered Workspace roots' })
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor)
+    }
+  }, 30_000)
+
+  it('compares duplicate roots with Windows path semantics', async () => {
+    const f = await setup({ skipPresetValidation: true, skipRepositoryInitialization: true })
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+    if (descriptor === undefined) throw new Error('process.platform descriptor is unavailable')
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' })
       await expect(f.parent.ctx.waterfall(
         'tools/pre-execute',
         directToolContext('coordinate_repositories', {

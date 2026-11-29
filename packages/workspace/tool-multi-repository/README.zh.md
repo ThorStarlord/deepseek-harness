@@ -28,7 +28,7 @@ kind: "package-reference"
 
 ### 选择与授权
 
-两个选定路径都必须是绝对路径、已注册的 Workspace 根目录，并且对应不同的 Git 仓库身份。检查仓库内容前，现有的一次性审批流程会请用户批准本次操作的两个确切根目录和任务。注册本身不授予访问权，只读访问授权也不会授予写入权限。
+两个选定路径都必须解析为绝对路径、已注册的 Workspace 根目录，并且对应不同的 Git 仓库身份。比较所选根目录与主机进程路径时会先解析文件系统别名。检查仓库内容前，现有的一次性审批流程会请用户批准本次操作的两个确切根目录和任务。注册本身不授予访问权，只读访问授权也不会授予写入权限。
 
 ### 仓库状态
 
@@ -66,14 +66,15 @@ Web 应用配置已提供只读预设和此工具。其他组合必须提供等�
 
 父工具调用会先经过现有的一次性审批流程，然后才检查仓库。协调器验证两个 Workspace 的身份，并为每个根目录运行一个子 Session。每个子 Session 固定使用 DSH `read-only` 沙箱策略，只能使用 `repository_list_files`、`repository_read_file` 和 `read_staged_file`。它没有通用文件系统、shell、subprocess、写入、子代理委派或沙箱策略工具。
 
-仓库读取工具会针对子 Session 选定的根目录检查每个请求路径，排除忽略文件和敏感文件路径，并限制返回的文件内容大小。协调器分别报告每个根目录的 Git 状态，并将两个工作者的结果返回给同一个父 Session。
+仓库读取工具会针对子 Session 选定的根目录检查每个请求路径，排除忽略文件和敏感文件路径，并限制返回的文件内容大小。工具会排除所有路径层级中的 `.git` 元数据。执行工作树比较前，协调器通过有界 Git 配置查询枚举仓库本地 clean/process filter driver，并在本次比较中禁用这些 helper，不修改仓库配置。存在已配置的 filter 时，Git 必须为 2.31 或更高版本；若枚举不完整或版本较旧，比较会停止。
 
 在 Windows 上，ACL 沙箱报告部分强制执行，其受限令牌无法读取普通用户拥有的仓库文件。因此，固定且由内部构造的 Git 只读命令会通过主机 subprocess 提供方运行；子 Session 仍没有 subprocess 工具，也不能提供调用命令。这些 Git 读取在 Windows 上没有进程级沙箱约束。工具级文件读取仍限制在选定 Workspace 内，但这不等于进程级读取隔离。
 
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | 注册协调与仓库读取工具，验证选择，运行子 Session 并归属结果 |
-| [`src/read-only-git-command.ts`](src/read-only-git-command.ts) | 限制内部 Git 命令并选择主机空设备路径 |
+| [`src/read-only-git-command.ts`](src/read-only-git-command.ts) | 只读 Git 命令 白名单 |
+| [`read-only-git-environment.ts`](../../subprocess/subprocess/src/read-only-git-environment.ts) | 构建固定的 Git 子进程环境并禁用已枚举的 filter helper |
 | [`tests/workflow.spec.ts`](tests/workflow.spec.ts) | 覆盖两个脏仓库、授权、工具限制、源变化、失败和取消 |
 | [`tests/loader-composition.spec.ts`](tests/loader-composition.spec.ts) | 通过已发布的 headless profile 和 Loader 执行只读工作流 |
 
@@ -120,7 +121,8 @@ Tool arguments: {"repositories":["C:\\work\\api","D:\\work\\cli"],"task":"Analyz
 
 - **只能选两个根目录** — 一次调用仅接受两个不同的已注册本地 Git Workspace。
 - **读取实时源内容** — 工作人员会随时间读取当前工作区和索引，而非不可变快照。并发编辑可能使发现过时；返回的状态检查只能尽力检测变化。
-- **忽略文件和敏感文件** — 不会自动包含忽略文件内容；读取工具会排除敏感路径和 `.git` 元数据。
+- **忽略文件和敏感文件** — 不会自动包含忽略文件内容。读取工具会排除 `.git` 元数据，以及匹配已知名称的路径，例如 `.env*`、`.git-credentials`、`.npmrc`、`.pypirc`、`.netrc` 和 `.docker/config.json`，以及凭据或密钥名称、常见私钥扩展名和 SSH `id_rsa`、`id_ed25519`、`id_ecdsa` 或 `id_dsa` 密钥。此文件名启发式无法检测以普通文件名存储的任意密钥值。
+- **检查期间的 filter 配置变化** — Git 会在不同进程中枚举 filter driver 并比较工作树。枚举后新增的 filter 仍可能在比较期间运行；此 helper 不会隔离 Git 与并发的仓库配置写入。
 - **基于路径的读取限制** — 文件系统会检查解析后的路径是否位于各自选定根目录内，但其元数据无法识别硬链接别名。所选目录树中可能存在指向其他位置数据的内部硬链接，DSH 无法将其识别为外部文件。
 - **Windows 进程隔离** — Windows ACL 强制执行不完整，因此固定 Git 检查命令以主机进程运行。子 Session 没有模型可调用的进程工具，但 Windows 不会在进程级限制这些内部 Git 读取。DSH 文件读取工具会检查选定根目录内的路径限制。
 - **没有写入流程** — 此能力不会创建克隆，也不会修改源文件、索引或 Git 状态。写入委派仍不可用，须另行完成安全资格验证。

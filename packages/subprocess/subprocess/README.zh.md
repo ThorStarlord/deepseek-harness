@@ -52,6 +52,8 @@ const { exitCode, signal } = await handle.done
 const output = handle.collected.stdout?.readFrom(0)
 ```
 
+批处理命令若需要在受管理的进程范围退出后同时读取退出事实和已收集输出，可调用 `collectSubprocessResult(handle, signal)`。它先等待 `done` 和 `waitForExit()`，再读取 stdout 与 stderr。若取消信号在进程范围结束前中断等待，助手会抛出信号原因且不会返回部分输出。其他生命周期错误原样传播，调用方负责解释退出码、输出丢失以及命令专属错误。
+
 ### 选择输出投递方式
 
 - `'pipe'` 把原始流交给你做自己的协议分帧——LSP 主机用 JSON-RPC，ACP（Agent Client Protocol）后端用 ndjson。
@@ -76,6 +78,8 @@ const output = handle.collected.stdout?.readFrom(0)
 终端请求可显式启用 `shellActivity`。`inspectActivity()` 结合支持的 shell 生命周期信号与自有任务观察，返回 `idle`、`busy` 或 `unknown`，以及句柄内的 revision。不支持或不完整的观察不能推出空闲；输入会使已有提示符证据失效。启用后，根 shell 退出时继续持有剩余工作，不把该退出视为终止后代进程的许可。保活和清理期限由消费者决定。
 
 ### 每个子进程起步时的环境
+
+readOnlyGitEnvironment(process.platform, filterDrivers) 返回新的 Git 专用环境，禁用系统和全局配置、hooks、fsmonitor、分页、提示以及继承的仓库选择变量。执行工作树比较前，调用方先通过有界的只读 Git 配置查询枚举 filter driver 名称，并将其传入 filterDrivers；该环境会在本次比较中禁用每个 driver 的 clean 和 process helper，且不修改仓库配置。若存在已配置的 filter，调用方要求 Git 为 2.31 或更高版本，因为更早版本不会应用索引式配置环境变量。如果列表不完整或 Git 版本不受支持，调用方不得运行比较。查询与比较属于两个独立进程；枚举后新增的 filter 仍可能在比较期间运行，因此此 helper 不会隔离 Git 与并发的本地配置写入。此 helper 不限制命令参数，也不应用 sandbox；调用方仍需负责那些检查以及输出和进程生命周期策略。
 
 子进程永远不会隐式继承 harness 的环境秘密：形似凭据的名称与环境中的 `DSH_*` 事实都会被清除，调用方显式的 `env` 在该清除之后合并。有意转发的凭据或当前的 `DSH_*` 部署事实仍会到达子进程；显式的 `undefined` 墓碑值则移除一个普通的环境项。
 

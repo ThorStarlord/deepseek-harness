@@ -8,13 +8,16 @@ import { HarnessError, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SandboxEnforcement, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
+import {
+  collectSubprocessResult, readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported,
+} from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolDefinition, ToolExecution, JsonSchemaNode, PreToolDecision } from '@deepseek-ai/dsh-tools'
 import type { Workspace, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
-import { assertReadOnlyGitCommand, gitNullDevice } from './read-only-git-command.ts'
+import { assertReadOnlyGitCommand } from './read-only-git-command.ts'
 
 /** Cordis plugin name used by Loader composition. */
 export const name = 'tool-multi-repository'
@@ -197,15 +200,20 @@ function createCoordinationTool(
       'A user must approve the exact repository selection and task before repository contents are inspected.',
     ].join(' '),
     parameters: {
-      repositories: {
-        type: 'array', required: true, minItems: 2, maxItems: 2,
-        items: { type: 'string', description: 'Absolute root path of one registered Workspace.' },
-        description: 'Exactly two absolute registered Workspace roots, in result order.',
+      type: 'object',
+      properties: {
+        repositories: {
+          type: 'array', minItems: 2, maxItems: 2,
+          items: { type: 'string', description: 'Absolute root path of one registered Workspace.' },
+          description: 'Exactly two absolute registered Workspace roots, in result order.',
+        },
+        task: {
+          type: 'string',
+          description: 'One analysis task to perform independently in each repository.',
+        },
       },
-      task: {
-        type: 'string', required: true,
-        description: 'One analysis task to perform independently in each repository.',
-      },
+      required: ['repositories', 'task'],
+      additionalProperties: false,
     },
     output: {
       schema: resultSchema,
@@ -288,7 +296,10 @@ function createStagedReadTool(
     name: STAGED_READ_TOOL,
     description: 'Read the staged Git index version of one file without changing the index or working tree.',
     parameters: {
-      path: { type: 'string', required: true, description: 'One repository-relative file path.' },
+      type: 'object',
+      properties: { path: { type: 'string', description: 'One repository-relative file path.' } },
+      required: ['path'],
+      additionalProperties: false,
     },
     output: {
       schema: {
@@ -305,6 +316,7 @@ function createStagedReadTool(
       const root = exec.agent === undefined ? undefined : repositoryWorkerRoot(exec.agent, workerRoots)
       if (root === undefined) throw new MultiRepositoryError('staged file reads are available only to an active repository worker', 'REPOSITORY_WORKER_REQUIRED')
       const gitPath = normalizeRepositoryRelativePath(root, args.path)
+      if (isGitMetadataPath(gitPath)) throw new MultiRepositoryError('Git metadata is excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       if (isSensitivePath(gitPath)) throw new MultiRepositoryError('secret-like files are excluded from repository analysis', 'SECRET_PATH_DENIED')
       if (await isIgnoredPath(ctx, root, gitPath, exec.signal)) throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
       const entries = await runGit(ctx, root, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', gitPath], exec.signal)
@@ -328,7 +340,7 @@ function createListFilesTool(
   return {
     name: 'repository_list_files',
     description: 'List tracked and unignored untracked paths in this selected repository; ignored files are omitted.',
-    parameters: {},
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: {
       schema: {
         type: 'object', additionalProperties: false,
@@ -364,9 +376,14 @@ function createWorkingTreeReadTool(
     name: 'repository_read_file',
     description: 'Read one bounded file from this selected repository working tree.',
     parameters: {
-      path: { type: 'string', required: true, description: 'One path relative to the selected repository root.' },
-      offset: { type: 'number', description: '1-based first line to return; defaults to 1.' },
-      limit: { type: 'number', description: `Maximum lines to return; defaults to ${MAX_READ_LINES}.` },
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'One path relative to the selected repository root.' },
+        offset: { type: 'integer', minimum: 1, description: '1-based first line to return; defaults to 1.' },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_READ_LINES, description: `Maximum lines to return; defaults to ${MAX_READ_LINES}.` },
+      },
+      required: ['path'],
+      additionalProperties: false,
     },
     output: {
       schema: {
@@ -395,15 +412,15 @@ function createWorkingTreeReadTool(
       if (isSensitivePath(requested) || isGitMetadataPath(requested)) {
         throw new MultiRepositoryError('secret files and Git metadata are excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       }
-      if (await isIgnoredPath(ctx, root, requested, exec.signal)) {
-        throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
-      }
       const target = await ctx.fs.resolve(requested, { cwd: root, signal: exec.signal })
       const rootTarget = await ctx.fs.resolve(root, { signal: exec.signal })
       if (!ctx.fs.contains(rootTarget, target)) throw new MultiRepositoryError('repository workers cannot read outside their selected Workspace', 'OUTSIDE_REPOSITORY')
       const canonicalPath = relative(root, ctx.fs.processPath(target))
       if (isSensitivePath(canonicalPath) || isGitMetadataPath(canonicalPath)) {
         throw new MultiRepositoryError('secret files and Git metadata are excluded from repository analysis', 'PROTECTED_PATH_DENIED')
+      }
+      if (await isIgnoredPath(ctx, root, requested, exec.signal)) {
+        throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
       }
       const info = await ctx.fs.stat(target, exec.signal)
       if (info?.type !== 'file') throw new MultiRepositoryError('repository read requires one regular file', 'FILE_NOT_FOUND')
@@ -527,7 +544,8 @@ async function resolveRegisteredSelection(
   const workspace = await findRegisteredWorkspace(fs, registry.list(), root, signal)
   if (workspace === undefined) throw new MultiRepositoryError(`path is not a registered Workspace: ${JSON.stringify(requestedPath)}`, 'WORKSPACE_NOT_SELECTED')
   const hostPath = fs.processPathFromHostPath(workspace.path)
-  if (hostPath === undefined || !samePath(hostPath, root)) {
+  const hostTarget = hostPath === undefined ? undefined : await fs.resolve(hostPath, { signal })
+  if (hostTarget === undefined || !samePath(fs.processPath(hostTarget), root)) {
     throw new MultiRepositoryError('repository workers require a local filesystem shared with the subprocess provider', 'LOCAL_FILESYSTEM_REQUIRED')
   }
   const info = await fs.stat(target, signal)
@@ -642,18 +660,21 @@ function displayPaths(paths: readonly string[]): string[] {
 
 function isSensitivePath(path: string): boolean {
   const normalized = normalizeGitPath(path)
-  return normalized.split('/').some((segment) => {
+  const segments = normalized.split('/')
+  return segments.some((segment, index) => {
     const lowered = segment.toLowerCase()
     return lowered === '.env' || lowered.startsWith('.env.')
       || /\.(?:pem|key|p12|pfx)$/iu.test(lowered)
-      || /^credentials(?:\.|$)/iu.test(lowered)
-      || /^secrets?(?:\.|$)/iu.test(lowered)
-      || /^id_(?:rsa|ed25519)/iu.test(lowered)
+      || ['.git-credentials', '.netrc', '.npmrc', '.pypirc'].includes(lowered)
+      || (lowered === 'config.json' && segments[index - 1]?.toLowerCase() === '.docker')
+      || /^\.?credentials?(?:\.|$)/iu.test(lowered)
+      || /^\.?secrets?(?:\.|$)/iu.test(lowered)
+      || /^id_(?:rsa|ed25519|ecdsa|dsa)/iu.test(lowered)
   })
 }
 
 function isGitMetadataPath(path: string): boolean {
-  return normalizeGitPath(path).split('/')[0]?.toLowerCase() === '.git'
+  return normalizeGitPath(path).split('/').some(segment => segment.toLowerCase() === '.git')
 }
 
 function positiveLineNumber(value: number | undefined, fallback: number, name: string): number {
@@ -908,13 +929,15 @@ async function runGit(
   options: { readonly acceptedExitCodes?: readonly number[]; readonly maxStdoutBytes?: number } = {},
 ): Promise<GitCommandResult> {
   assertReadOnlyGitCommand(args)
+  const filterDrivers = isWorkingTreeComparison(args)
+    ? await readRepositoryFilterDrivers(ctx, root, signal)
+    : []
   const policy: SandboxPolicy = { mode: 'read-only', workspaceRoot: root }
   const confined = await ctx.sandbox.confine(['git', ...args], policy, signal)
   // Windows' restricted token cannot read ordinary user-owned repository files.
   // Keep Git internal: only fixed read verbs run on the host process, and no
   // arbitrary subprocess tool is exposed to the delegated worker.
   const argv = confined.enforcement === 'full' ? confined.argv : ['git', ...args]
-  const windowsNull = gitNullDevice(process.platform)
   const handle = ctx.subprocess.spawn({
     argv,
     cwd: root,
@@ -925,31 +948,9 @@ async function runGit(
     },
     graceMs: 30_000,
     signal,
-    env: {
-      GIT_OPTIONAL_LOCKS: '0',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: windowsNull,
-      GIT_CONFIG_COUNT: '2',
-      GIT_CONFIG_KEY_0: 'core.fsmonitor',
-      GIT_CONFIG_VALUE_0: 'false',
-      GIT_CONFIG_KEY_1: 'core.hooksPath',
-      GIT_CONFIG_VALUE_1: windowsNull,
-      GIT_DIR: undefined,
-      GIT_WORK_TREE: undefined,
-      GIT_INDEX_FILE: undefined,
-      GIT_COMMON_DIR: undefined,
-      GIT_PREFIX: undefined,
-      GIT_OBJECT_DIRECTORY: undefined,
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
-      GIT_NO_REPLACE_OBJECTS: '1',
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_PAGER: windowsNull,
-    },
+    env: readOnlyGitEnvironment(process.platform, filterDrivers),
   })
-  const outcome = await handle.done
-  await handle.waitForExit(signal)
-  const stdout = handle.collected.stdout?.readFrom(0)
-  const stderr = handle.collected.stderr?.readFrom(0)
+  const { outcome, stdout, stderr } = await collectSubprocessResult(handle, signal)
   if (stdout?.lossy === true || stderr?.lossy === true) {
     throw new MultiRepositoryError('Git output exceeded the bounded read limit', 'GIT_OUTPUT_TRUNCATED')
   }
@@ -961,6 +962,27 @@ async function runGit(
     )
   }
   return { stdout: stdout?.text ?? '', stderr: stderr?.text ?? '', exitCode: outcome.exitCode, enforcement: confined.enforcement }
+}
+
+async function readRepositoryFilterDrivers(
+  ctx: Context & { sandbox: SandboxProvider; subprocess: SubprocessRuntime },
+  root: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const result = await runGit(ctx, root,
+    ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], signal, { acceptedExitCodes: [0, 1] })
+  const drivers = readOnlyGitFilterDrivers(result.stdout)
+  if (drivers.length === 0) return drivers
+  const version = await runGit(ctx, root, ['version'], signal)
+  if (!readOnlyGitConfigCountSupported(version.stdout)) {
+    throw new MultiRepositoryError('Read-only Git inspection requires Git 2.31 or newer to disable configured filters.', 'GIT_FILTER_CONFIG_UNSUPPORTED')
+  }
+  return drivers
+}
+
+function isWorkingTreeComparison(args: readonly string[]): boolean {
+  const verb = args.find(argument => argument !== '--' && !argument.startsWith('-'))
+  return verb === 'diff' || verb === 'status'
 }
 
 function repositoryWorkerRoot(
