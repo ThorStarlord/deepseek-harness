@@ -27,6 +27,10 @@ const REPORTED_SCREENSHOT = join(SCREENSHOT_DIR, 'home-activity-artifacts.png')
 const MODE = webSnapshotMode()
 const PROMPT = 'Reply with the single word LIGHTHOUSE and stop.'
 const execFileAsync = promisify(execFile)
+const ACTIVE_SHELL_MODULE = process.platform === 'win32'
+  ? '@deepseek-ai/dsh-tool-pwsh'
+  : '@deepseek-ai/dsh-tool-bash'
+const ACTIVE_SHELL_MODULE_TOKEN = '{{active-shell-module}}'
 
 async function createLocalRepository(
   root: string,
@@ -212,11 +216,13 @@ describe('web e2e: Home Activity artifact pointers', () => {
       [secondParentSessionId, '{{parent-session-id-2}}'],
       [firstChildSessionId, '{{child-session-id}}'],
       [activity.createdAt, '{{activity-created-at}}'],
+      [ACTIVE_SHELL_MODULE, ACTIVE_SHELL_MODULE_TOKEN],
     ] as const
     const pendingSnapshot = await captureStableAria(
       page, '[class*="centerCol"]', scaffold.workspaceCwd, { replacements: [...replacements, ...pathReplacements] },
     )
     await compareOrRefreshGolden(PENDING_EXPECTED, pendingSnapshot, MODE)
+    expect(pendingSnapshot).toContain(ACTIVE_SHELL_MODULE_TOKEN)
     expect(pendingSnapshot).toContain('Delegation state: admitted.')
     expect(pendingSnapshot).toContain('Provider report: not recorded; opening the Activity does not wait for the child Session.')
     await mkdir(SCREENSHOT_DIR, { recursive: true })
@@ -311,6 +317,7 @@ describe('web e2e: Home Activity artifact pointers', () => {
       page, '[class*="centerCol"]', scaffold.workspaceCwd, { replacements: reportReplacements },
     )
     await compareOrRefreshGolden(REPORTED_EXPECTED, reportedSnapshot, MODE)
+    expect(reportedSnapshot).toContain(ACTIVE_SHELL_MODULE_TOKEN)
     expect(reportedSnapshot).toContain('Delegation state: reported.')
     expect(reportedSnapshot).toContain('Provider report: received; DSH has not independently verified it.')
     expect(reportedSnapshot).toContain('Provider-reported output: The checklist contains two unverified migration steps.')
