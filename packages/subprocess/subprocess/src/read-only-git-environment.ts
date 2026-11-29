@@ -76,7 +76,7 @@ export function readOnlyGitFilterDrivers(output: string): string[] {
  * @returns Whether the version is Git 2.31.0 or newer.
  */
 export function readOnlyGitConfigCountSupported(output: string): boolean {
-  const match = /^git version (\d+)\.(\d+)\.(\d+)/u.exec(output.trim())
+  const match = /^git version (\d+)\.(\d+)\.(\d+)(?:\.windows\.\d+|\s+\([^)]+\))?$/iu.exec(output.trim())
   if (match === null) return false
   const major = Number(match[1])
   const minor = Number(match[2])

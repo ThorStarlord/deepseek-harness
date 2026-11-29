@@ -83,8 +83,11 @@ describe('read-only Git subprocess environment', () => {
 
   it('requires a Git version that honors indexed configuration overrides', () => {
     expect(readOnlyGitConfigCountSupported('git version 2.31.0.windows.1')).toBe(true)
+    expect(readOnlyGitConfigCountSupported('git version 2.39.5 (Apple Git-154)')).toBe(true)
     expect(readOnlyGitConfigCountSupported('git version 3.0.0')).toBe(true)
     expect(readOnlyGitConfigCountSupported('git version 2.30.9')).toBe(false)
+    expect(readOnlyGitConfigCountSupported('git version 2.31.0garbage')).toBe(false)
+    expect(readOnlyGitConfigCountSupported('git version 2.31.0.rc1')).toBe(false)
     expect(readOnlyGitConfigCountSupported('unknown')).toBe(false)
   })
 })

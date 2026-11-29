@@ -61,12 +61,12 @@ export function isSensitivePath(path: string): boolean {
   })
 }
 
-/** Identify Git metadata paths that must not enter review evidence.
+/** Identify Git metadata paths at any repository-relative depth.
  * @param path - repository-relative path to classify.
- * @returns whether the first path segment is `.git`.
+ * @returns whether any path segment is `.git`.
  */
 export function isGitMetadataPath(path: string): boolean {
-  return path.replaceAll('\\', '/').split('/')[0]?.toLowerCase() === '.git'
+  return path.replaceAll('\\', '/').split('/').some(segment => segment.toLowerCase() === '.git')
 }
 
 /** Hash the complete repository observation so later capture can detect stale evidence.

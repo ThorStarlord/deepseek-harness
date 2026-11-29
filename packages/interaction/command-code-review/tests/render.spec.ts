@@ -76,7 +76,8 @@ describe('review evidence rendering', () => {
     }
     expect(isSensitivePath('src/core.ts')).toBe(false)
     expect(isGitMetadataPath('.git/config')).toBe(true)
-    expect(isGitMetadataPath('src/.git/config')).toBe(false)
+    expect(isGitMetadataPath('src/.git/config')).toBe(true)
+    expect(isGitMetadataPath('src\\.GIT\\config')).toBe(true)
     expect(outputText([
       { type: 'reasoning', text: 'hidden analysis' },
       { type: 'text', text: ' finding ' },

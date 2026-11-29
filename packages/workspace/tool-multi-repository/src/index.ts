@@ -316,6 +316,7 @@ function createStagedReadTool(
       const root = exec.agent === undefined ? undefined : repositoryWorkerRoot(exec.agent, workerRoots)
       if (root === undefined) throw new MultiRepositoryError('staged file reads are available only to an active repository worker', 'REPOSITORY_WORKER_REQUIRED')
       const gitPath = normalizeRepositoryRelativePath(root, args.path)
+      if (isGitMetadataPath(gitPath)) throw new MultiRepositoryError('Git metadata is excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       if (isSensitivePath(gitPath)) throw new MultiRepositoryError('secret-like files are excluded from repository analysis', 'SECRET_PATH_DENIED')
       if (await isIgnoredPath(ctx, root, gitPath, exec.signal)) throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
       const entries = await runGit(ctx, root, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', gitPath], exec.signal)
