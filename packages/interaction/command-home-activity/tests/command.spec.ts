@@ -266,7 +266,7 @@ it('registers a discoverable command and creates, lists, and reopens without sta
   expect(descriptor.description).toContain('coordination notes')
   expect(descriptor.description).toContain('one-shot Codex or Claude Code task')
   expect(descriptor.input?.hint).toContain('artifact add <activity-id> <delegation-id> <workspace-id> <JSON>')
-  expect(descriptor.input?.hint).toContain('assess <activity-id> <workspace-id-1> <workspace-id-2>')
+  expect(descriptor.input?.hint).toContain('assess <activity-id> <workspace-id-1> <workspace-id-2> (different Git repositories)')
   expect(descriptor.input?.hint).toContain('assess cancel')
   expect(descriptor.input?.hint).toContain('brief <activity-id> <revision>')
   expect(descriptor.input?.hint).toContain('brief <activity-id> <revision>')
