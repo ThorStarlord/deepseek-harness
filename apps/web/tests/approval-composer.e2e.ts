@@ -136,7 +136,6 @@ describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard'] a
           const card = region?.parentElement ?? null
           // Role/text, not the CSS-module class names: the built client hashes those.
           const buttons = [...root.querySelectorAll<HTMLElement>('button')]
-          const rows = buttons.map(button => button.getBoundingClientRect())
           return {
             buttons: buttons.length,
             capped: region === null ? 0 : region.clientHeight,
@@ -145,8 +144,7 @@ describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard'] a
             // A scrolling region proves the cap is genuinely engaged; without
             // it every assertion below would hold vacuously.
             scrolls: region === null ? false : region.scrollHeight > region.clientHeight,
-            actionsTop: Math.min(...rows.map(rect => rect.top)),
-            actionsBottom: Math.max(...rows.map(rect => rect.bottom)),
+            actionsInScrollRegion: region !== null && buttons.every(button => region.contains(button)),
             viewport: window.innerHeight,
             cardBottom: card === null ? Number.NaN : card.getBoundingClientRect().bottom,
           }
@@ -156,7 +154,7 @@ describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard'] a
         // The panel and composer share one cap; allow sub-pixel layout variance.
         expect(Math.abs(geometry.capped - composerCap)).toBeLessThan(1)
         expect(geometry.regionBottom).toBeLessThanOrEqual(geometry.cardBottom)
-        expect(geometry.actionsTop).toBeGreaterThan(geometry.regionBottom)
+        expect(geometry.actionsInScrollRegion).toBe(true)
 
         await scroll.evaluate((region) => { region.scrollTop = region.scrollHeight })
         const visibleActions = await panel.evaluate((root) => {
