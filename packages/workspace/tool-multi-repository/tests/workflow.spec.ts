@@ -100,9 +100,12 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
   const rawBetaPath = join(workspacesPath, 'beta')
   const rawThirdPath = join(workspacesPath, 'unselected-third')
   await Promise.all([rawParentCwd, rawAlphaPath, rawBetaPath, rawThirdPath].map(path => mkdir(path, { recursive: true })))
-  const [parentCwd, alphaPath, betaPath, thirdPath] = await Promise.all(
-    [rawParentCwd, rawAlphaPath, rawBetaPath, rawThirdPath].map(path => realpath(path)),
-  )
+  const [parentCwd, alphaPath, betaPath, thirdPath] = await Promise.all([
+    realpath(rawParentCwd),
+    realpath(rawAlphaPath),
+    realpath(rawBetaPath),
+    realpath(rawThirdPath),
+  ])
   const alphaHead = options.skipRepositoryInitialization === true
     ? '' : await initializeRepository(alphaPath, 'analysis-alpha', 'ALPHA ROOT INSTRUCTIONS')
   const betaHead = options.skipRepositoryInitialization === true
