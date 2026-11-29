@@ -2744,12 +2744,12 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
       "description": "One path relative to the selected repository root."
     },
     "offset": {
-      "type": "number",
-      "description": "1-based first line to return; defaults to 1."
+      "type": "integer",
+      "description": "Positive 1-based first line to return; defaults to 1."
     },
     "limit": {
-      "type": "number",
-      "description": "Maximum lines to return; defaults to 400."
+      "type": "integer",
+      "description": "Positive line count no greater than 400; defaults to 400."
     }
   },
   "required": [

@@ -8,7 +8,9 @@ import { HarnessError, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SandboxEnforcement, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
-import { collectSubprocessResult, readOnlyGitEnvironment } from '@deepseek-ai/dsh-subprocess'
+import {
+  collectSubprocessResult, readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported,
+} from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { SessionId, type SessionId as SessionIdValue } from '@deepseek-ai/dsh-session'
@@ -16,7 +18,7 @@ import { defineTool, lineNumberedTextRowsSchema } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition, ToolExecution, PreToolDecision, ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import type { Workspace, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
-import { assertReadOnlyGitCommand, READ_ONLY_GIT_FILTER_CONFIG_PATTERN } from './read-only-git-command.ts'
+import { assertReadOnlyGitCommand } from './read-only-git-command.ts'
 
 /** Cordis plugin name used by Loader composition. */
 export const name = 'tool-multi-repository'
@@ -310,6 +312,7 @@ function createStagedReadTool(
       const root = exec.agent === undefined ? undefined : repositoryWorkerRoot(exec.agent, workerRoots)
       if (root === undefined) throw new MultiRepositoryError('staged file reads are available only to an active repository worker', 'REPOSITORY_WORKER_REQUIRED')
       const gitPath = normalizeRepositoryRelativePath(root, args.path)
+      if (isGitMetadataPath(gitPath)) throw new MultiRepositoryError('Git metadata is excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       if (isSensitivePath(gitPath)) throw new MultiRepositoryError('secret-like files are excluded from repository analysis', 'SECRET_PATH_DENIED')
       if (await isIgnoredPath(ctx, root, gitPath, exec.signal)) throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
       const entries = await runGit(ctx, root, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', gitPath], exec.signal)
@@ -375,8 +378,8 @@ function createWorkingTreeReadTool(
     description: 'Read one bounded file from this selected repository working tree.',
     parameters: {
       path: { type: 'string', required: true, description: 'One path relative to the selected repository root.' },
-      offset: { type: 'number', description: '1-based first line to return; defaults to 1.' },
-      limit: { type: 'number', description: `Maximum lines to return; defaults to ${MAX_READ_LINES}.` },
+      offset: { type: 'integer', description: 'Positive 1-based first line to return; defaults to 1.' },
+      limit: { type: 'integer', description: `Positive line count no greater than ${MAX_READ_LINES}; defaults to ${MAX_READ_LINES}.` },
     },
     output: {
       schema: {
@@ -651,7 +654,6 @@ async function canonicalProcessPath(fs: FileSystem, path: string, signal: AbortS
 }
 
 async function captureSourceState(ctx: Context, root: string, signal: AbortSignal): Promise<SourceState> {
-  await assertNoConfiguredGitFilters(ctx, root, signal)
   const headResult = await runGit(ctx, root, ['rev-parse', 'HEAD'], signal)
   const head = headResult.stdout.trim()
   const branchText = (await runGit(ctx, root, ['branch', '--show-current'], signal)).stdout.trim()
@@ -694,34 +696,6 @@ async function captureSourceState(ctx: Context, root: string, signal: AbortSigna
   }
 }
 
-/** Reject repositories whose local Git content filters could execute during status inspection.
- * @param ctx - Runtime services used to run fixed Git queries.
- * @param root - Selected repository root.
- * @param signal - Cancellation signal for the inspection.
- */
-async function assertNoConfiguredGitFilters(ctx: Context, root: string, signal: AbortSignal): Promise<void> {
-  const local = await runGit(ctx, root, [
-    'config', '--local', '--name-only', '-z', '--get-regexp', READ_ONLY_GIT_FILTER_CONFIG_PATTERN,
-  ], signal, { acceptedExitCodes: [0, 1] })
-  if (local.exitCode === 0) throw configuredGitFiltersError()
-
-  const worktreeConfig = await runGit(ctx, root,
-    ['config', '--local', '--bool', '--get', 'extensions.worktreeConfig'], signal, { acceptedExitCodes: [0, 1] })
-  if (worktreeConfig.stdout.trim() !== 'true') return
-
-  const worktree = await runGit(ctx, root, [
-    'config', '--worktree', '--name-only', '-z', '--get-regexp', READ_ONLY_GIT_FILTER_CONFIG_PATTERN,
-  ], signal, { acceptedExitCodes: [0, 1] })
-  if (worktree.exitCode === 0) throw configuredGitFiltersError()
-}
-
-function configuredGitFiltersError(): MultiRepositoryError {
-  return new MultiRepositoryError(
-    'repository status cannot be inspected safely while a Git content filter is configured',
-    'GIT_FILTERS_UNSUPPORTED',
-  )
-}
-
 function splitGitPaths(value: string): string[] {
   return value.split('\0').filter(path => path.length > 0)
 }
@@ -734,18 +708,21 @@ function displayPaths(paths: readonly string[]): string[] {
 
 function isSensitivePath(path: string): boolean {
   const normalized = normalizeGitPath(path)
-  return normalized.split('/').some((segment) => {
+  const segments = normalized.split('/')
+  return segments.some((segment, index) => {
     const lowered = segment.toLowerCase()
     return lowered === '.env' || lowered.startsWith('.env.')
       || /\.(?:pem|key|p12|pfx)$/iu.test(lowered)
-      || /^credentials(?:\.|$)/iu.test(lowered)
-      || /^secrets?(?:\.|$)/iu.test(lowered)
-      || /^id_(?:rsa|ed25519)/iu.test(lowered)
+      || ['.git-credentials', '.netrc', '.npmrc', '.pypirc'].includes(lowered)
+      || (lowered === 'config.json' && segments[index - 1]?.toLowerCase() === '.docker')
+      || /^\.?credentials?(?:\.|$)/iu.test(lowered)
+      || /^\.?secrets?(?:\.|$)/iu.test(lowered)
+      || /^id_(?:rsa|ed25519|ecdsa|dsa)/iu.test(lowered)
   })
 }
 
 function isGitMetadataPath(path: string): boolean {
-  return normalizeGitPath(path).split('/')[0]?.toLowerCase() === '.git'
+  return normalizeGitPath(path).split('/').some(segment => segment.toLowerCase() === '.git')
 }
 
 function positiveLineNumber(value: number | undefined, fallback: number, name: string): number {
@@ -1015,6 +992,9 @@ async function runGit(
   options: { readonly acceptedExitCodes?: readonly number[]; readonly maxStdoutBytes?: number } = {},
 ): Promise<GitCommandResult> {
   assertReadOnlyGitCommand(args)
+  const filterDrivers = isWorkingTreeComparison(args)
+    ? await readRepositoryFilterDrivers(ctx, root, signal)
+    : []
   const policy: SandboxPolicy = { mode: 'read-only', workspaceRoot: root }
   const confined = await ctx.sandbox.confine(['git', ...args], policy, signal)
   // Partial sandbox enforcement is not sufficient for these repository reads.
@@ -1031,7 +1011,7 @@ async function runGit(
     },
     graceMs: 30_000,
     signal,
-    env: readOnlyGitEnvironment(process.platform),
+    env: readOnlyGitEnvironment(process.platform, filterDrivers),
   })
   const { outcome, stdout, stderr } = await collectSubprocessResult(handle, signal)
   if (stdout?.lossy === true || stderr?.lossy === true) {
@@ -1045,6 +1025,27 @@ async function runGit(
     )
   }
   return { stdout: stdout?.text ?? '', stderr: stderr?.text ?? '', exitCode: outcome.exitCode, enforcement: confined.enforcement }
+}
+
+async function readRepositoryFilterDrivers(
+  ctx: Context & { sandbox: SandboxProvider; subprocess: SubprocessRuntime },
+  root: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const result = await runGit(ctx, root,
+    ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], signal, { acceptedExitCodes: [0, 1] })
+  const drivers = readOnlyGitFilterDrivers(result.stdout)
+  if (drivers.length === 0) return drivers
+  const version = await runGit(ctx, root, ['version'], signal)
+  if (!readOnlyGitConfigCountSupported(version.stdout)) {
+    throw new MultiRepositoryError('Read-only Git inspection requires Git 2.31 or newer to disable configured filters.', 'GIT_FILTER_CONFIG_UNSUPPORTED')
+  }
+  return drivers
+}
+
+function isWorkingTreeComparison(args: readonly string[]): boolean {
+  const verb = args.find(argument => argument !== '--' && !argument.startsWith('-'))
+  return verb === 'diff' || verb === 'status'
 }
 
 function repositoryWorkerRoot(

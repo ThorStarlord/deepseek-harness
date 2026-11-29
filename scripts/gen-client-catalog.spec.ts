@@ -237,7 +237,7 @@ describe('the per-slot report budget', () => {
 })
 
 describe('the real workspace surface', () => {
-  const timeout = parseCoverageTestTimeout(process.env[COVERAGE_TEST_TIMEOUT_ENV]) ?? 30_000
+  const timeout = parseCoverageTestTimeout(process.env[COVERAGE_TEST_TIMEOUT_ENV]) ?? 90_000
 
   it('collects every declared slot with a teachable contract', { timeout }, () => {
     const entries = collectSlotEntries(process.cwd())

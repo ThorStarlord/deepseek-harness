@@ -11,7 +11,10 @@ export const READ_ONLY_GIT_FILTER_CONFIG_PATTERN = String.raw`^filter\..*\.(clea
  */
 export function assertReadOnlyGitCommand(args: readonly string[]): void {
   const verb = args.find(argument => argument !== '--' && !argument.startsWith('-'))
-  if (verb === 'config' && (isGitFilterConfigQuery(args) || isWorktreeConfigEnabledQuery(args))) return
+  if (verb === 'version' && args.length === 1) return
+  const filterDriverListing = args.length === 5 && args[0] === 'config' && args[1] === '--null'
+    && args[2] === '--name-only' && args[3] === '--get-regexp' && args[4] === '^filter\\.'
+  if (verb === 'config' && (filterDriverListing || isGitFilterConfigQuery(args) || isWorktreeConfigEnabledQuery(args))) return
   if (verb === undefined || !READ_ONLY_GIT_VERBS.has(verb)) {
     throw new HarnessError('repository inspection only permits fixed read-only Git commands', 'GIT_COMMAND_DENIED')
   }

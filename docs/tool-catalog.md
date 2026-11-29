@@ -2737,12 +2737,12 @@ Read one bounded file from this selected repository working tree.
       "description": "One path relative to the selected repository root."
     },
     "offset": {
-      "type": "number",
-      "description": "1-based first line to return; defaults to 1."
+      "type": "integer",
+      "description": "Positive 1-based first line to return; defaults to 1."
     },
     "limit": {
-      "type": "number",
-      "description": "Maximum lines to return; defaults to 400."
+      "type": "integer",
+      "description": "Positive line count no greater than 400; defaults to 400."
     }
   },
   "required": [

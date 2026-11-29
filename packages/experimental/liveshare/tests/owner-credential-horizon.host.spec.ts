@@ -18,9 +18,9 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 import type {} from '../src/index.ts'
 import { apply } from '../src/host/share-host.ts'
 
-const NOW = Date.now()
-const PAST = new Date(NOW - 60_000).toISOString()
-const LIVE = new Date(NOW + 30 * 24 * 60 * 60_000).toISOString()
+const DAY_MS = 24 * 60 * 60_000
+const PAST = new Date(Date.now() - DAY_MS).toISOString()
+const LIVE = new Date(Date.now() + 30 * DAY_MS).toISOString()
 const STORED_TOKEN = 'stored-payload.stored-signature'
 
 /**

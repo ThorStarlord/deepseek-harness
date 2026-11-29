@@ -13,7 +13,7 @@ it('renders no-history guidance, latest summaries, and historical freshness with
   expect(renderActivityStrategicEpisodes([], activityId)).toEqual([
     'Strategic Assessments:',
     'No Activity Strategic Briefs have been saved.',
-    `Use /activity workspaces to see registered Workspace ids, then run /activity assess ${activityId} <workspace-id> <workspace-id> to request an assessment.`,
+    `Use /activity workspaces to see registered Workspace ids, then run /activity assess ${activityId} <workspace-id-1> <workspace-id-2> for Workspaces in distinct Git repositories to request an assessment.`,
   ])
 
   const episodes = [

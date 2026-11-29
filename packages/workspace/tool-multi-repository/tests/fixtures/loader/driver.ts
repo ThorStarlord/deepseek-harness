@@ -2,7 +2,7 @@
 
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -25,7 +25,7 @@ const execFileAsync = promisify(execFile)
 const configPath = process.argv[2]
 if (configPath === undefined) throw new Error('multi-repository Loader driver requires a config path')
 
-const cwd = process.cwd()
+const cwd = await realpath(process.cwd())
 const alphaPath = join(cwd, 'repositories', 'alpha')
 const betaPath = join(cwd, 'repositories', 'beta')
 await initializeRepository(alphaPath, 'analysis-alpha', 'ALPHA REPOSITORY INSTRUCTIONS')

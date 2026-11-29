@@ -20,9 +20,10 @@ concurrency:
 
 jobs:
 
+  # The personal fork uses GitHub-hosted runners unless a failover variable selects a pool.
   # Four required Linux jobs isolate coverage, static analysis, and the
-  # build-backed consumer tail. Coverage builds artifacts for process tests;
-  # the consumer job builds independently for artifact consumers.
+  # build-backed consumer tail. Coverage builds artifacts for profile process
+  # tests; the consumer job builds independently for artifact consumers.
   #
   # FAILOVER (Linux): each Linux enterprise job resolves its pool through the
   # DSH_CI_FAILOVER_LINUX repository variable. Unset (normal), upstream uses

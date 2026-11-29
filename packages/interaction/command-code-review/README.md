@@ -56,7 +56,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 The command reads the current repository selected by the parent Session's working directory and sandbox workspace root. It records the current branch and `HEAD`, separate staged and unstaged Git diffs, and text from non-ignored untracked files. It reads applicable `AGENTS.md` and `CLAUDE.md` instructions from the repository root and changed-file directories. Ignored paths, secret-like names, Git metadata, binary files, and non-regular untracked files are omitted.
 
-The reviewer is a new in-process DSH child Session. Its trusted tool filter allows only `skill`; filesystem, shell, subprocess, delegation, and policy-changing tools are unavailable. The command's own Git subprocess receives a fixed read-only command list, has Git hooks and global configuration disabled, and runs with DSH read-only sandbox policy rooted at the selected repository.
+The reviewer is a new in-process DSH child Session. Its trusted tool filter allows only `skill`; filesystem, shell, subprocess, delegation, and policy-changing tools are unavailable. The command's own Git subprocess receives a fixed read-only command list, has Git hooks and global configuration disabled, and runs with DSH read-only sandbox policy rooted at the selected repository. Before `status` or `diff`, it enumerates repository-local clean/process filter drivers and disables them for that comparison without changing repository configuration. When filters are configured, Git must be 2.31 or newer to honor the indexed overrides. An incomplete filter listing or an older Git version stops the review capture; a concurrent local Git configuration change between listing and comparison is not covered by the command-local overrides.
 
 The source packet is a live observation, not an immutable snapshot. The command compares bounded repository evidence before and after capture and again after the review, and rejects a packet that changes during capture. If captured evidence differs after review, the parent handoff marks the findings as potentially stale. The evidence reminder is advisory; it does not grant tools or enforce permission policy.
 
@@ -77,7 +77,8 @@ The findings-first review procedure adapts ideas from Everything Claude Code's r
 | File | Responsibility |
 |---|---|
 | [`src/index.ts`](src/index.ts) | `/review`, bounded Git and filesystem reads, lifecycle handling, and evidence handoff. |
-| [`src/git-command.ts`](src/git-command.ts) | Read-only Git verb allowlist and platform null-device selection. |
+| [`src/git-command.ts`](src/git-command.ts) | Read-only Git verb allowlist. |
+| [`dsh-subprocess/read-only-git-environment.ts`](../../subprocess/subprocess/src/read-only-git-environment.ts) | Build the fixed Git subprocess environment and disable enumerated filter helpers. |
 | [`src/repository-path.ts`](src/repository-path.ts) | Host-aware canonical repository path comparison. |
 | [`src/render.ts`](src/render.ts) | Secret-name filtering, captured evidence digests, and reviewer and parent messages. |
 | [`../preset/agent-preset/skills/code-review/SKILL.md`](../../preset/agent-preset/skills/code-review/SKILL.md) | Bundled findings-first reviewer guidance. |
@@ -141,6 +142,7 @@ The handoff changes the parent's request suffix for this review; it does not rep
 
 - **Partial source context** — the reviewer sees diffs and changed untracked text, not every unchanged file or repository-wide test result, so it must not claim a full repository review.
 - **Live working tree** — concurrent edits can make findings stale; comparison detects observed source changes but does not create an immutable read snapshot or detect a change that is later fully reverted.
+- **Filter configuration changes during capture** — Git enumerates configured filters and compares the working tree in separate processes. A filter added after enumeration may still run during comparison; this helper does not isolate Git from concurrent repository configuration writers.
 - **Sensitive-file filtering** — ignored paths and heuristic secret-like filenames are omitted, but filename filtering is not secret scanning and ordinary changed source may itself contain sensitive text.
 - **Host support** — the shipped `/review` command is mounted in the DSH Web profile and uses the in-process `spawn` provider. Native Codex and Claude Code delegation and non-Web profile behavior are not qualified by this package.
 - **Filesystem identity** — repository containment uses DSH filesystem path identity and cannot identify an in-root hard link whose data originates outside the repository.

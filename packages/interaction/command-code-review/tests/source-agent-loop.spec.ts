@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,7 +9,7 @@ import { promisify } from 'node:util'
 import { Context, FiberState } from '@deepseek-ai/cordis'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
-import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
+import type { SubprocessHandle, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { SubagentRunId } from '@deepseek-ai/dsh-subagent'
 import type { SubagentActivation, SubagentActivationSpec, SubagentResult } from '@deepseek-ai/dsh-subagent'
@@ -18,6 +18,7 @@ import { resolveConfigPath } from '@deepseek-ai/dsh-app-boot'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { bootProductionProfile } from '../../../test-support/loader-smoke/tests/fixtures/production-profile.ts'
 import * as codeReview from '../src/index.ts'
+import { sameRepositoryPath } from '../src/repository-path.ts'
 import type { Config as CodeReviewConfig } from '../src/index.ts'
 import type {} from '@deepseek-ai/dsh-agent-loop'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -116,6 +117,30 @@ describe('code review source workflow', () => {
         activeReviewer = reviewerRuns.length - 1
       })
 
+      const unsupportedVersionSpecs: Array<{ readonly args: readonly string[]; readonly spec: SubprocessSpawnSpec }> = []
+      const unsupportedVersionGit = installFakeGit(
+        runtime,
+        repositoryRoot,
+        args => args[0] === 'config'
+          ? { stdout: 'filter.fixture.process\0' }
+          : args[0] === 'version' ? { stdout: 'git version 2.30.9\n' } : undefined,
+        'partial',
+        (args, spec) => unsupportedVersionSpecs.push({ args, spec }),
+      )
+      try {
+        const result = await runtime.commands.execute(parent, '/review requires filter-safe Git', [], new AbortController().signal)
+        expect(result?.result.kind).toBe('error')
+        expect(result?.result.text).toContain('requires Git 2.31 or newer')
+        const commands = unsupportedVersionSpecs.map(({ args }) => args[0])
+        expect(commands).toContain('config')
+        expect(commands).toContain('version')
+        expect(commands).not.toContain('status')
+        expect(commands).not.toContain('diff')
+        expect(reviewerRuns).toEqual([])
+      } finally {
+        unsupportedVersionGit()
+      }
+
       const execution = await runtime.commands.execute(parent, '/review preserve staged and working values', [], new AbortController().signal)
       if (execution?.result.kind !== 'success') {
         const reviewer = reviewerRuns.at(-1)
@@ -128,7 +153,9 @@ describe('code review source workflow', () => {
         .flatMap(event => event.data.message.content)
         .flatMap(block => block.type === 'text' ? [block.text] : [])
         .at(-1) ?? ''
-      expect(parentOutput).toContain(repositoryRoot)
+      const repositoryLine = parentOutput.split(/\r?\n/u).find(line => line.startsWith('Repository: '))
+      if (repositoryLine === undefined) throw new Error('review handoff omitted the captured repository identity')
+      await expectSameRepositoryPath(repositoryLine.slice('Repository: '.length), repositoryRoot)
       expect(parentOutput).toContain('Committed HEAD:')
       expect(parentOutput).toContain('Reviewer Session:')
       expect(parentOutput).toContain('Reviewer run:')
@@ -138,7 +165,7 @@ describe('code review source workflow', () => {
       expect(reviewerRuns).toHaveLength(1)
       expect(reviewerRuns[0]?.sessionId).not.toBe(String(parentSessionId))
       expect(reviewerRuns[0]?.runId).toBeTruthy()
-      expect(reviewerRuns[0]?.cwd).toBe(repositoryRoot)
+      await expectSameRepositoryPath(reviewerRuns[0]?.cwd, repositoryRoot)
       expect(reviewerRuns[0]?.tools).toEqual(['skill'])
       await writeFile(join(repositoryRoot, 'src/core.ts'), 'export const value = "working"\n')
 
@@ -288,8 +315,12 @@ describe('code review source workflow', () => {
       }
 
       const originalReadBytes = runtime.fs.readBytes.bind(runtime.fs)
+      const instructionTarget = await runtime.fs.resolve('AGENTS.md', { cwd: repositoryRoot })
+      const instructionTargetKey = runtime.fs.processPath(instructionTarget)
+      let oversizedInstructionMatched = false
       const tooLargeInstruction = vi.spyOn(runtime.fs, 'readBytes').mockImplementation(async (target, signal, maxBytes) => {
-        if (runtime.fs.processPath(target) === join(repositoryRoot, 'AGENTS.md')) {
+        if (runtime.fs.processPath(target) === instructionTargetKey) {
+          oversizedInstructionMatched = true
           throw Object.assign(new Error('instruction exceeds limit'), { code: 'FS_TOO_LARGE' })
         }
         return originalReadBytes(target, signal, maxBytes)
@@ -299,6 +330,7 @@ describe('code review source workflow', () => {
         try {
           const result = await runtime.commands.execute(parent, '/review', [], new AbortController().signal)
           expect(result?.result.kind).toBe('success')
+          expect(oversizedInstructionMatched).toBe(true)
         } finally {
           restoreFakeGit()
         }
@@ -306,8 +338,12 @@ describe('code review source workflow', () => {
         tooLargeInstruction.mockRestore()
       }
 
+      let failedInstructionReadMatched = false
       const failedInstructionRead = vi.spyOn(runtime.fs, 'readBytes').mockImplementation(async (target, signal, maxBytes) => {
-        if (runtime.fs.processPath(target) === join(repositoryRoot, 'AGENTS.md')) throw 'fixture read failure'
+        if (runtime.fs.processPath(target) === instructionTargetKey) {
+          failedInstructionReadMatched = true
+          throw 'fixture read failure'
+        }
         return originalReadBytes(target, signal, maxBytes)
       })
       try {
@@ -316,6 +352,7 @@ describe('code review source workflow', () => {
           const result = await runtime.commands.execute(parent, '/review', [], new AbortController().signal)
           expect(result?.result.kind).toBe('error')
           expect(result?.result.text).toContain('fixture read failure')
+          expect(failedInstructionReadMatched).toBe(true)
         } finally {
           restoreFakeGit()
         }
@@ -396,8 +433,10 @@ describe('code review source workflow', () => {
       }
 
       const originalInstructionStat = runtime.fs.stat.bind(runtime.fs)
+      let nonFileInstructionMatched = false
       const nonFileInstruction = vi.spyOn(runtime.fs, 'stat').mockImplementation(async (target, signal) => {
-        if (runtime.fs.processPath(target) === join(repositoryRoot, 'AGENTS.md')) {
+        if (runtime.fs.processPath(target) === instructionTargetKey) {
+          nonFileInstructionMatched = true
           const info = await originalInstructionStat(target, signal)
           return info === undefined ? undefined : { ...info, type: 'directory' }
         }
@@ -407,6 +446,7 @@ describe('code review source workflow', () => {
       try {
         const result = await runtime.commands.execute(parent, '/review', [], new AbortController().signal)
         expect(result?.result.kind).toBe('success')
+        expect(nonFileInstructionMatched).toBe(true)
       } finally {
         nonFileInstructionGit()
         nonFileInstruction.mockRestore()
@@ -478,12 +518,36 @@ describe('code review source workflow', () => {
           ],
         })
       })
-      const stableReviewGit = installFakeGit(runtime, repositoryRoot, changedFakeGit)
+      const filterGitSpecs: Array<{ readonly args: readonly string[]; readonly spec: SubprocessSpawnSpec }> = []
+      const stableReviewGit = installFakeGit(
+        runtime,
+        repositoryRoot,
+        args => args[0] === 'config'
+          ? { stdout: 'filter.demo.clean\0filter.some.nested.driver.process\0' }
+          : args[0] === 'version'
+            ? { stdout: 'git version 2.50.0\n' }
+            : changedFakeGit(args),
+        'partial',
+        (args, spec) => filterGitSpecs.push({ args, spec }),
+      )
       try {
         const result = await runtime.commands.execute(parent, '/review', [], new AbortController().signal)
-        expect(result?.result.kind, result?.result.text).toBe('success')
+        expect(result?.result.kind).toBe('success')
         expect(result?.result.text).toContain('run not reported')
         expect(result?.result.text).toContain('remained unchanged during review')
+        const comparisons = filterGitSpecs.filter(({ args }) => args[0] === 'status' || args.includes('diff'))
+        expect(comparisons.length).toBeGreaterThan(0)
+        expect(filterGitSpecs.some(({ args }) => args[0] === 'config')).toBe(true)
+        for (const { spec } of comparisons) {
+          const overrides = Array.from({ length: Number(spec.env?.GIT_CONFIG_COUNT) }, (_, index) => [
+            spec.env?.[`GIT_CONFIG_KEY_${index}`], spec.env?.[`GIT_CONFIG_VALUE_${index}`],
+          ])
+          expect(overrides).toEqual(expect.arrayContaining([
+            ['filter.demo.clean', ''], ['filter.demo.process', ''], ['filter.demo.required', 'false'],
+            ['filter.some.nested.driver.clean', ''], ['filter.some.nested.driver.process', ''],
+            ['filter.some.nested.driver.required', 'false'],
+          ]))
+        }
       } finally {
         stableReviewGit()
         unmatchedStart.mockRestore()
@@ -581,6 +645,8 @@ describe('code review source workflow', () => {
           expect(prompt).toContain('### Untracked file: src/draft.ts')
           expect(prompt).toContain('binary or non-regular untracked files omitted: 2')
           expect(prompt).not.toContain('fixture secret')
+          expect(prompt).not.toContain('fixture dot credential')
+          expect(prompt).not.toContain('fixture dot secret')
           expect(prompt).not.toContain('ignored content')
           expect(prompt).not.toContain('ignored CLAUDE content')
           return toolCallResponse(`load-project-${randomUUID()}`, 'skill', { name: 'code-review' })
@@ -636,6 +702,12 @@ describe('code review source workflow', () => {
   }, processTimeoutMs + 15_000)
 })
 
+async function expectSameRepositoryPath(actual: string | undefined, expected: string): Promise<void> {
+  if (actual === undefined) throw new Error('The code review result omitted its repository path.')
+  const [actualCanonical, expectedCanonical] = await Promise.all([realpath(actual), realpath(expected)])
+  expect(sameRepositoryPath(actualCanonical, expectedCanonical)).toBe(true)
+}
+
 async function initializeRepository(root: string): Promise<void> {
   await mkdir(join(root, 'src'), { recursive: true })
   await mkdir(join(root, 'repository-files'), { recursive: true })
@@ -649,6 +721,8 @@ async function initializeRepository(root: string): Promise<void> {
   await writeFile(join(root, 'src/core.ts'), 'export const value = "committed"\n')
   await writeFile(join(root, 'src/secrets.ts'), 'secret file-name exclusion\n')
   await writeFile(join(root, 'src/credentials.json'), 'fixture secret; excluded\n')
+  await writeFile(join(root, 'src/.credentials.yaml'), 'fixture dot credential; excluded\n')
+  await writeFile(join(root, 'src/.secrets.json'), 'fixture dot secret; excluded\n')
   await writeFile(join(root, 'src/id_rsa'), 'fixture secret; excluded\n')
   await writeFile(join(root, 'src/signing.pem'), 'fixture secret; excluded\n')
   await writeFile(join(root, 'src/draft.ts'), 'export const draft = "untracked"\n')
@@ -671,7 +745,8 @@ async function writeSkill(root: string, relativePath: string, name: string, mark
 async function snapshotRepository(root: string): Promise<string> {
   const paths = [
     'AGENTS.md', 'CLAUDE.md', '.gitignore', '.env', '.env.local', 'ignored.log', 'src/AGENTS.md', 'src/core.ts',
-    'src/secrets.ts', 'src/credentials.json', 'src/id_rsa', 'src/signing.pem', 'src/draft.ts', 'src/blob.bin',
+    'src/secrets.ts', 'src/credentials.json', 'src/.credentials.yaml', 'src/.secrets.json',
+    'src/id_rsa', 'src/signing.pem', 'src/draft.ts', 'src/blob.bin',
     'src/invalid-utf8.bin', '.agents/skills/code-review/SKILL.md',
   ]
   const files = await Promise.all(paths.map(async (path) => {
@@ -735,6 +810,7 @@ function installFakeGit(
   repositoryRoot: string,
   respond?: FakeGitResponder,
   enforcement: 'full' | 'partial' = 'partial',
+  observeSpawn?: (args: readonly string[], spec: SubprocessSpawnSpec) => void,
 ): () => void {
   const confine = vi.spyOn(runtime.sandbox, 'confine').mockImplementation(async argv => ({
     argv: [...argv],
@@ -744,6 +820,7 @@ function installFakeGit(
   }))
   const spawn = vi.spyOn(runtime.subprocess, 'spawn').mockImplementation((spec) => {
     const args = spec.argv.slice(1)
+    observeSpawn?.(args, spec)
     const fallback: FakeGitOutput = args.includes('--show-toplevel')
       ? { stdout: `${repositoryRoot}\n` }
       : args[0] === 'rev-parse' && args.includes('HEAD')
