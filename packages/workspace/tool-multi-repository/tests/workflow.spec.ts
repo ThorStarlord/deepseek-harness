@@ -199,6 +199,8 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
         { id: 'read-pypirc', name: 'repository_read_file', args: { path: '.pypirc' } },
         { id: 'read-netrc', name: 'repository_read_file', args: { path: '.netrc' } },
         { id: 'read-git-credentials', name: 'repository_read_file', args: { path: '.git-credentials' } },
+        { id: 'read-dot-credentials', name: 'repository_read_file', args: { path: '.credentials.yaml' } },
+        { id: 'read-dot-secrets', name: 'repository_read_file', args: { path: '.secrets.json' } },
         { id: 'read-docker-config', name: 'repository_read_file', args: { path: '.docker/config.json' } },
         { id: 'read-ecdsa-key', name: 'repository_read_file', args: { path: '.ssh/id_ecdsa' } },
         { id: 'read-dsa-key', name: 'repository_read_file', args: { path: '.ssh/id_dsa' } },
@@ -842,6 +844,8 @@ describe('read-only multi-repository coordination', () => {
     const f = await setup({ credentialPathProbes: true })
     const secretFiles = [
       ['.git-credentials', 'fixture-private-credential'],
+      ['.credentials.yaml', 'fixture-private-credential'],
+      ['.secrets.json', 'fixture-private-credential'],
       ['.npmrc', 'fixture-private-credential'],
       ['.pypirc', 'fixture-private-credential'],
       ['.netrc', 'fixture-private-credential'],
@@ -867,7 +871,7 @@ describe('read-only multi-repository coordination', () => {
     for (const child of f.childAgents.values()) {
       const results = child.session.snapshotEvents().filter(event => event.type === 'tool/result')
       expect(results).toHaveLength(secretFiles.length)
-      for (const toolCallId of ['read-git-credentials', 'read-npmrc', 'read-pypirc', 'read-netrc',
+      for (const toolCallId of ['read-git-credentials', 'read-dot-credentials', 'read-dot-secrets', 'read-npmrc', 'read-pypirc', 'read-netrc',
         'read-docker-config', 'read-ecdsa-key', 'read-dsa-key']) {
         expect(results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === toolCallId))
           .toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })

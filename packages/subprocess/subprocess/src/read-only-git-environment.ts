@@ -8,7 +8,8 @@
  * Callers still own the Git command allowlist, sandbox policy, output bounds, and process lifecycle.
  * @param platform - Host platform used to select the null device.
  * @param filterDrivers - Driver names from a bounded `git config --null --name-only --get-regexp '^filter\\.'`
- * query in the selected repository.
+ * query in the selected repository. A filter configured after that query can still run; this environment
+ * does not isolate Git from concurrent repository configuration writers.
  * @returns A fresh environment with configured clean/process filters and ambient Git selectors disabled.
  */
 export function readOnlyGitEnvironment(

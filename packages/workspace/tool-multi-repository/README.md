@@ -73,7 +73,8 @@ On Windows, the ACL sandbox reports partial enforcement and its restricted token
 | File | Role |
 |---|---|
 | [`src/index.ts`](src/index.ts) | Register the coordination and repository-read tools, validate selections, run children, and attribute results |
-| [`src/read-only-git-command.ts`](src/read-only-git-command.ts) | Restrict internal Git commands and select the host null-device path |
+| [`src/read-only-git-command.ts`](src/read-only-git-command.ts) | Restrict internal Git commands |
+| [`dsh-subprocess/read-only-git-environment.ts`](../../subprocess/subprocess/src/read-only-git-environment.ts) | Build the fixed Git subprocess environment and disable enumerated filter helpers |
 | [`tests/workflow.spec.ts`](tests/workflow.spec.ts) | Exercise two dirty repositories, authorization, tool restrictions, source changes, failures, and cancellation |
 | [`tests/loader-composition.spec.ts`](tests/loader-composition.spec.ts) | Exercise the read-only workflow through the shipped headless profile and Loader |
 

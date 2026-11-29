@@ -77,7 +77,8 @@ Reviewer 是新的进程内 DSH 子 Session。其可信工具过滤器只允许 
 | 文件 | 职责 |
 |---|---|
 | [`src/index.ts`](src/index.ts) | `/review`、有界 Git 和文件系统读取、生命周期处理与证据交接。 |
-| [`src/git-command.ts`](src/git-command.ts) | 只读 Git 命令白名单与平台 null device 选择。 |
+| [`src/git-command.ts`](src/git-command.ts) | 只读 Git 命令 白名单。 |
+| [`read-only-git-environment.ts`](../../subprocess/subprocess/src/read-only-git-environment.ts) | 构建固定的 Git 子进程环境并禁用已枚举的 filter helper |
 | [`src/repository-path.ts`](src/repository-path.ts) | 按主机路径规则比较规范化仓库路径。 |
 | [`src/render.ts`](src/render.ts) | 敏感名称过滤、捕获证据摘要，以及 reviewer 和父级消息。 |
 | [`../preset/agent-preset/skills/code-review/SKILL.md`](../../preset/agent-preset/skills/code-review/SKILL.md) | 随包提供的先报告问题 reviewer 指引。 |
@@ -146,6 +147,8 @@ Do not modify files, request more tools, or delegate. Report findings with sever
 - **敏感文件过滤** — 忽略路径和名称像敏感文件的路径会被省略，但文件名过滤不等于密钥扫描，普通改动源码本身仍可能包含敏感文本。
 - **Host 支持** — 随包的 `/review` 命令挂载在 DSH Web profile 中，并使用进程内 `spawn` provider。本包没有验证原生 Codex、Claude Code 委派或非 Web profile 行为。
 - **文件系统标识** — 仓库包含性依据 DSH 文件系统路径标识判断，无法识别仓库内硬链接的数据实际来自仓库外部的情况。
+
+- **检查期间的 filter 配置变化** — Git 会在不同进程中枚举 filter driver 并比较工作树。枚举后新增的 filter 仍可能在比较期间运行；此 helper 不会隔离 Git 与并发的仓库配置写入。
 
 <a id="dev-note"></a>
 ### 开发备注

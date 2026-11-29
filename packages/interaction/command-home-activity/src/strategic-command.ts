@@ -398,7 +398,7 @@ export function renderActivityStrategicEpisodes(
   if (episodes.length === 0) return [
     'Strategic Assessments:',
     'No Activity Strategic Briefs have been saved.',
-    `Use /activity workspaces to see registered Workspace ids, then run /activity assess ${activityId} <workspace-id> <workspace-id> to request an assessment.`,
+    `Use /activity workspaces to see registered Workspace ids, then run /activity assess ${activityId} <workspace-id-1> <workspace-id-2> to request an assessment.`,
   ]
   const latestObservation = new Map<string, {
     readonly episodeRevision: number

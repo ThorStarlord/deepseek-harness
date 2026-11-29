@@ -6,8 +6,9 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentRunId } from '@deepseek-ai/dsh-subagent'
 
 const SENSITIVE_SUFFIX = /\.(?:pem|key|p12|pfx)$/iu
-const SENSITIVE_PREFIX = /^(?:credentials|secrets?)(?:\.|$)/iu
-const PRIVATE_KEY = /^id_(?:rsa|ed25519)/iu
+const SENSITIVE_PREFIX = /^\.?(?:credentials?|secrets?)(?:\.|$)/iu
+const SENSITIVE_BASENAMES = new Set(['.git-credentials', '.netrc', '.npmrc', '.pypirc'])
+const PRIVATE_KEY = /^id_(?:rsa|ed25519|ecdsa|dsa)/iu
 
 /** Marker used to identify a repository review handoff in the parent Session. */
 export const HANDOFF_MARKER = '[DSH code review handoff]'
@@ -52,11 +53,14 @@ export function splitNul(value: string): string[] {
  * @returns whether a path segment matches a sensitive-name rule.
  */
 export function isSensitivePath(path: string): boolean {
-  return path.replaceAll('\\', '/').split('/').some((segment) => {
+  const segments = path.replaceAll('\\', '/').split('/')
+  return segments.some((segment, index) => {
     const lowered = segment.toLowerCase()
     return lowered === '.env' || lowered.startsWith('.env.')
       || SENSITIVE_SUFFIX.test(lowered)
       || SENSITIVE_PREFIX.test(lowered)
+      || SENSITIVE_BASENAMES.has(lowered)
+      || lowered === 'config.json' && segments[index - 1]?.toLowerCase() === '.docker'
       || PRIVATE_KEY.test(lowered)
   })
 }

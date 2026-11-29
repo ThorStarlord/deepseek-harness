@@ -667,8 +667,8 @@ function isSensitivePath(path: string): boolean {
       || /\.(?:pem|key|p12|pfx)$/iu.test(lowered)
       || ['.git-credentials', '.netrc', '.npmrc', '.pypirc'].includes(lowered)
       || (lowered === 'config.json' && segments[index - 1]?.toLowerCase() === '.docker')
-      || /^credentials(?:\.|$)/iu.test(lowered)
-      || /^secrets?(?:\.|$)/iu.test(lowered)
+      || /^\.?credentials?(?:\.|$)/iu.test(lowered)
+      || /^\.?secrets?(?:\.|$)/iu.test(lowered)
       || /^id_(?:rsa|ed25519|ecdsa|dsa)/iu.test(lowered)
   })
 }

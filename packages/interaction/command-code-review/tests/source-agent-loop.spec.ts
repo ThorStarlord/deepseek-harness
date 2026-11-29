@@ -632,6 +632,8 @@ describe('code review source workflow', () => {
           expect(prompt).toContain('### Untracked file: src/draft.ts')
           expect(prompt).toContain('binary or non-regular untracked files omitted: 2')
           expect(prompt).not.toContain('fixture secret')
+          expect(prompt).not.toContain('fixture dot credential')
+          expect(prompt).not.toContain('fixture dot secret')
           expect(prompt).not.toContain('ignored content')
           expect(prompt).not.toContain('ignored CLAUDE content')
           return toolCallResponse(`load-project-${randomUUID()}`, 'skill', { name: 'code-review' })
@@ -706,6 +708,8 @@ async function initializeRepository(root: string): Promise<void> {
   await writeFile(join(root, 'src/core.ts'), 'export const value = "committed"\n')
   await writeFile(join(root, 'src/secrets.ts'), 'secret file-name exclusion\n')
   await writeFile(join(root, 'src/credentials.json'), 'fixture secret; excluded\n')
+  await writeFile(join(root, 'src/.credentials.yaml'), 'fixture dot credential; excluded\n')
+  await writeFile(join(root, 'src/.secrets.json'), 'fixture dot secret; excluded\n')
   await writeFile(join(root, 'src/id_rsa'), 'fixture secret; excluded\n')
   await writeFile(join(root, 'src/signing.pem'), 'fixture secret; excluded\n')
   await writeFile(join(root, 'src/draft.ts'), 'export const draft = "untracked"\n')
@@ -728,7 +732,8 @@ async function writeSkill(root: string, relativePath: string, name: string, mark
 async function snapshotRepository(root: string): Promise<string> {
   const paths = [
     'AGENTS.md', 'CLAUDE.md', '.gitignore', '.env', '.env.local', 'ignored.log', 'src/AGENTS.md', 'src/core.ts',
-    'src/secrets.ts', 'src/credentials.json', 'src/id_rsa', 'src/signing.pem', 'src/draft.ts', 'src/blob.bin',
+    'src/secrets.ts', 'src/credentials.json', 'src/.credentials.yaml', 'src/.secrets.json',
+    'src/id_rsa', 'src/signing.pem', 'src/draft.ts', 'src/blob.bin',
     'src/invalid-utf8.bin', '.agents/skills/code-review/SKILL.md',
   ]
   const files = await Promise.all(paths.map(async (path) => {
