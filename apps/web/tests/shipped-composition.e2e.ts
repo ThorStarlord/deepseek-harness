@@ -472,9 +472,11 @@ function assertLeanChildRecord(agent: Agent): void {
  * mounted shell tools. The composition
  * Agent Note owns the rationale and its sources.
  */
+const SHELL_TOOL = process.platform === 'win32' ? 'pwsh' : 'bash'
+
 const EXPECTED_TOOLS = [
   'ask_user_question',
-  'bash',
+  SHELL_TOOL,
   'coordinate_repositories',
   'create_goal',
   'edit',
@@ -514,7 +516,7 @@ const EXPECTED_TOOLS = [
   'workflow',
   'working_directory',
   'write',
-]
+].sort()
 
 /**
  * `glob` and `grep` come from `dsh-tool-fs-search`, which spawns the PACKAGED
@@ -602,9 +604,11 @@ it('assembles the shipped Web transport, catalog, guidance, and defaults', async
       "mode": "always",
     }
   `)
-  // Directory and conditional Team tools are global; presets supply the remaining registrations.
+  // Directory, repository inspection, Activity briefing, and conditional Team tools are global; presets supply the remaining registrations.
   expect(ctx.tools.schemas().map(schema => schema.name)).toEqual([
     'working_directory', 'team_task_create', 'team_task_list', 'team_task_get', 'team_task_update',
+    'coordinate_repositories', 'repository_list_files', 'repository_read_file', 'read_staged_file',
+    'record_activity_strategic_brief',
   ])
   const handle = await ctx.agents.create({
     sessionId: SessionId('shipped-composition'),
