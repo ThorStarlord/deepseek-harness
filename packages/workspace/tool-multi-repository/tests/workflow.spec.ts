@@ -743,7 +743,8 @@ describe('read-only multi-repository coordination', () => {
     const spawned: string[][] = []
     const originalSpawn = f.ctx.subprocess.spawn.bind(f.ctx.subprocess)
     vi.spyOn(f.ctx.subprocess, 'spawn').mockImplementation((spec) => {
-      const args = spec.argv.slice(1)
+      const gitIndex = spec.argv.lastIndexOf('git')
+      const args = gitIndex === -1 ? [] : spec.argv.slice(gitIndex + 1)
       spawned.push(args)
       if (args[0] === 'config') return completedHandle({
         exitCode: 0, stdout: { text: 'filter.fixture.process\0', lossy: false },
