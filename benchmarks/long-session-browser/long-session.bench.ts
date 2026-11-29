@@ -405,28 +405,61 @@ it('opens, pages, navigates and streams into a 240-turn browser history', async 
             () => ({ ok: true as const }),
             (error: unknown) => ({ ok: false as const, error }),
           )
-          await watchInputOverlap(page, 'n')
-          const started = performance.now()
-          await page.keyboard.press('Enter')
-          const firstMarker = await waitForReplyMarker(page, FIRST)
-          const first = performance.now() - started
-          // Keep focus across submission; mouse actionability must not delay the input probe.
-          const inputStarted = performance.now()
-          await page.keyboard.type('n')
-          await expect.poll(() => composer.textContent()).toBe('n')
-          const input = performance.now() - inputStarted
-          const firstObservation = await firstMarker.jsonValue()
-          expect(firstObservation).toMatchObject({ first: true, done: false })
-          const inputOverlapped = await page.locator('html').getAttribute('data-benchmark-input-overlap') === 'true'
-          await firstMarker.dispose()
-          console.log(JSON.stringify({ benchmark: 'long-session-browser/input', sample, first, input, firstObservation, witness: await page.locator('html').getAttribute('data-benchmark-input-witness'), inputTiming: await page.locator('html').getAttribute('data-benchmark-input-timing') }))
+          const firstReplyChunk = Promise.withResolvers<void>()
+          const releaseFirstReplyHold = Promise.withResolvers<void>()
+          let firstReplyHoldStartedAt: number | undefined
+          const disposeFirstReplyHold = scaffold.ctx.on('llm/stream', async function* (_options, next) {
+            let held = false
+            for await (const chunk of next()) {
+              yield chunk
+              if (!held && chunk.type === 'text-delta' && chunk.text.includes(FIRST)) {
+                held = true
+                firstReplyHoldStartedAt = performance.now()
+                firstReplyChunk.resolve(undefined)
+                await releaseFirstReplyHold.promise
+              }
+            }
+          }, { prepend: true })
+          let firstMarker: Awaited<ReturnType<typeof waitForReplyMarker>> | undefined
+          let firstObservation: { readonly atMs: number; readonly focused: boolean; readonly first: boolean; readonly done: boolean } | undefined
+          let first = 0
+          let input = 0
+          let inputOverlapped = false
+          let replayHoldMs = 0
+          let streamStarted = 0
+          try {
+            await watchInputOverlap(page, 'n')
+            streamStarted = performance.now()
+            await page.keyboard.press('Enter')
+            firstMarker = await waitForReplyMarker(page, FIRST)
+            first = performance.now() - streamStarted
+            await firstReplyChunk.promise
+            if (firstReplyHoldStartedAt === undefined) throw new Error('reply replay did not hold after its first marker')
+            const observation = await firstMarker.jsonValue()
+            if (observation === false) throw new Error('first reply marker observation was unavailable')
+            firstObservation = observation
+            expect(firstObservation).toMatchObject({ first: true, done: false })
+            // The held stream preserves an active response while the trusted input is measured.
+            const inputStarted = performance.now()
+            await page.keyboard.type('n')
+            await expect.poll(() => composer.textContent()).toBe('n')
+            input = performance.now() - inputStarted
+            inputOverlapped = await page.locator('html').getAttribute('data-benchmark-input-overlap') === 'true'
+            replayHoldMs = performance.now() - firstReplyHoldStartedAt
+          } finally {
+            releaseFirstReplyHold.resolve(undefined)
+            disposeFirstReplyHold()
+            await firstMarker?.dispose()
+          }
+          if (firstObservation === undefined) throw new Error('first reply marker observation was not captured')
+          console.log(JSON.stringify({ benchmark: 'long-session-browser/input', sample, first, input, inputOverlapped, replayHoldMs, firstObservation, witness: await page.locator('html').getAttribute('data-benchmark-input-witness'), inputTiming: await page.locator('html').getAttribute('data-benchmark-input-timing') }))
           expectInputOverlap(inputOverlapped)
           await (await waitForReplyMarker(page, DONE)).dispose()
           const settlement = await settled
           if (!settlement.ok) throw settlement.error
           await page.waitForFunction(({ selector, expected }) => document.querySelectorAll(selector).length === expected, { selector: TAIL, expected: HISTORY_TURNS + 1 })
           await painted(page)
-          const streamWall = performance.now() - started
+          const streamWall = performance.now() - streamStarted - replayHoldMs
           const streamTask = await taskMs(cdp) - beforeTask
           await cdp.send('HeapProfiler.collectGarbage')
           const metrics = (await cdp.send('Performance.getMetrics')).metrics
