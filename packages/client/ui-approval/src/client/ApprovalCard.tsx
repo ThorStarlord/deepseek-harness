@@ -44,6 +44,7 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
     if (event.key !== 'Enter' && event.key !== 'Escape') return
     if (event.key === 'Enter' && element.closest('button, a[href], [role="button"]') !== null) return
     if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    if (event.key === 'Enter' && !approvalDetailsReachEnd(event.currentTarget)) return
     event.preventDefault()
     event.stopPropagation()
     // oxlint-disable-next-line typescript/no-deprecated -- IME 229 covers engines without isComposing.
@@ -75,19 +76,29 @@ function ApprovalFlow(props: FactoryComponentPropsOf<'conversation.approval.card
           </div>
           {description !== undefined && <p className={css.description}>{description}</p>}
           {detail !== null && <div className={css.command}>{detail}</div>}
-        </div>
-        <div className={css.actionRow}>
-          <Button variant="outline" className={css.reject} disabled={answered} onClick={() => { answer(onReject) }}>
-            {t('reject')}
-          </Button>
-          <Button variant={onAlways === undefined ? 'primary' : 'outline'} disabled={answered} onClick={() => { answer(onAllow) }}>
-            {allowLabel ?? t('allowOnce')}
-          </Button>
-          {onAlways !== undefined && <Button variant="primary" disabled={answered} onClick={() => { answer(onAlways) }}>
-            {t('allowAlways')}
-          </Button>}
+          <div className={css.actionRow}>
+            <Button variant="outline" className={css.reject} disabled={answered} onClick={() => { answer(onReject) }}>
+              {t('reject')}
+            </Button>
+            <Button variant={onAlways === undefined ? 'primary' : 'outline'} disabled={answered} onClick={() => { answer(onAllow) }}>
+              {allowLabel ?? t('allowOnce')}
+            </Button>
+            {onAlways !== undefined && <Button variant="primary" disabled={answered} onClick={() => { answer(onAlways) }}>
+              {t('allowAlways')}
+            </Button>}
+          </div>
         </div>
       </div>
     </div>
   )
+}
+
+/** Keep keyboard approval behind the same scroll path as pointer decisions.
+ * @param root - Approval card that owns the scrollable detail region.
+ * @returns Whether the details fit or the user has scrolled to their end.
+ */
+function approvalDetailsReachEnd(root: HTMLElement): boolean {
+  const details = root.querySelector<HTMLElement>('[data-approval-scroll]')
+  return details === null || details.scrollHeight <= details.clientHeight
+    || details.scrollTop + details.clientHeight + 1 >= details.scrollHeight
 }

@@ -20,7 +20,7 @@ import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './suppor
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('../../../snapshots/web/approval-composer', import.meta.url))
 const FIXTURE = join(SNAPSHOT_DIR, 'session.v3.jsonl')
-// The golden covers the stable waiting panel; direct assertions cover its answer.
+// The golden covers the pending panel, including its scroll-to-decide group.
 const UI_EXPECTED = join(SNAPSHOT_DIR, 'ui.expected.md')
 const MODE = webSnapshotMode()
 
@@ -136,33 +136,59 @@ describe.each(MODE === 'record' ? ['button'] as const : ['button', 'keyboard'] a
           const card = region?.parentElement ?? null
           // Role/text, not the CSS-module class names: the built client hashes those.
           const buttons = [...root.querySelectorAll<HTMLElement>('button')]
-          const rows = buttons.map(button => button.getBoundingClientRect())
           return {
             buttons: buttons.length,
             capped: region === null ? 0 : region.clientHeight,
+            regionTop: region?.getBoundingClientRect().top ?? Number.NaN,
+            regionBottom: region?.getBoundingClientRect().bottom ?? Number.NaN,
             // A scrolling region proves the cap is genuinely engaged; without
             // it every assertion below would hold vacuously.
             scrolls: region === null ? false : region.scrollHeight > region.clientHeight,
-            cardBottom: card === null ? Number.NaN : card.getBoundingClientRect().bottom,
-            actionsTop: Math.min(...rows.map(rect => rect.top)),
-            actionsBottom: Math.max(...rows.map(rect => rect.bottom)),
+            actionsInScrollRegion: region !== null && buttons.every(button => region.contains(button)),
             viewport: window.innerHeight,
+            cardBottom: card === null ? Number.NaN : card.getBoundingClientRect().bottom,
           }
         })
         expect(geometry.buttons).toBe(2)
         expect(geometry.scrolls).toBe(true)
         // The panel and composer share one cap; allow sub-pixel layout variance.
         expect(Math.abs(geometry.capped - composerCap)).toBeLessThan(1)
-        expect(geometry.actionsTop).toBeGreaterThan(0)
-        expect(geometry.actionsBottom).toBeLessThanOrEqual(geometry.viewport)
-        expect(geometry.actionsBottom).toBeLessThanOrEqual(geometry.cardBottom)
+        expect(geometry.regionBottom).toBeLessThanOrEqual(geometry.cardBottom)
+        expect(geometry.actionsInScrollRegion).toBe(true)
+
+        await scroll.evaluate((region) => { region.scrollTop = region.scrollHeight })
+        const visibleActions = await panel.evaluate((root) => {
+          const region = root.querySelector<HTMLElement>('[data-approval-scroll]')!
+          const regionBounds = region.getBoundingClientRect()
+          const buttons = [...root.querySelectorAll<HTMLElement>('button')].map(button => button.getBoundingClientRect())
+          return {
+            top: Math.min(...buttons.map(rect => rect.top)),
+            bottom: Math.max(...buttons.map(rect => rect.bottom)),
+            regionTop: regionBounds.top,
+            regionBottom: regionBounds.bottom,
+            viewport: window.innerHeight,
+          }
+        })
+        expect(visibleActions.top).toBeGreaterThanOrEqual(visibleActions.regionTop)
+        expect(visibleActions.bottom).toBeLessThanOrEqual(visibleActions.regionBottom)
+        expect(visibleActions.bottom).toBeLessThanOrEqual(visibleActions.viewport)
       }
       await page.setViewportSize(original)
     }
 
-    if (method === 'button') await panel.getByRole('button', { name: 'Allow once' }).click()
+    if (method === 'button') {
+      await scroll.evaluate((region) => { region.scrollTop = region.scrollHeight })
+      await panel.getByRole('button', { name: 'Allow once' }).click()
+    }
     else {
+      await scroll.evaluate((region) => { region.scrollTop = 0 })
       await scroll.focus()
+      const decisionsBeforeTopEnter = sessionEvents.filter(e => e.type === 'approval/decided').length
+      await page.keyboard.press('Enter')
+      expect(sessionEvents.filter(e => e.type === 'approval/decided')).toHaveLength(decisionsBeforeTopEnter)
+      expect(await panel.getAttribute('aria-busy')).toBe('false')
+      expect(await panel.isVisible()).toBe(true)
+      await scroll.evaluate((region) => { region.scrollTop = region.scrollHeight })
       await page.keyboard.press('Enter')
     }
 

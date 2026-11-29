@@ -315,8 +315,12 @@ describe('code review source workflow', () => {
       }
 
       const originalReadBytes = runtime.fs.readBytes.bind(runtime.fs)
+      const instructionTarget = await runtime.fs.resolve('AGENTS.md', { cwd: repositoryRoot })
+      const instructionTargetKey = runtime.fs.processPath(instructionTarget)
+      let oversizedInstructionMatched = false
       const tooLargeInstruction = vi.spyOn(runtime.fs, 'readBytes').mockImplementation(async (target, signal, maxBytes) => {
-        if (runtime.fs.processPath(target) === join(repositoryRoot, 'AGENTS.md')) {
+        if (runtime.fs.processPath(target) === instructionTargetKey) {
+          oversizedInstructionMatched = true
           throw Object.assign(new Error('instruction exceeds limit'), { code: 'FS_TOO_LARGE' })
         }
         return originalReadBytes(target, signal, maxBytes)
@@ -326,6 +330,7 @@ describe('code review source workflow', () => {
         try {
           const result = await runtime.commands.execute(parent, '/review', [], new AbortController().signal)
           expect(result?.result.kind).toBe('success')
+          expect(oversizedInstructionMatched).toBe(true)
         } finally {
           restoreFakeGit()
         }
@@ -333,8 +338,12 @@ describe('code review source workflow', () => {
         tooLargeInstruction.mockRestore()
       }
 
+      let failedInstructionReadMatched = false
       const failedInstructionRead = vi.spyOn(runtime.fs, 'readBytes').mockImplementation(async (target, signal, maxBytes) => {
-        if (runtime.fs.processPath(target) === join(repositoryRoot, 'AGENTS.md')) throw 'fixture read failure'
+        if (runtime.fs.processPath(target) === instructionTargetKey) {
+          failedInstructionReadMatched = true
+          throw 'fixture read failure'
+        }
         return originalReadBytes(target, signal, maxBytes)
       })
       try {
@@ -343,6 +352,7 @@ describe('code review source workflow', () => {
           const result = await runtime.commands.execute(parent, '/review', [], new AbortController().signal)
           expect(result?.result.kind).toBe('error')
           expect(result?.result.text).toContain('fixture read failure')
+          expect(failedInstructionReadMatched).toBe(true)
         } finally {
           restoreFakeGit()
         }
@@ -423,8 +433,10 @@ describe('code review source workflow', () => {
       }
 
       const originalInstructionStat = runtime.fs.stat.bind(runtime.fs)
+      let nonFileInstructionMatched = false
       const nonFileInstruction = vi.spyOn(runtime.fs, 'stat').mockImplementation(async (target, signal) => {
-        if (runtime.fs.processPath(target) === join(repositoryRoot, 'AGENTS.md')) {
+        if (runtime.fs.processPath(target) === instructionTargetKey) {
+          nonFileInstructionMatched = true
           const info = await originalInstructionStat(target, signal)
           return info === undefined ? undefined : { ...info, type: 'directory' }
         }
@@ -434,6 +446,7 @@ describe('code review source workflow', () => {
       try {
         const result = await runtime.commands.execute(parent, '/review', [], new AbortController().signal)
         expect(result?.result.kind).toBe('success')
+        expect(nonFileInstructionMatched).toBe(true)
       } finally {
         nonFileInstructionGit()
         nonFileInstruction.mockRestore()
