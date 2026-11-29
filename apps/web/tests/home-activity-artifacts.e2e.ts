@@ -201,7 +201,7 @@ describe('web e2e: Home Activity artifact pointers', () => {
 
     const admissionText = await page.getByText(/Delegation admitted: provider spawn/u).last().textContent() ?? ''
     expect(admissionText).toContain(`Child Session: ${firstChildSessionId}`)
-    expect(admissionText).toContain('Its provider report is pending; opening the Activity shows user disposition separately.')
+    expect(admissionText).toContain('The child Session is a separate one-shot DSH activation. Its result is not yet available, verified, or accepted.')
     await submit(`/activity open ${activity.id}`, /Activity: Release readiness/u)
     await page.getByRole('button', { name: /Activity: Release readiness/u }).last().click()
     await page.getByText(/Provider report: not recorded/u).last().waitFor({ timeout: 10_000 })

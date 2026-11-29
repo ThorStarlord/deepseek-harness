@@ -44,4 +44,17 @@
       - 'button "如何使用: 创造模式"': 如何使用
       - 'button "查看配置: 创造模式"': 查看配置
   - heading "自定义" [level=3]
+  - list:
+    - listitem:
+      - 'button "设为新任务默认: multi-repository-read-only"':
+        - text: multi-repository-read-only 自定义
+        - code: multi-repository-read-only
+        - text: Read-only file inspection for explicitly selected repositories.
+      - 'button "查看配置: multi-repository-read-only"': 查看配置
+    - listitem:
+      - 'button "设为新任务默认: code-reviewer"':
+        - text: code-reviewer 自定义
+        - code: code-reviewer
+        - text: Read-only review of a captured Git change packet.
+      - 'button "查看配置: code-reviewer"': 查看配置
   - button "让 Agent 帮我创建预设模式"
