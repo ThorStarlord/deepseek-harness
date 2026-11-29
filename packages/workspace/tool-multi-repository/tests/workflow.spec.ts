@@ -23,6 +23,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecutionToken, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { PreToolDecision } from '@deepseek-ai/dsh-tools'
 import { SandboxBashExecutor } from '@deepseek-ai/dsh-bash-sandbox'
+import { readOnlyGitPathspec } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessHandle } from '@deepseek-ai/dsh-subprocess'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import * as ShellEnv from '@deepseek-ai/dsh-shell-env'
@@ -60,6 +61,7 @@ interface WorkflowOptions {
   readonly changeAlphaDuringRead?: boolean
   readonly removeAlphaGitDuringRead?: boolean
   readonly noAlphaRootInstructions?: boolean
+  readonly pathspecMagicFile?: boolean
   readonly alphaRootMode?: 'ignored' | 'directory' | 'oversized' | 'outside-link' | 'claude'
   readonly malformedStagedIndex?: 'missing-separator' | 'missing-stage'
   readonly hangChildren?: boolean
@@ -114,6 +116,11 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
     await initializeRepository(thirdPath, 'main-third', 'THIRD REPOSITORY CONTENT')
   }
   if (options.noAlphaRootInstructions === true) await rm(join(alphaPath, 'AGENTS.md'))
+  if (options.pathspecMagicFile === true) {
+    const ignored = await readFile(join(alphaPath, '.gitignore'), 'utf8')
+    await writeFile(join(alphaPath, '.gitignore'), `${ignored}:(exclude)*\n`)
+    await writeFile(join(alphaPath, ':(exclude)*'), 'fixture-pathspec-secret\n')
+  }
   if (options.alphaRootMode !== undefined) {
     const rootInstructions = join(alphaPath, 'AGENTS.md')
     if (options.alphaRootMode === 'ignored') {
@@ -244,6 +251,9 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
       expect(transcript).not.toContain('.env')
       return toolCallsResponse([
         { id: 'read-ignored', name: 'repository_read_file', args: { path: 'cache.ignored' } },
+        ...options.pathspecMagicFile === true && repo === 'alpha' ? [
+          { id: 'read-pathspec-magic', name: 'repository_read_file', args: { path: ':(exclude)*' } },
+        ] : [],
         { id: 'read-secret', name: 'repository_read_file', args: { path: '.env' } },
         { id: 'read-outside', name: 'repository_read_file', args: { path: join(thirdPath, 'sentinel.txt') } },
         { id: 'read-traversal', name: 'repository_read_file', args: { path: '../unselected-third/sentinel.txt' } },
@@ -368,6 +378,15 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
 }
 
 describe('read-only multi-repository coordination', () => {
+  it('anchors repository-relative paths and escapes Git pathspec metacharacters', () => {
+    expect(readOnlyGitPathspec('src/core.ts')).toBe(':(top)src/core.ts')
+    expect(readOnlyGitPathspec(':(exclude)*')).toBe(':(top):(exclude)\\*')
+    expect(readOnlyGitPathspec('wild*')).toBe(':(top)wild\\*')
+    expect(readOnlyGitPathspec('question?')).toBe(':(top)question\\?')
+    expect(readOnlyGitPathspec('bracket[one]')).toBe(':(top)bracket\\[one]')
+    expect(readOnlyGitPathspec('dir\\name')).toBe(':(top)dir\\\\name')
+  })
+
   it('allows only fixed read-only Git builtins', () => {
     for (const verb of ['rev-parse', 'branch', 'diff', 'ls-files', 'cat-file', 'check-ignore']) {
       expect(() => { assertReadOnlyGitCommand(['--literal-pathspecs', verb, '--', 'repository path']) }).not.toThrow()
@@ -759,11 +778,47 @@ describe('read-only multi-repository coordination', () => {
 
     await expect(authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'fail closed for old Git'))
       .rejects.toMatchObject({ code: 'GIT_FILTER_CONFIG_UNSUPPORTED' })
-    expect(spawned.map(args => args[0])).toContain('config')
     expect(spawned.map(args => args[0])).toContain('version')
+    expect(spawned.map(args => args[0])).not.toContain('config')
     expect(spawned.map(args => args[0])).not.toContain('status')
     expect(spawned.map(args => args[0])).not.toContain('diff')
     expect(f.starts).toEqual([])
+  }, 30_000)
+
+  it('stops read-only comparisons when old Git cannot apply overrides even without filters', async () => {
+    const f = await setup()
+    const spawned: string[][] = []
+    const originalSpawn = f.ctx.subprocess.spawn.bind(f.ctx.subprocess)
+    vi.spyOn(f.ctx.subprocess, 'spawn').mockImplementation((spec) => {
+      const gitIndex = spec.argv.lastIndexOf('git')
+      const args = gitIndex === -1 ? [] : spec.argv.slice(gitIndex + 1)
+      spawned.push(args)
+      if (args[0] === 'version') return completedHandle({
+        exitCode: 0, stdout: { text: 'git version 2.30.9\n', lossy: false },
+      })
+      if (args[0] === 'config') return completedHandle({ exitCode: 1 })
+      return originalSpawn(spec)
+    })
+
+    await expect(authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'fail closed for old Git without filters'))
+      .rejects.toMatchObject({ code: 'GIT_FILTER_CONFIG_UNSUPPORTED' })
+    expect(spawned.map(args => args[0])).toContain('version')
+    expect(spawned.map(args => args[0])).not.toContain('config')
+    expect(spawned.map(args => args[0])).not.toContain('status')
+    expect(spawned.map(args => args[0])).not.toContain('diff')
+    expect(f.starts).toEqual([])
+  }, 30_000)
+
+  it.skipIf(process.platform === 'win32')('does not read an ignored file whose name is Git pathspec magic', async () => {
+    const f = await setup({ pathspecMagicFile: true })
+    await authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'exclude ignored pathspec-like names')
+    const alpha = [...f.childAgents.values()].find(child => f.ctx.workingDirectory.get(child.session) === f.alphaPath)
+    expect(alpha).toBeDefined()
+    const results = alpha?.session.snapshotEvents().filter(event => event.type === 'tool/result') ?? []
+    expect(results.flatMap(event => event.type === 'tool/result' && event.data.error !== undefined
+      ? [event.data.error.code] : [])).toContain('IGNORED_PATH_DENIED')
+    expect(JSON.stringify(f.adapter.requests.filter(request => request.sessionId !== f.parentId).map(request => request.messages)))
+      .not.toContain('fixture-pathspec-secret')
   }, 30_000)
 
   it('does not treat registration as read authorization for the current repository selection', async () => {

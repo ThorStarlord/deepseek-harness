@@ -10,6 +10,7 @@ import type { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import {
   collectSubprocessResult, readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported,
+  readOnlyGitPathspec,
 } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
@@ -917,7 +918,7 @@ async function isIgnoredPath(
   signal: AbortSignal,
 ): Promise<boolean> {
   const result = await runGit(ctx, root,
-    ['check-ignore', '--no-index', '-q', '--', path], signal, { acceptedExitCodes: [0, 1] })
+    ['check-ignore', '--no-index', '-q', '--', readOnlyGitPathspec(path)], signal, { acceptedExitCodes: [0, 1] })
   return result.exitCode === 0
 }
 
@@ -969,14 +970,13 @@ async function readRepositoryFilterDrivers(
   root: string,
   signal: AbortSignal,
 ): Promise<string[]> {
+  const version = await runGit(ctx, root, ['version'], signal)
+  if (!readOnlyGitConfigCountSupported(version.stdout)) {
+    throw new MultiRepositoryError('Read-only Git inspection requires Git 2.31 or newer to apply required configuration overrides.', 'GIT_FILTER_CONFIG_UNSUPPORTED')
+  }
   const result = await runGit(ctx, root,
     ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], signal, { acceptedExitCodes: [0, 1] })
   const drivers = readOnlyGitFilterDrivers(result.stdout)
-  if (drivers.length === 0) return drivers
-  const version = await runGit(ctx, root, ['version'], signal)
-  if (!readOnlyGitConfigCountSupported(version.stdout)) {
-    throw new MultiRepositoryError('Read-only Git inspection requires Git 2.31 or newer to disable configured filters.', 'GIT_FILTER_CONFIG_UNSUPPORTED')
-  }
   return drivers
 }
 

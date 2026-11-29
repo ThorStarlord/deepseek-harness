@@ -56,7 +56,7 @@ Web profile 已包含该命令。其他 Cordis 组合可以通过插件行挂载
 
 命令读取父 Session 工作目录和 sandbox 工作区根目录共同授权的当前仓库，并记录当前分支和 `HEAD`、分别呈现暂存和未暂存 Git diff，以及未忽略未跟踪文件中的文本。它会读取仓库根目录及改动文件所在目录中的适用 `AGENTS.md` 和 `CLAUDE.md`。忽略路径、名称像敏感文件的路径、Git 元数据、二进制文件以及非普通未跟踪文件都会被省略。
 
-Reviewer 是新的进程内 DSH 子 Session。其可信工具过滤器只允许 `skill`；文件系统、shell、subprocess、委派和策略修改工具都不可用。命令自己的 Git 子进程只执行固定只读命令列表、会禁用 Git hook 和全局配置，并使用以所选仓库为根目录的 DSH 只读 sandbox 策略。执行 `status` 或 `diff` 前，命令会枚举仓库本地 clean/process filter driver，并在本次比较中禁用它们，不修改仓库配置。存在已配置的 filter 时，Git 必须为 2.31 或更高版本才能应用索引式覆盖。若 filter 列表不完整或 Git 版本较旧，review 捕获会停止；若列表与比较之间发生并发的本地 Git 配置变更，本次命令级覆盖无法防护该变更。
+Reviewer 是新的进程内 DSH 子 Session。其可信工具过滤器只允许 `skill`；文件系统、shell、subprocess、委派和策略修改工具都不可用。命令自己的 Git 子进程只执行固定只读命令列表、会禁用 Git hook 和全局配置，并使用以所选仓库为根目录的 DSH 只读 sandbox 策略。忽略指令路径时会使用锚定仓库根目录的转义 pathspec，因为 `git check-ignore` 不接受 `--literal-pathspecs`。执行 `status` 或 `diff` 前，命令要求 Git 为 2.31 或更高版本，以确保禁用 `core.fsmonitor` 和已配置 filter 的索引式环境覆盖生效。随后枚举仓库本地 clean/process filter driver，并在本次比较中禁用它们，不修改仓库配置。若 filter 列表不完整或 Git 版本较旧，review 捕获会停止；若列表与比较之间发生并发的本地 Git 配置变更，本次命令级覆盖无法防护该变更。
 
 源代码数据包是对实时状态的观察，不是不可变快照。命令会在读取前后以及 review 完成后比较有界的仓库证据，并拒绝捕获期间已变化的数据包。若 review 结束后捕获的证据发生变化，交给父级的结果会将问题发现标记为可能过时。证据提示只是建议，不会授予工具或执行权限策略。
 

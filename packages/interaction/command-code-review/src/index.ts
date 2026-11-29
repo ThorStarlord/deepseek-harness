@@ -14,6 +14,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { assertReadOnlyGitCommand } from './git-command.ts'
 import {
   collectSubprocessResult, readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported,
+  readOnlyGitPathspec,
 } from '@deepseek-ai/dsh-subprocess'
 import { sameRepositoryPath } from './repository-path.ts'
 import {
@@ -386,7 +387,7 @@ async function readInstructions(
   for (const directory of [...directories].sort()) {
     for (const name of REVIEW_INSTRUCTIONS) {
       const relativePath = directory === '.' ? name : `${directory.split(sep).join('/')}/${name}`
-      const ignored = await runGit(ctx, root, ['check-ignore', '--no-index', '-q', '--', relativePath], maxOutputBytes, signal, [0, 1])
+      const ignored = await runGit(ctx, root, ['check-ignore', '--no-index', '-q', '--', readOnlyGitPathspec(relativePath)], maxOutputBytes, signal, [0, 1])
       if (ignored.exitCode === 0) continue
       const lexical = await ctx.fs.lstat(relativePath, { cwd: root }, signal)
       if (lexical?.type !== 'file') continue
@@ -467,14 +468,13 @@ async function readRepositoryFilterDrivers(
   maxOutputBytes: number,
   signal: AbortSignal,
 ): Promise<string[]> {
+  const version = await runGit(ctx, cwd, ['version'], maxOutputBytes, signal)
+  if (!readOnlyGitConfigCountSupported(version.stdout)) {
+    throw new CodeReviewError('Read-only Git review requires Git 2.31 or newer to apply required configuration overrides.', 'REVIEW_GIT_FILTER_CONFIG_UNSUPPORTED')
+  }
   const result = await runGit(ctx, cwd,
     ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], maxOutputBytes, signal, [0, 1])
   const drivers = readOnlyGitFilterDrivers(result.stdout)
-  if (drivers.length === 0) return drivers
-  const version = await runGit(ctx, cwd, ['version'], maxOutputBytes, signal)
-  if (!readOnlyGitConfigCountSupported(version.stdout)) {
-    throw new CodeReviewError('Read-only Git review requires Git 2.31 or newer to disable configured filters.', 'REVIEW_GIT_FILTER_CONFIG_UNSUPPORTED')
-  }
   return drivers
 }
 

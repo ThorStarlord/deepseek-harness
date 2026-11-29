@@ -132,13 +132,37 @@ describe('code review source workflow', () => {
         expect(result?.result.kind).toBe('error')
         expect(result?.result.text).toContain('requires Git 2.31 or newer')
         const commands = unsupportedVersionSpecs.map(({ args }) => args[0])
-        expect(commands).toContain('config')
         expect(commands).toContain('version')
+        expect(commands).not.toContain('config')
         expect(commands).not.toContain('status')
         expect(commands).not.toContain('diff')
         expect(reviewerRuns).toEqual([])
       } finally {
         unsupportedVersionGit()
+      }
+
+      const noFilterVersionSpecs: Array<{ readonly args: readonly string[]; readonly spec: SubprocessSpawnSpec }> = []
+      const noFilterVersionGit = installFakeGit(
+        runtime,
+        repositoryRoot,
+        args => args[0] === 'config'
+          ? { stdout: '' }
+          : args[0] === 'version' ? { stdout: 'git version 2.30.9\n' } : undefined,
+        'partial',
+        (args, spec) => noFilterVersionSpecs.push({ args, spec }),
+      )
+      try {
+        const result = await runtime.commands.execute(parent, '/review requires safe Git configuration', [], new AbortController().signal)
+        expect(result?.result.kind).toBe('error')
+        expect(result?.result.text).toContain('requires Git 2.31 or newer')
+        const commands = noFilterVersionSpecs.map(({ args }) => args[0])
+        expect(commands).toContain('version')
+        expect(commands).not.toContain('config')
+        expect(commands).not.toContain('status')
+        expect(commands).not.toContain('diff')
+        expect(reviewerRuns).toEqual([])
+      } finally {
+        noFilterVersionGit()
       }
 
       const execution = await runtime.commands.execute(parent, '/review preserve staged and working values', [], new AbortController().signal)
@@ -525,6 +549,7 @@ describe('code review source workflow', () => {
         const comparisons = filterGitSpecs.filter(({ args }) => args[0] === 'status' || args.includes('diff'))
         expect(comparisons.length).toBeGreaterThan(0)
         expect(filterGitSpecs.some(({ args }) => args[0] === 'config')).toBe(true)
+        expect(filterGitSpecs.some(({ args }) => args[0] === 'check-ignore' && args.at(-1)?.startsWith(':(top)'))).toBe(true)
         for (const { spec } of comparisons) {
           const overrides = Array.from({ length: Number(spec.env?.GIT_CONFIG_COUNT) }, (_, index) => [
             spec.env?.[`GIT_CONFIG_KEY_${index}`], spec.env?.[`GIT_CONFIG_VALUE_${index}`],
@@ -808,15 +833,17 @@ function installFakeGit(
   const spawn = vi.spyOn(runtime.subprocess, 'spawn').mockImplementation((spec) => {
     const args = spec.argv.slice(1)
     observeSpawn?.(args, spec)
-    const fallback: FakeGitOutput = args.includes('--show-toplevel')
-      ? { stdout: `${repositoryRoot}\n` }
-      : args[0] === 'rev-parse' && args.includes('HEAD')
-        ? { stdout: '0123456789abcdef0123456789abcdef01234567\n' }
-        : args[0] === 'branch'
-          ? { stdout: '' }
-          : args.includes('check-ignore')
-            ? { stdout: '', exitCode: args.at(-1) === 'CLAUDE.md' ? 0 : 1 }
-            : { stdout: '' }
+    const fallback: FakeGitOutput = args[0] === 'version'
+      ? { stdout: 'git version 2.51.0\n' }
+      : args.includes('--show-toplevel')
+        ? { stdout: `${repositoryRoot}\n` }
+        : args[0] === 'rev-parse' && args.includes('HEAD')
+          ? { stdout: '0123456789abcdef0123456789abcdef01234567\n' }
+          : args[0] === 'branch'
+            ? { stdout: '' }
+            : args.includes('check-ignore')
+              ? { stdout: '', exitCode: args.at(-1) === 'CLAUDE.md' ? 0 : 1 }
+              : { stdout: '' }
     return completedGitHandle({ ...fallback, ...respond?.(args) })
   })
   return () => {

@@ -748,7 +748,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-command-code-review`
 
 - `inject`: `commands` · `agents` · `workingDirectory` · `sandboxPolicy` · `sandbox` · `subprocess` · `fs` · `subagents`
-- `source`: [`packages/interaction/command-code-review/src/index.ts:44`](../packages/interaction/command-code-review/src/index.ts)
+- `source`: [`packages/interaction/command-code-review/src/index.ts:45`](../packages/interaction/command-code-review/src/index.ts)
 
 ```ts config-catalog
 /** Review limits and the optional advisory handoff hook. */
@@ -4268,7 +4268,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-multi-repository`
 
 - `inject`: `tools` · `agents` · `workspaceRegistry` · `subagents` · `sandbox` · `subprocess` · `fs` · `agentPresets`
-- `source`: [`packages/workspace/tool-multi-repository/src/index.ts:28`](../packages/workspace/tool-multi-repository/src/index.ts)
+- `source`: [`packages/workspace/tool-multi-repository/src/index.ts:29`](../packages/workspace/tool-multi-repository/src/index.ts)
 
 ```ts config-catalog
 /** Read-only child composition used by repository analysis. */
