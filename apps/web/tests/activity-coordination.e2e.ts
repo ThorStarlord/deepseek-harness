@@ -198,6 +198,9 @@ describe('web e2e: Activity cross-Session coordination', () => {
     expect(await responsibilityDialog.innerText()).toContain(
       'Review the complete responsibility below, then scroll to its confirmation action.',
     )
+    expect(confirmationText).toContain(
+      'Current target availability has not been checked. The target Session may refuse the prompt if it is busy.',
+    )
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-confirmation.png') })
     const viewport = page.viewportSize()
     if (viewport === null) throw new Error('The browser viewport is not available for the confirmation check.')

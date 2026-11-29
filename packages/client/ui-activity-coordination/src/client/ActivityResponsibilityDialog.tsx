@@ -201,7 +201,9 @@ export function ActivityResponsibilityDialog({
           <p className={css.status} role="status">
             {state.dispatchResult.outcome === 'accepted'
               ? t('responsibility.outcome.accepted')
-              : t('responsibility.outcome.not-admitted')}
+              : state.dispatchResult.diagnostic === 'target-busy'
+                ? t('responsibility.outcome.target-busy')
+                : t('responsibility.outcome.not-admitted')}
           </p>
         )}
         {state.responsibilityPhase === 'uncertain' && (
@@ -237,6 +239,7 @@ function ProposalConfirmation({
     <section className={css.confirmation} aria-label={t('responsibility.confirm.heading')}>
       <h3>{t('responsibility.confirm.heading')}</h3>
       <p className={css.trust}>{t('responsibility.confirm.notice')}</p>
+      <p className={css.trust}>{t('responsibility.confirm.availability')}</p>
       <p className={css.identity}>{t('responsibility.confirm.identity', { activity: activityId, responsibility: responsibilityId })}</p>
       <p>{t('responsibility.confirm.target', {
         workspace: proposal.target.workspaceId,

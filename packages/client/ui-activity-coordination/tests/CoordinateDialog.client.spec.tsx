@@ -152,9 +152,43 @@ describe('CoordinateDialog', () => {
     expect(ui.getByText('Do not edit repository files')).toBeTruthy()
     expect(ui.getByText(/Workspace Harness/)).toBeTruthy()
     expect(ui.getByText(en['responsibility.confirm.notice'])).toBeTruthy()
+    expect(ui.getByText(en['responsibility.confirm.availability'])).toBeTruthy()
     expect(confirmAndDispatch).not.toHaveBeenCalled()
     fireEvent.click(ui.getByRole('button', { name: en['responsibility.confirm.button'] }))
     expect(confirmAndDispatch).toHaveBeenCalledTimes(1)
+  })
+
+  it('explains when the target Session rejects a confirmed prompt because it is busy', () => {
+    const history = {
+      id: proposalFact.responsibilityId,
+      activityId: proposalFact.activityId,
+      proposal: proposalFact,
+      facts: [proposalFact],
+    }
+    const initial = state({
+      mode: 'responsibility',
+      activities: [{
+        activity: {
+          id: brandString<ActivityId>('activity-1'), name: 'Coordination', objective: 'Coordinate current work.',
+          boundaries: { inScope: ['Inspect'], outOfScope: ['Do not execute'] }, createdAt: '2026-11-24T12:00:00.000Z',
+        },
+        associations: { workspaceIds: [workspaceId], sessionIds: [sessionId] },
+      }],
+      candidates: [candidate],
+      selectedActivityId: brandString<ActivityId>('activity-1'),
+      histories: [history],
+      responsibilityPhase: 'dispatched',
+      proposalFact,
+      dispatchResult: {
+        outcome: 'not-admitted',
+        promptRequestId: brandString<ActivityResponsibilityRequestId>('prompt-request'),
+        recorded: true,
+        diagnostic: 'target-busy',
+        history,
+      },
+    })
+    const ui = mount(initial)
+    expect(ui.getByRole('status').textContent).toBe(en['responsibility.outcome.target-busy'])
   })
 
   it('labels accepted prompt admission without claiming task completion and requires explicit reconciliation', () => {

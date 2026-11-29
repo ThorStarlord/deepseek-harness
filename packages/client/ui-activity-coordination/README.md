@@ -106,6 +106,7 @@ The current package coordinates selected DSH-native root Sessions; it does not p
 - A Session snapshot describes recorded history and observed runtime state at its cursor; it does not establish semantic understanding or current repository contents.
 - Reconciliation is an explicit read of one target Session. There is no background supervision, automatic retry, or automatic continuation.
 - Target admission confirms prompt delivery only. Execution, independent verification, and user acceptance remain separate facts.
+- The confirmation step does not check whether the target is currently available. A busy target may refuse the prompt; that outcome is reported separately.
 
 <a id="dev-note"></a>
 ### Dev Note
