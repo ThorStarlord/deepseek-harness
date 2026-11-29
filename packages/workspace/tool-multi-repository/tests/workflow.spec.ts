@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { renameSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -92,14 +92,17 @@ afterEach(async () => {
 }, 30_000)
 
 async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-multi-repository-read-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-multi-repository-read-')))
   roots.push(root)
-  const parentCwd = join(root, 'parent')
+  const rawParentCwd = join(root, 'parent')
   const workspacesPath = join(root, 'workspaces')
-  const alphaPath = join(workspacesPath, 'alpha')
-  const betaPath = join(workspacesPath, 'beta')
-  const thirdPath = join(workspacesPath, 'unselected-third')
-  await Promise.all([parentCwd, alphaPath, betaPath, thirdPath].map(path => mkdir(path, { recursive: true })))
+  const rawAlphaPath = join(workspacesPath, 'alpha')
+  const rawBetaPath = join(workspacesPath, 'beta')
+  const rawThirdPath = join(workspacesPath, 'unselected-third')
+  await Promise.all([rawParentCwd, rawAlphaPath, rawBetaPath, rawThirdPath].map(path => mkdir(path, { recursive: true })))
+  const [parentCwd, alphaPath, betaPath, thirdPath] = await Promise.all(
+    [rawParentCwd, rawAlphaPath, rawBetaPath, rawThirdPath].map(path => realpath(path)),
+  )
   const alphaHead = options.skipRepositoryInitialization === true
     ? '' : await initializeRepository(alphaPath, 'analysis-alpha', 'ALPHA ROOT INSTRUCTIONS')
   const betaHead = options.skipRepositoryInitialization === true

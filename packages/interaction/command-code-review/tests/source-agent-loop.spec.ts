@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -18,6 +18,7 @@ import { resolveConfigPath } from '@deepseek-ai/dsh-app-boot'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { bootProductionProfile } from '../../../test-support/loader-smoke/tests/fixtures/production-profile.ts'
 import * as codeReview from '../src/index.ts'
+import { sameRepositoryPath } from '../src/repository-path.ts'
 import type { Config as CodeReviewConfig } from '../src/index.ts'
 import type {} from '@deepseek-ai/dsh-agent-loop'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
@@ -128,7 +129,9 @@ describe('code review source workflow', () => {
         .flatMap(event => event.data.message.content)
         .flatMap(block => block.type === 'text' ? [block.text] : [])
         .at(-1) ?? ''
-      expect(parentOutput).toContain(repositoryRoot)
+      const repositoryLine = parentOutput.split(/\r?\n/u).find(line => line.startsWith('Repository: '))
+      if (repositoryLine === undefined) throw new Error('review handoff omitted the captured repository identity')
+      await expectSameRepositoryPath(repositoryLine.slice('Repository: '.length), repositoryRoot)
       expect(parentOutput).toContain('Committed HEAD:')
       expect(parentOutput).toContain('Reviewer Session:')
       expect(parentOutput).toContain('Reviewer run:')
@@ -138,7 +141,7 @@ describe('code review source workflow', () => {
       expect(reviewerRuns).toHaveLength(1)
       expect(reviewerRuns[0]?.sessionId).not.toBe(String(parentSessionId))
       expect(reviewerRuns[0]?.runId).toBeTruthy()
-      expect(reviewerRuns[0]?.cwd).toBe(repositoryRoot)
+      await expectSameRepositoryPath(reviewerRuns[0]?.cwd, repositoryRoot)
       expect(reviewerRuns[0]?.tools).toEqual(['skill'])
       await writeFile(join(repositoryRoot, 'src/core.ts'), 'export const value = "working"\n')
 
@@ -635,6 +638,12 @@ describe('code review source workflow', () => {
     }
   }, processTimeoutMs + 15_000)
 })
+
+async function expectSameRepositoryPath(actual: string | undefined, expected: string): Promise<void> {
+  if (actual === undefined) throw new Error('The code review result omitted its repository path.')
+  const [actualCanonical, expectedCanonical] = await Promise.all([realpath(actual), realpath(expected)])
+  expect(sameRepositoryPath(actualCanonical, expectedCanonical)).toBe(true)
+}
 
 async function initializeRepository(root: string): Promise<void> {
   await mkdir(join(root, 'src'), { recursive: true })

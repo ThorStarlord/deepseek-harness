@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readFile, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +25,9 @@ describe('multi-repository production composition', () => {
       processTimeoutMs,
       env: { DSH_PERMISSION_MODE: 'read-only', DSH_TELEMETRY_DISABLED: '1' },
       inspect: async (cwd) => {
-        repositoryRoots = ['alpha', 'beta'].map(name => join(cwd, 'repositories', name))
+        repositoryRoots = await Promise.all(['alpha', 'beta']
+          .map(name => join(cwd, 'repositories', name))
+          .map(path => realpath(path)))
         const before = JSON.parse(await readFile(join(cwd, 'repository-source-before.json'), 'utf8')) as readonly string[]
         expect(await snapshotRepositories(repositoryRoots)).toEqual(before)
       },
