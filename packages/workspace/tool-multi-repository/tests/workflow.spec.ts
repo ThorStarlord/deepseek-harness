@@ -854,10 +854,14 @@ describe('read-only multi-repository coordination', () => {
     const englishReason = displayReason?.en ?? ''
     const chineseReason = displayReason?.zh ?? ''
     expect(englishReason).toContain('Warning: With partial sandbox enforcement, DSH runs fixed Git reads')
+    expect(englishReason).toContain('On Git 2.31 or newer, it disables the local clean/process filters found before this comparison')
+    expect(englishReason).toContain('a concurrent local Git configuration change is not covered')
     expect(englishReason).toContain('children cannot write files, run shell or process commands')
     expect(englishReason.indexOf('Warning:')).toBeLessThan(englishReason.indexOf('Repository 1:'))
     expect(englishReason).not.toContain('On Windows')
     expect(chineseReason).toContain('\u8b66\u544a\uff1a\u6c99\u7bb1\u4ec5\u90e8\u5206\u5f3a\u5236\u6267\u884c\u65f6')
+    expect(chineseReason).toContain('Git 2.31 \u53ca\u4ee5\u4e0a\u7248\u672c\u4f1a\u5728\u672c\u6b21\u6bd4\u8f83\u4e2d\u7981\u7528\u6bd4\u8f83\u524d\u626b\u63cf\u5230\u7684\u4ed3\u5e93\u672c\u5730 clean/process filter')
+    expect(chineseReason).toContain('\u68c0\u67e5\u671f\u95f4\u5e76\u53d1\u4fee\u6539\u672c\u5730 Git \u914d\u7f6e\u4e0d\u5728\u6b64\u4fdd\u62a4\u8303\u56f4\u5185')
     expect(chineseReason).toContain('\u5b50\u7ea7\u4e0d\u80fd\u5199\u5165\u6587\u4ef6')
     expect(chineseReason.indexOf('\u8b66\u544a\uff1a')).toBeLessThan(chineseReason.indexOf('\u4ed3\u5e93 1\uff1a'))
     expect(f.starts).toHaveLength(2)

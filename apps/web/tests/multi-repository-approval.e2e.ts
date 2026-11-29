@@ -96,7 +96,7 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
 
     const approval = page.locator('[data-approval-key]')
     await approval.waitFor({ timeout: 30_000 })
-    const partialWarning = 'Warning: With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. Repositories with local or worktree Git content filters are refused.'
+    const partialWarning = 'Warning: With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. On Git 2.31 or newer, it disables the local clean/process filters found before this comparison; a concurrent local Git configuration change is not covered.'
     const scroll = approval.locator('[data-approval-scroll]')
     const approvalText = await scroll.innerText()
     expect(approvalText).toContain('Review both repository roots and the task below')

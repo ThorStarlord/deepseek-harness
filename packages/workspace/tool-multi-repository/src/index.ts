@@ -513,7 +513,7 @@ async function repositoryReadApprovalDecision(
       en: [
         'Allow one read-only analysis of these two repositories?',
         'Review both repository roots and the task below; scroll to the decision buttons after reading the scope.',
-        'Warning: With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. Repositories with local or worktree Git content filters are refused.',
+        'Warning: With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. On Git 2.31 or newer, it disables the local clean/process filters found before this comparison; a concurrent local Git configuration change is not covered.',
         `Repository 1: ${selection[0]}`,
         `Repository 2: ${selection[1]}`,
         `Task: ${args.task}`,
@@ -522,7 +522,7 @@ async function repositoryReadApprovalDecision(
       zh: [
         '是否允许只读分析以下两个仓库？',
         '请在允许前检查两个仓库根目录和下方任务；阅读完整范围后再滚动到决策按钮。',
-        '警告：沙箱仅部分强制执行时，DSH 会在操作系统沙箱外的主机进程中运行固定的 Git 读取命令。若仓库配置了 Git 内容过滤器，DSH 会拒绝检查。',
+        '警告：沙箱仅部分强制执行时，DSH 会在操作系统沙箱外的主机进程中运行固定的 Git 只读命令。Git 2.31 及以上版本会在本次比较中禁用比较前扫描到的仓库本地 clean/process filter。检查期间并发修改本地 Git 配置不在此保护范围内。',
         `仓库 1：${selection[0]}`,
         `仓库 2：${selection[1]}`,
         `任务：${args.task}`,
