@@ -684,6 +684,29 @@ describe('CI workflow', () => {
       }), `${name} on the personal fork`).toBe(expected)
     }
 
+    if (!isRecord(node24Coverage.env)) throw new TypeError('Linux coverage must declare its worker profile')
+    const coverageContext = (failover: string, login = 'maintainer', repository = 'ThorStarlord/deepseek-harness') => ({
+      vars: { DSH_CI_FAILOVER_LINUX: failover },
+      github: { repository, event: { pull_request: { user: { login } } } },
+    })
+    for (const [repository, failover, login, workers, partitions] of [
+      ['ThorStarlord/deepseek-harness', '', 'maintainer', '3', '2'],
+      ['ThorStarlord/deepseek-harness', 'hosted', 'maintainer', '3', '2'],
+      ['ThorStarlord/deepseek-harness', 'unexpected', 'maintainer', '3', '2'],
+      ['ThorStarlord/deepseek-harness', 'selfhosted', 'maintainer', '6', '4'],
+      ['ThorStarlord/deepseek-harness', 'selfhosted', 'dependabot[bot]', '3', '2'],
+      ['ThorStarlord/deepseek-harness', 'blacksmith', 'maintainer', '', ''],
+      ['owner/repository', '', 'maintainer', '', ''],
+      ['owner/repository', 'hosted', 'maintainer', '', ''],
+      ['owner/repository', 'selfhosted', 'maintainer', '6', '4'],
+      ['owner/repository', 'selfhosted', 'dependabot[bot]', '', ''],
+      ['owner/repository', 'blacksmith', 'maintainer', '', ''],
+    ] as const) {
+      const context = coverageContext(failover, login, repository)
+      expect(evaluateRunsOn(node24Coverage.env.DSH_COVERAGE_MAX_WORKERS, context), `${failover} coverage workers`).toBe(workers)
+      expect(evaluateRunsOn(node24Coverage.env.DSH_COVERAGE_PARTITIONS, context), `${failover} coverage partitions`).toBe(partitions)
+    }
+
     // The run-gates aggregate lanes stop at the first blocking gate failure so
     // a red aggregate does not keep burning runner time on the remaining
     // gates. Removing the flag silently reverts to running every independent
