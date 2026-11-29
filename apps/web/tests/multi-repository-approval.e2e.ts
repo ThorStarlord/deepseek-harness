@@ -144,9 +144,10 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
     expect(warningViewport).toEqual({ atTop: true, visible: true })
     expect(await approval.getByText(/On Windows/u).count()).toBe(0)
     await page.setViewportSize({ width: 390, height: 640 })
-    const scrollState = await scroll.evaluate((element) => {
-      const button = element.querySelector('button')
-      if (button === null) return undefined
+    const reject = approval.getByRole('button', { name: 'Reject' })
+    const scrollState = await reject.evaluate((button) => {
+      const element = button.closest<HTMLElement>('[data-approval-scroll]')
+      if (element === null) return undefined
       const viewport = element.getBoundingClientRect()
       const action = button.getBoundingClientRect()
       return {
@@ -157,15 +158,15 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
     })
     expect(scrollState).toEqual({ overflows: true, actionIsInsideScroll: true, actionFollowsVisibleScope: true })
     await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
-    const actionVisibleAtEnd = await scroll.evaluate((element) => {
-      const button = element.querySelector('button')
-      if (button === null) return false
+    const actionVisibleAtEnd = await reject.evaluate((button) => {
+      const element = button.closest<HTMLElement>('[data-approval-scroll]')
+      if (element === null) return false
       const viewport = element.getBoundingClientRect()
       const action = button.getBoundingClientRect()
       return action.top >= viewport.top && action.bottom <= viewport.bottom
     })
     expect(actionVisibleAtEnd).toBe(true)
-    await approval.getByRole('button', { name: 'Reject' }).click()
+    await reject.click()
 
     const settledSessionId = await settled
     expect(String(settledSessionId)).toBe(String(coordinator.id))
@@ -180,14 +181,10 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
     runFailure = error
   } finally {
     const failures: unknown[] = runFailed ? [runFailure] : []
-    if (page !== undefined) {
+    if (page !== undefined && runFailed) {
       try {
         const reject = page.getByRole('button', { name: 'Reject' })
-        if (await reject.count() > 0) {
-          const actionable = await reject.evaluate(button => button instanceof HTMLButtonElement
-            && !button.disabled && button.getClientRects().length > 0)
-          if (actionable) await reject.click({ timeout: 2_000 })
-        }
+        if (await reject.isVisible()) await reject.click({ timeout: 2_000 })
       } catch (error: unknown) {
         failures.push(error)
       }
