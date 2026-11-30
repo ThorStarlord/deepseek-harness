@@ -3,6 +3,7 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { ActivityResponsibilityStatusReportAvailable } from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { CommandUiContract } from '@deepseek-ai/dsh-client-ui-commands/client'
 import { IconDataOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -46,6 +47,10 @@ export function apply(ctx: ClientContext): void {
   const translate = ctx.locale.bind(NS)
   const surfaces = new Map<SessionId, ActivityCoordinationSurface>()
 
+  ctx.effect(() => ctx.remote.$on('home-activity/responsibility-status-report-available', (notice: ActivityResponsibilityStatusReportAvailable) => {
+    surfaces.get(notice.coordinatingSessionId)?.notifyStatusReportAvailable(notice)
+  }), 'ui-activity-coordination: responsibility report notifications')
+
   const surfaceFor = (sessionId: SessionId): ActivityCoordinationSurface => {
     let surface = surfaces.get(sessionId)
     if (surface === undefined) {
@@ -86,6 +91,7 @@ export function apply(ctx: ClientContext): void {
         proposeResponsibility: () => surface.proposeResponsibility(),
         confirmAndDispatch: () => surface.confirmAndDispatch(),
         reconcileResponsibility: responsibilityId => surface.reconcileResponsibility(responsibilityId),
+        refreshResponsibilities: () => surface.refreshResponsibilities(),
         addResponsibilityToConversation: responsibilityId => surface.addResponsibilityToConversation(responsibilityId),
       }
     },

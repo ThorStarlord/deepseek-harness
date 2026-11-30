@@ -315,6 +315,11 @@ it('persists append-only responsibility evidence across a fresh storage context'
 it('stores idempotent target status reports separately from final responsibility facts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-home-activity-status-report-')); roots.push(root)
   const first = await harness(root)
+  const notices: unknown[] = []
+  const warn = vi.spyOn(first.logger, 'warn').mockImplementation(() => first.logger)
+  first.on('home-activity/responsibility-status-report-available', (notice) => { notices.push(notice) })
+  first.on('home-activity/responsibility-status-report-available', () => { throw new Error('sync listener failure') })
+  first.on('home-activity/responsibility-status-report-available', async () => { throw new Error('async listener failure') })
   const activity = await first.homeActivities.create(activityRequest)
   const proposal = await first.homeActivityResponsibilities.createProposal(request(activity.id))
   const history = { id: proposal.responsibilityId, activityId: activity.id, proposal, facts: [proposal] }
@@ -335,7 +340,18 @@ it('stores idempotent target status reports separately from final responsibility
   await expect(first.homeActivityResponsibilities.recordTargetStatusReport({ ...statusRequest, callerSessionId: SessionId('other-session') }))
     .rejects.toMatchObject({ code: 'status-report-unavailable' })
   const report = await first.homeActivityResponsibilities.recordTargetStatusReport(statusRequest)
+  expect(notices).toEqual([{
+    activityId: activity.id,
+    responsibilityId: proposal.responsibilityId,
+    reportId: report.id,
+    coordinatingSessionId: proposal.source.sessionId,
+    targetSessionId: SessionId('target-session'),
+    workspaceId: proposal.proposal.target.workspaceId,
+  }])
   expect(await first.homeActivityResponsibilities.recordTargetStatusReport(statusRequest)).toEqual(report)
+  expect(notices).toHaveLength(1)
+  await vi.waitFor(() => expect(warn.mock.calls.filter(([message]) =>
+    message === 'home-activity: a report notification failed after the report was saved; refresh Activity history to recover it')).toHaveLength(2))
   await expect(first.homeActivityResponsibilities.recordTargetStatusReport({ ...statusRequest, summary: 'Conflicting report for the same logged event.' }))
     .rejects.toMatchObject({ code: 'request-id-reused' })
   expect(first.homeActivityResponsibilities.hasReportableTargetSession(SessionId('target-session'))).toBe(true)

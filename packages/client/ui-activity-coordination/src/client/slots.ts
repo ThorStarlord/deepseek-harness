@@ -31,6 +31,8 @@ export interface ActivityCoordinationInjected {
   confirmAndDispatch: () => Promise<void>
   /** Passively observe and reconcile one saved responsibility. */
   reconcileResponsibility: (responsibilityId: ActivityResponsibilityId) => Promise<void>
+  /** Reload currently readable responsibility history without changing target Sessions. */
+  refreshResponsibilities: () => Promise<void>
   /** Add one selected historical responsibility to this coordinator Session as a user message. */
   addResponsibilityToConversation: (responsibilityId: ActivityResponsibilityId) => Promise<void>
 }

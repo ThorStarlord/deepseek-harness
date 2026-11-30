@@ -548,4 +548,24 @@ list(activityId: ActivityId): readonly ActivityStrategicEpisode[]
 ```
 
 Source: [`packages/home/activity/src/strategic-episodes.ts`](../../packages/home/activity/src/strategic-episodes.ts)
+
+<a id="home-activity-events"></a>
+
+### `home-activity/*` events
+
+<a id="home-activityresponsibility-status-report-available--emit"></a>
+
+#### `home-activity/responsibility-status-report-available` — emit
+
+A durable target report is available to its linked coordinator; the payload contains identities only.
+
+```ts cordis-catalog
+/** A durable target report is available to its linked coordinator; the payload contains identities only.
+ * @mode emit
+ * @param notice - Activity, responsibility, report, coordinator, target, and Workspace identities.
+ */
+'home-activity/responsibility-status-report-available': (notice: ActivityResponsibilityStatusReportAvailable) => void
+```
+
+Source: [`packages/home/activity/src/responsibility-types.ts`](../../packages/home/activity/src/responsibility-types.ts)
 <!-- END GENERATED cordis-surface -->

@@ -10,6 +10,7 @@ import css from './CoordinateDialog.module.css'
 export function CoordinateDialog({
   useCoordination, dismiss, selectActivity, toggleTarget, discover, addToConversation,
   selectProposalTarget, editProposalDraft, proposeResponsibility, confirmAndDispatch, reconcileResponsibility,
+  refreshResponsibilities,
   addResponsibilityToConversation, t,
 }: ActivityCoordinationProps) {
   const state = useCoordination(value => value)
@@ -24,6 +25,7 @@ export function CoordinateDialog({
         proposeResponsibility={proposeResponsibility}
         confirmAndDispatch={confirmAndDispatch}
         reconcileResponsibility={reconcileResponsibility}
+        refreshResponsibilities={refreshResponsibilities}
         addResponsibilityToConversation={addResponsibilityToConversation}
         t={t}
       />
@@ -204,6 +206,7 @@ export function CoordinateDialog({
             state={state}
             t={t}
             reconcile={reconcileResponsibility}
+            refresh={refreshResponsibilities}
             addToConversation={addResponsibilityToConversation}
           />
         )}

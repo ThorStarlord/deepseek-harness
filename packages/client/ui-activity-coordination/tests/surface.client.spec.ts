@@ -16,6 +16,7 @@ import type {
   ActivityResponsibilityProposedFact,
   ActivityResponsibilityRequestId,
   ActivityResponsibilityStatusReportId,
+  ActivityResponsibilityStatusReportAvailable,
   ActivityResponsibilityStatusReport,
 } from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type { Activity, ActivityId } from '@deepseek-ai/dsh-home-activity/activity-types'
@@ -744,6 +745,83 @@ describe('Activity coordination discovery', () => {
     expect(harness.subject.state.getSnapshot().statusReports.map(report => report.id)).toEqual([
       'report-session-a-earlier', 'report-session-a-later', 'report-session-b',
     ])
+  })
+
+  it('refreshes only the selected coordinator Activity and explicitly adds the target report to conversation', async () => {
+    const harness = surface()
+    const report = statusReport('report-new', sessionA, 13)
+    harness.remote.responsibilities.mockResolvedValue({
+      ok: true,
+      value: { items: [responsibilityHistory], statusReports: [report] },
+    })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().historyLoading).toBe(false))
+
+    const notice: ActivityResponsibilityStatusReportAvailable = {
+      activityId: activity.id,
+      responsibilityId,
+      reportId: report.id,
+      coordinatingSessionId: coordinatorSessionId,
+      targetSessionId: sessionA,
+      workspaceId: workspaceA.workspaceId,
+    }
+    harness.subject.notifyStatusReportAvailable(notice)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().availableReportResponsibilityIds).toEqual([responsibilityId]))
+    await vi.waitFor(() => expect(harness.remote.responsibilities).toHaveBeenCalledTimes(2))
+    expect(harness.subject.state.getSnapshot().statusReports).toEqual([report])
+    expect(harness.session.prompt).not.toHaveBeenCalled()
+
+    await harness.subject.addResponsibilityToConversation(responsibilityId)
+    const [messages] = harness.session.prompt.mock.calls[0] ?? []
+    const text = messages?.[0]?.type === 'text' ? messages[0].text : ''
+    expect(text).toContain(report.summary)
+    expect(text).toContain('"statusReports"')
+    expect(text).toContain('untrusted')
+    expect(harness.subject.state.getSnapshot().historyShares).toEqual([{ responsibilityId, status: 'queued' }])
+    expect(harness.subject.state.getSnapshot().availableReportResponsibilityIds).toEqual([])
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(3)
+  })
+
+  it('rechecks authorization and clears cached reports before sharing', async () => {
+    const harness = surface()
+    const report = statusReport('report-revoked', sessionA, 14)
+    harness.remote.responsibilities.mockResolvedValue({
+      ok: true,
+      value: { items: [responsibilityHistory], statusReports: [report] },
+    })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().historyLoading).toBe(false))
+    harness.remote.responsibilities.mockResolvedValueOnce({ ok: true, value: { items: [], statusReports: [] } })
+
+    await harness.subject.addResponsibilityToConversation(responsibilityId)
+
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(2)
+    expect(harness.session.prompt).not.toHaveBeenCalled()
+    expect(harness.subject.state.getSnapshot()).toMatchObject({
+      histories: [], statusReports: [], availableReportResponsibilityIds: [], failure: 'history',
+    })
+  })
+
+  it('ignores report notifications for another coordinator, Activity, or unlinked target', async () => {
+    const harness = surface()
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    const initialCalls = harness.remote.responsibilities.mock.calls.length
+    const base: ActivityResponsibilityStatusReportAvailable = {
+      activityId: activity.id,
+      responsibilityId,
+      reportId: brandString<ActivityResponsibilityStatusReportId>('new-report'),
+      coordinatingSessionId: coordinatorSessionId,
+      targetSessionId: sessionA,
+      workspaceId: workspaceA.workspaceId,
+    }
+    harness.subject.notifyStatusReportAvailable({ ...base, coordinatingSessionId: sessionB })
+    harness.subject.notifyStatusReportAvailable({ ...base, activityId: brandString<ActivityId>('other-activity') })
+    harness.subject.notifyStatusReportAvailable({ ...base, targetSessionId: unrelatedSession })
+    expect(harness.subject.state.getSnapshot().availableReportResponsibilityIds).toEqual([])
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(initialCalls)
   })
 
   it('replaces a reconciled history without dropping neighboring responsibilities', async () => {

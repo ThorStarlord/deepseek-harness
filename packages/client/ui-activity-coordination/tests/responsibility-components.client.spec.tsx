@@ -58,8 +58,11 @@ describe('ActivityResponsibilityHistory', () => {
     expect(loading.getByRole('status').textContent).toBe(en['responsibility.history.loading'])
     loading.unmount()
 
-    const failure = render(<History state={state({ failure: 'history' })} />)
+    const refresh = vi.fn(async () => undefined)
+    const failure = render(<History state={state({ failure: 'history' })} refresh={refresh} />)
     expect(failure.getByRole('alert').textContent).toBe(en['responsibility.error.history'])
+    fireEvent.click(failure.getByRole('button', { name: en['responsibility.history.retry'] }))
+    expect(refresh).toHaveBeenCalledOnce()
     failure.unmount()
 
     const empty = render(<History state={state()} />)
@@ -164,6 +167,21 @@ describe('ActivityResponsibilityHistory', () => {
     )
     fireEvent.click(within(actionable.container).getByRole('button', { name: en['responsibility.history.share.button'] }))
     expect(addToConversation).toHaveBeenCalledWith(histories[5]!.id)
+  })
+
+  it('shows a new-report notice and keeps conversation sharing explicit', () => {
+    const item = history('new-report', [proposed()])
+    const addToConversation = vi.fn(async () => undefined)
+    const ui = render(<History
+      state={state({ histories: [item], availableReportResponsibilityIds: [item.id] })}
+      addToConversation={addToConversation}
+    />)
+
+    expect(ui.getByRole('status').textContent).toBe(en['responsibility.progress.available'])
+    const share = ui.getByRole('button', { name: en['responsibility.history.share.report'] })
+    expect(share).toBeTruthy()
+    fireEvent.click(share)
+    expect(addToConversation).toHaveBeenCalledWith(item.id)
   })
 })
 
@@ -335,12 +353,18 @@ describe('ActivityResponsibilityDialog', () => {
 
 const candidateKey = JSON.stringify([workspaceId, sessionId])
 
-function History({ state: value, reconcile = vi.fn(async () => undefined), addToConversation = vi.fn(async () => undefined) }: {
+function History({
+  state: value,
+  reconcile = vi.fn(async () => undefined),
+  refresh = vi.fn(async () => undefined),
+  addToConversation = vi.fn(async () => undefined),
+}: {
   readonly state: ActivityCoordinationState
   readonly reconcile?: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
+  readonly refresh?: () => Promise<void>
   readonly addToConversation?: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
 }) {
-  return <ActivityResponsibilityHistory state={value} t={t} reconcile={reconcile} addToConversation={addToConversation} />
+  return <ActivityResponsibilityHistory state={value} t={t} reconcile={reconcile} refresh={refresh} addToConversation={addToConversation} />
 }
 
 function Dialog({ state: value, overrides = {} }: {
@@ -358,7 +382,8 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
     dismiss: vi.fn(), selectActivity: vi.fn(), toggleTarget: vi.fn(), discover: vi.fn(async () => undefined),
     addToConversation: vi.fn(async () => undefined), selectProposalTarget: vi.fn(), editProposalDraft: vi.fn(),
     proposeResponsibility: vi.fn(async () => undefined), confirmAndDispatch: vi.fn(async () => undefined),
-    reconcileResponsibility: vi.fn(async () => undefined), addResponsibilityToConversation: vi.fn(async () => undefined),
+    reconcileResponsibility: vi.fn(async () => undefined), refreshResponsibilities: vi.fn(async () => undefined),
+    addResponsibilityToConversation: vi.fn(async () => undefined),
     t, ...overrides,
   }
 }
@@ -366,7 +391,8 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
 function state(overrides: Partial<ActivityCoordinationState> = {}): ActivityCoordinationState {
   return {
     open: true, mode: 'responsibility', phase: 'ready', activities: [], selectedActivityId: null, candidates: [],
-    selectedKeys: [], snapshots: [], histories: [], statusReports: [], historyShares: [], historyLoading: false, sourceMessage: null,
+    selectedKeys: [], snapshots: [], histories: [], statusReports: [], availableReportResponsibilityIds: [],
+    historyShares: [], historyLoading: false, sourceMessage: null,
     responsibilityPhase: 'idle',
     responsibilityDraft: { targetKey: null, task: '', inScopeText: '', outOfScopeText: '', expectedOutcome: '', prerequisitesText: '', conflictingWorkText: '' },
     proposalRequestId: null, proposalFact: null, dispatchResult: null, reconcileResults: [], reconciling: [], failure: null,

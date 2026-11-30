@@ -13,7 +13,10 @@ import type {
   ActivityCoordinationSessionSnapshot,
   ActivityCoordinationTarget,
 } from '@deepseek-ai/dsh-home-activity/coordination-types'
-import type { ActivityResponsibilityStatusReport } from '@deepseek-ai/dsh-home-activity/responsibility-types'
+import type {
+  ActivityResponsibilityStatusReport,
+  ActivityResponsibilityStatusReportAvailable,
+} from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type { ActivityId } from '@deepseek-ai/dsh-home-activity/activity-types'
 import type {
   ActivityResponsibilityHistory,
@@ -104,6 +107,8 @@ export interface ActivityCoordinationState {
   readonly histories: readonly ActivityResponsibilityHistory[]
   /** Target-authored progress reports loaded for the selected Activity. */
   readonly statusReports: readonly ActivityResponsibilityStatusReport[]
+  /** Responsibility identities with a newly notified target report not yet shared to this conversation. */
+  readonly availableReportResponsibilityIds: readonly ActivityResponsibilityHistory['id'][]
   readonly historyShares: readonly ActivityResponsibilityShareStatus[]
   readonly historyLoading: boolean
   readonly sourceMessage: ActivityCoordinationSourceMessage | null
@@ -157,6 +162,7 @@ const INITIAL: ActivityCoordinationState = {
   snapshots: [],
   histories: [],
   statusReports: [],
+  availableReportResponsibilityIds: [],
   historyShares: [],
   historyLoading: false,
   sourceMessage: null,
@@ -189,6 +195,30 @@ export class ActivityCoordinationSurface {
   /** Open the panel and refresh visible Activity and Workspace catalogues. */
   async open(): Promise<void> {
     await this.openPanel('context', null)
+  }
+
+  /** Refresh the selected Activity when an authorized target report notification arrives.
+   * @param notice - Payload-free report identity forwarded only to Sessions authorized for every referenced resource.
+   */
+  notifyStatusReportAvailable(notice: ActivityResponsibilityStatusReportAvailable): void {
+    const current = this.state.getSnapshot()
+    if (this.disposed || notice.coordinatingSessionId !== this.options.coordinatorSessionId
+      || !current.open || current.selectedActivityId !== notice.activityId) return
+    const item = current.activities.find(candidate => candidate.activity.id === notice.activityId)
+    const linkedTarget = current.candidates.some(candidate => candidate.target.sessionId === notice.targetSessionId
+      && candidate.target.workspaceId === notice.workspaceId)
+    if (item === undefined || !linkedTarget || !item.associations.sessionIds.includes(notice.coordinatingSessionId)) return
+    const responsibilityIds = current.availableReportResponsibilityIds.includes(notice.responsibilityId)
+      ? current.availableReportResponsibilityIds
+      : [...current.availableReportResponsibilityIds, notice.responsibilityId]
+    this.state.set({ ...current, availableReportResponsibilityIds: responsibilityIds })
+    void this.loadResponsibilities(notice.activityId)
+  }
+
+  /** Retry a failed read of the currently selected Activity's durable history. */
+  async refreshResponsibilities(): Promise<void> {
+    const activityId = this.state.getSnapshot().selectedActivityId
+    if (activityId !== null) await this.loadResponsibilities(activityId)
   }
 
   /** Open the proposal step for one model-authored assistant message.
@@ -274,6 +304,7 @@ export class ActivityCoordinationSurface {
       selectedKeys: [],
       snapshots: [],
       histories: [],
+      availableReportResponsibilityIds: [],
       historyShares: [],
       historyLoading: true,
       responsibilityPhase: current.mode === 'responsibility' && current.sourceMessage !== null ? 'draft' : 'idle',
@@ -489,22 +520,83 @@ export class ActivityCoordinationSurface {
       this.setHistoryShare(current, { responsibilityId, status: 'unavailable' })
       return
     }
-    const text = responsibilityHistoryMessage(
-      activity, history, this.options.coordinatorSessionId, this.options.responsibilityHistoryPreamble,
-    )
-    if (text.length > MAX_CONTEXT_MESSAGE_CODE_UNITS) {
-      this.setHistoryShare(current, { responsibilityId, status: 'too-large' })
+    this.setHistoryShare(current, { responsibilityId, status: 'sending' })
+    let result: RemoteResult<ActivityCoordinationResponsibilityList>
+    try {
+      result = await this.options.remote.responsibilities({ activityId: history.activityId })
+    } catch (_error: unknown) {
+      const state = this.state.getSnapshot()
+      if (this.disposed || !state.open || state.selectedActivityId !== history.activityId) return
+      this.setUnavailableHistoryShare(state, responsibilityId)
       return
     }
-    this.setHistoryShare(current, { responsibilityId, status: 'sending' })
+
+    const refreshed = this.state.getSnapshot()
+    if (this.disposed) return
+    if (!refreshed.open || refreshed.selectedActivityId !== history.activityId) {
+      this.state.set({
+        ...refreshed,
+        historyShares: refreshed.historyShares.filter(item => item.responsibilityId !== responsibilityId),
+      })
+      return
+    }
+    if (!result.ok) {
+      this.setUnavailableHistoryShare(refreshed, responsibilityId)
+      return
+    }
+
+    const statusReports = result.value.statusReports ?? []
+    const authorizedHistory = result.value.items.find(item => item.id === responsibilityId
+      && item.activityId === history.activityId
+      && item.proposal.proposal.target.workspaceId === history.proposal.proposal.target.workspaceId
+      && item.proposal.proposal.target.sessionId === history.proposal.proposal.target.sessionId)
+    this.state.set({
+      ...refreshed,
+      histories: result.value.items,
+      statusReports,
+      availableReportResponsibilityIds: refreshed.availableReportResponsibilityIds.filter(id =>
+        statusReports.some(report => report.responsibilityId === id)),
+      failure: null,
+    })
+    if (authorizedHistory === undefined) {
+      this.setUnavailableHistoryShare(this.state.getSnapshot(), responsibilityId)
+      return
+    }
+
+    const text = responsibilityHistoryMessage(
+      activity,
+      authorizedHistory,
+      statusReports.filter(report => report.activityId === authorizedHistory.activityId
+        && report.responsibilityId === responsibilityId
+        && report.targetSessionId === authorizedHistory.proposal.proposal.target.sessionId),
+      this.options.coordinatorSessionId,
+      this.options.responsibilityHistoryPreamble,
+    )
+    if (text.length > MAX_CONTEXT_MESSAGE_CODE_UNITS) {
+      this.setHistoryShare(this.state.getSnapshot(), { responsibilityId, status: 'too-large' })
+      return
+    }
+    if (this.options.coordinatorSession() !== session) {
+      this.setHistoryShare(this.state.getSnapshot(), { responsibilityId, status: 'unavailable' })
+      return
+    }
     try {
       // Once local submission begins, a thrown result cannot prove that no user message was queued.
       // Keep the outcome uncertain and require the user to inspect this conversation before retrying.
       const submission = session.beginSubmission({ mode: 'queue', text, attachments: [] })
-      const result = await session.prompt([{ type: 'text', text }], 'queue', undefined, submission.requestId)
+      const promptResult = await session.prompt([{ type: 'text', text }], 'queue', undefined, submission.requestId)
       const state = this.state.getSnapshot()
       if (this.disposed || !state.open) return
-      this.setHistoryShare(state, { responsibilityId, status: result.ok ? 'queued' : 'uncertain' })
+      this.state.set({
+        ...state,
+        historyShares: upsertHistoryShare(state.historyShares, {
+          responsibilityId,
+          status: promptResult.ok ? 'queued' : 'uncertain',
+        }),
+        availableReportResponsibilityIds: promptResult.ok
+          ? state.availableReportResponsibilityIds.filter(id => id !== responsibilityId)
+          : state.availableReportResponsibilityIds,
+      })
     } catch {
       const state = this.state.getSnapshot()
       if (this.disposed || !state.open) return
@@ -593,6 +685,22 @@ export class ActivityCoordinationSurface {
     this.state.set({ ...state, historyShares: upsertHistoryShare(state.historyShares, share) })
   }
 
+  /** Clear cached Activity evidence after its current authenticated read fails.
+   * @param state - Current Activity view to replace.
+   * @param responsibilityId - Responsibility whose share was rejected.
+   */
+  private setUnavailableHistoryShare(state: ActivityCoordinationState, responsibilityId: ActivityResponsibilityHistory['id']): void {
+    this.state.set({
+      ...state,
+      histories: [],
+      statusReports: [],
+      availableReportResponsibilityIds: [],
+      historyShares: upsertHistoryShare(state.historyShares, { responsibilityId, status: 'unavailable' }),
+      historyLoading: false,
+      failure: 'history',
+    })
+  }
+
   private async loadResponsibilities(activityId: ActivityId): Promise<void> {
     const generation = ++this.historyGeneration
     const current = this.state.getSnapshot()
@@ -608,6 +716,7 @@ export class ActivityCoordinationSurface {
           historyLoading: false,
           histories: [],
           statusReports: [],
+          availableReportResponsibilityIds: [],
           failure: state.failure === null ? 'history' : state.failure,
         })
         return
@@ -617,6 +726,8 @@ export class ActivityCoordinationSurface {
         historyLoading: false,
         histories: result.value.items,
         statusReports: result.value.statusReports ?? [],
+        availableReportResponsibilityIds: state.availableReportResponsibilityIds.filter(responsibilityId =>
+          (result.value.statusReports ?? []).some(report => report.responsibilityId === responsibilityId)),
         failure: state.failure === 'history' ? null : state.failure,
       })
     } catch (_error: unknown) {
@@ -627,6 +738,7 @@ export class ActivityCoordinationSurface {
         historyLoading: false,
         histories: [],
         statusReports: [],
+        availableReportResponsibilityIds: [],
         failure: state.failure === null ? 'history' : state.failure,
       })
     }
@@ -806,6 +918,7 @@ export function contextMessage(
 /** Render one exact saved responsibility history as untrusted source evidence for the coordinator.
  * @param activity - Activity identity and objective that own the responsibility.
  * @param history - Complete append-only responsibility history.
+ * @param statusReports - Target-authored reports already returned for this Activity.
  * @param coordinatorSessionId - Session receiving the explicitly selected message.
  * @param preamble - Locale-owned framing that preserves historical and authority distinctions.
  * @returns a complete source-attributed message without truncating historical facts.
@@ -813,6 +926,7 @@ export function contextMessage(
 export function responsibilityHistoryMessage(
   activity: Activity,
   history: ActivityResponsibilityHistory,
+  statusReports: readonly ActivityResponsibilityStatusReport[],
   coordinatorSessionId: SessionId,
   preamble: string,
 ): string {
@@ -821,6 +935,7 @@ export function responsibilityHistoryMessage(
     coordinatorSessionId,
     activity: { id: activity.id, name: activity.name, objective: activity.objective },
     responsibility: history,
+    statusReports,
   }
   return `${preamble}\n${JSON.stringify(payload, null, 2)}`
 }

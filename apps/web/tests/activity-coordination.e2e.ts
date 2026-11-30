@@ -357,6 +357,20 @@ describe('web e2e: Activity cross-Session coordination', () => {
       status: 'blocked',
       summary: statusArguments.summary,
     })
+    const currentResponsibility = responsibilityDialog.locator('details').filter({ hasText: savedTask })
+    await currentResponsibility.locator('summary').click()
+    await currentResponsibility.getByRole('status').filter({
+      hasText: 'A new target report is available. Review it before adding it to the coordinator conversation.',
+    }).waitFor({ timeout: 10_000 })
+    await currentResponsibility.getByRole('button', {
+      name: 'Add the new target report to this conversation',
+    }).waitFor({ state: 'visible' })
+    await currentResponsibility.getByText(statusArguments.summary, { exact: true }).waitFor({ state: 'visible' })
+    await page.setViewportSize(viewport)
+    await currentResponsibility.getByRole('status').filter({
+      hasText: 'A new target report is available. Review it before adding it to the coordinator conversation.',
+    }).scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-report-notice.png'), fullPage: true })
     await responsibilityDialog.getByRole('button', { name: 'Cancel' }).click()
     await page.setViewportSize(viewport)
 
@@ -428,6 +442,14 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-history-reentry.png'), fullPage: true })
     await expect.poll(async () => JSON.stringify(await readPersistedEvents(scaffold, freshCoordinatorSessionId)))
       .toContain('user-selected-activity-responsibility-history')
+    const recoveredCoordinatorEvents = await readPersistedEvents(scaffold, freshCoordinatorSessionId)
+    const recoveredHistoryInput = recoveredCoordinatorEvents.flatMap(event => event.type === 'user/message'
+      ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
+      : []).find(text => text.includes('user-selected-activity-responsibility-history'))
+    if (recoveredHistoryInput === undefined) throw new Error('The fresh coordinator did not retain its selected responsibility evidence.')
+    expect(recoveredHistoryInput).toContain(statusArguments.summary)
+    expect(recoveredHistoryInput).toContain(`"sourceEventSeq": ${statusCall.seq}`)
+    expect(recoveredHistoryInput.match(/Waiting for the selected dependency before continuing the read-only review\./gu)).toHaveLength(1)
     const targetEventsAfterReentry = await Promise.all(targetSessions.map(target =>
       readPersistedEvents(scaffold, target.id),
     ))

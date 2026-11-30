@@ -12,14 +12,20 @@ import css from './CoordinateDialog.module.css'
  * @returns the Activity history view, or nothing when no responsibility has been saved.
  */
 export function ActivityResponsibilityHistory({
-  state, t, reconcile, addToConversation,
+  state, t, reconcile, refresh, addToConversation,
 }: Pick<ActivityCoordinationProps, 't'> & {
   readonly state: ActivityCoordinationState
   readonly reconcile: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
+  readonly refresh: () => Promise<void>
   readonly addToConversation: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
 }) {
   if (state.historyLoading) return <p className={css.status} role="status">{t('responsibility.history.loading')}</p>
-  if (state.failure === 'history') return <p className={css.error} role="alert">{t('responsibility.error.history')}</p>
+  if (state.failure === 'history') return (
+    <div>
+      <p className={css.error} role="alert">{t('responsibility.error.history')}</p>
+      <Button variant="outline" onClick={() => { void refresh() }}>{t('responsibility.history.retry')}</Button>
+    </div>
+  )
   if (state.histories.length === 0) return null
   return (
     <section className={css.history} aria-label={t('responsibility.history.heading')}>
@@ -44,6 +50,9 @@ export function ActivityResponsibilityHistory({
                 reports={state.statusReports.filter(report => report.responsibilityId === history.id)}
                 t={t}
               />
+              {state.availableReportResponsibilityIds.includes(history.id) && (
+                <p className={css.status} role="status">{t('responsibility.progress.available')}</p>
+              )}
               <ResponsibilityShareAction history={history} state={state} t={t} addToConversation={addToConversation} />
               {history.facts.some(fact => fact.kind === 'dispatch-attempted') && (
                 <Button
@@ -99,7 +108,9 @@ function ResponsibilityShareAction({
   const disabled = share !== undefined || state.historyShares.some(item => item.status === 'sending')
   const label = share?.status === 'sending'
     ? t('responsibility.history.share.loading')
-    : t('responsibility.history.share.button')
+    : state.availableReportResponsibilityIds.includes(history.id)
+      ? t('responsibility.history.share.report')
+      : t('responsibility.history.share.button')
   return (
     <>
       <Button variant="outline" disabled={disabled} onClick={() => { void addToConversation(history.id) }}>

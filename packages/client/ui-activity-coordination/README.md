@@ -95,7 +95,7 @@ After the user selects a saved responsibility, the current coordinator receives 
 
 #### Token effect
 
-The full record is added as one queued user message when it fits the message limit. DSH refuses an oversized record without truncating historical facts.
+The full record and any separately stored, target-attributed status reports are added as one queued user message when they fit the message limit; DSH refuses an oversized record without truncating historical facts, and the reports remain untrusted self-reports that are included only after the user selects this action.
 
 #### KV Cache effect
 
@@ -109,7 +109,7 @@ The target Session receives the status tool only while it has an admitted or unr
 
 #### Token effect
 
-The tool definition is available only in eligible target Sessions. Its summary is limited to one line and 1,000 characters.
+The tool definition is available only in eligible target Sessions. Its summary is limited to one line and 1,000 characters. When the coordination panel is open on the matching Activity, a payload-free Host notification triggers an authenticated refresh of the responsibility ledger. The Remote event is scoped to the Activity, coordinator Session, target Session, and Workspace. The Client does not receive report text in the notification or start a model turn; the user must explicitly add the refreshed report to the conversation. Notification delivery is best-effort; reopening the Activity or explicitly refreshing its history recovers a stored report if a listener fails.
 
 #### KV Cache effect
 
