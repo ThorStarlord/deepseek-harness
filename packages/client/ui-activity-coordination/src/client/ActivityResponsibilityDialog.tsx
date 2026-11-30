@@ -4,6 +4,7 @@ import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ActivityCoordinationProps } from './slots.ts'
 import type { ActivityCoordinationState } from './surface.ts'
 import { ActivityResponsibilityHistory } from './ActivityResponsibilityHistory.tsx'
+import { ScrollableEvidence } from './ScrollableEvidence.tsx'
 import css from './CoordinateDialog.module.css'
 
 /** Render one selected assistant recommendation as an editable proposal and exact confirmation.
@@ -95,7 +96,7 @@ export function ActivityResponsibilityDialog({
             })}</p>
             {state.sourceMessage.truncated && <p className={css.status}>{t('preview.truncated')}</p>}
             <p className={css.trust}>{t('responsibility.source.trust')}</p>
-            <blockquote className={css.messageText}>{state.sourceMessage.text}</blockquote>
+            <ScrollableEvidence className={css.messageText}>{state.sourceMessage.text}</ScrollableEvidence>
           </section>
         )}
 

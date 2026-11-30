@@ -160,6 +160,10 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await page.getByRole('button', { name: 'Propose responsibility', exact: true }).last().click()
     const responsibilityDialog = page.getByRole('dialog', { name: 'Create from this recommendation' })
     await responsibilityDialog.waitFor({ timeout: 10_000 })
+    const touchEmulation = await page.context().newCDPSession(page)
+    await touchEmulation.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+    expect(await responsibilityDialog.getByLabel('Task').evaluate(element => getComputedStyle(element).fontSize)).toBe('16px')
     await responsibilityDialog.getByLabel('Activity').selectOption(activity.id)
     await responsibilityDialog.getByRole('radio', {
       name: `Select Session ${firstTarget.id} in Workspace ${firstTarget.title}`,
@@ -169,6 +173,27 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await responsibilityDialog.getByLabel('In scope (one item per line)').fill('Summarize the latest recorded work in this Session.\nIdentify unresolved items and cite source events.')
     await responsibilityDialog.getByLabel('Out of scope (one item per line)').fill('Do not modify repository files.\nDo not delegate further work.')
     await responsibilityDialog.getByLabel('Expected outcome').fill('A source-attributed status report with uncertainty stated.')
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-proposal-coarse.png') })
+    await touchEmulation.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+    await touchEmulation.detach()
+    const sourceQuote = responsibilityDialog.locator('blockquote[class*="messageText"]')
+    const sourceText = await sourceQuote.textContent()
+    if (sourceText === null) throw new Error('The selected recommendation has no source text.')
+    await sourceQuote.evaluate((element, text) => {
+      element.textContent = Array.from({ length: 40 }, (_, index) => `Evidence ${index + 1}: ${text}`).join('\n')
+    }, sourceText)
+    await responsibilityDialog.getByRole('combobox', { name: 'Activity' }).focus()
+    await page.keyboard.press('Tab')
+    const keyboardScroll = await sourceQuote.evaluate(element => ({
+      focused: document.activeElement === element,
+      outline: getComputedStyle(element).outlineStyle,
+      scrollable: element.scrollHeight > element.clientHeight,
+    }))
+    expect(keyboardScroll).toEqual({ focused: true, outline: 'solid', scrollable: true })
+    await page.keyboard.press('Space')
+    expect(await sourceQuote.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-evidence-keyboard.png') })
+    await sourceQuote.evaluate((element, text) => { element.textContent = text }, sourceText)
     await responsibilityDialog.getByRole('button', { name: 'Save advisory proposal' }).click()
     try {
       await responsibilityDialog.getByRole('heading', { name: 'Confirm exact responsibility' }).waitFor({ timeout: 10_000 })

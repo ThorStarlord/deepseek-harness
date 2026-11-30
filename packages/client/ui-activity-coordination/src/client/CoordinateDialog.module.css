@@ -298,6 +298,14 @@
   overflow-wrap: anywhere;
 }
 
+.messageText:focus-visible,
+.source blockquote:focus-visible,
+.confirmation blockquote:focus-visible,
+.history blockquote:focus-visible {
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
 .trust {
   overflow-wrap: anywhere;
 }
@@ -330,6 +338,14 @@
 .field textarea:focus-visible {
   outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .activityField select,
+  .field input,
+  .field textarea {
+    font-size: 16px;
+  }
 }
 
 .confirmation {

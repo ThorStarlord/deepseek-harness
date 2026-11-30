@@ -131,6 +131,9 @@ describe('ActivityResponsibilityHistory', () => {
     expect(ui.getByText(/access-denied/)).toBeTruthy()
     expect(ui.getByText('Provider reported completion.')).toBeTruthy()
     expect(ui.getByText('Focused checks passed.')).toBeTruthy()
+    const evidenceQuotes = Array.from(ui.container.querySelectorAll('blockquote'))
+    expect(evidenceQuotes.length).toBeGreaterThan(0)
+    expect(evidenceQuotes.every(quote => quote.tabIndex === 0)).toBe(true)
 
     const shareButtons = ui.getAllByRole('button', { name: /responsibility|historical/i })
     expect(shareButtons[0]?.textContent).toBe(en['responsibility.history.share.loading'])
@@ -178,6 +181,7 @@ describe('ActivityResponsibilityDialog', () => {
     })} />)
     expect(truncated.getByText(en['preview.truncated'])).toBeTruthy()
     expect(truncated.getByText(en['responsibility.source.trust'])).toBeTruthy()
+    expect((truncated.getByText('A shortened recommendation.') as HTMLElement).tabIndex).toBe(0)
   })
 
   it('validates every bounded draft field before enabling proposal save', () => {

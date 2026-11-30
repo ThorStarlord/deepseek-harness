@@ -4,6 +4,7 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ActivityResponsibilityFact, ActivityResponsibilityHistory as ResponsibilityHistory } from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type { ActivityCoordinationState } from './surface.ts'
 import type { ActivityCoordinationProps } from './slots.ts'
+import { ScrollableEvidence } from './ScrollableEvidence.tsx'
 import css from './CoordinateDialog.module.css'
 
 /** Render append-only responsibility history without resuming or retrying target work.
@@ -105,11 +106,11 @@ function HistoryFact({ fact, t }: { readonly fact: ActivityResponsibilityFact; r
         : t('responsibility.history.unavailable', { reason: fact.observation.reason })}</p>}
       {fact.kind === 'reported' && <>
         <p>{t('responsibility.history.reportSource', { target: fact.targetSessionId, events: fact.sourceEventSeqs.join(', ') })}</p>
-        <blockquote>{fact.summary}</blockquote>
+        <ScrollableEvidence>{fact.summary}</ScrollableEvidence>
       </>}
       {fact.kind === 'verification-recorded' && <>
         <p>{t('responsibility.history.verification', { result: fact.evidence.result, source: fact.evidence.source })}</p>
-        <blockquote>{fact.evidence.summary}</blockquote>
+        <ScrollableEvidence>{fact.evidence.summary}</ScrollableEvidence>
       </>}
       {fact.kind === 'acceptance-recorded' && <p>{acceptanceLabel(fact.disposition, t)}</p>}
     </li>
