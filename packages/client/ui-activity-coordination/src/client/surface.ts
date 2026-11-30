@@ -114,7 +114,7 @@ export interface ActivityCoordinationState {
   readonly histories: readonly ActivityResponsibilityHistory[]
   /** Target-authored progress reports loaded for the selected Activity. */
   readonly statusReports: readonly ActivityResponsibilityStatusReport[]
-  /** Report identities with a newly notified target report not yet shared to this conversation. */
+  /** Report identities announced by a live availability notification and not yet added to this conversation. */
   readonly availableReportIds: readonly ActivityResponsibilityStatusReport['id'][]
   readonly historyShares: readonly ActivityResponsibilityShareStatus[]
   readonly statusReportShares: readonly ActivityResponsibilityStatusReportShareStatus[]
@@ -138,6 +138,8 @@ export interface ActivityCoordinationSurfaceOptions {
   readonly workspaces: { getSnapshot(): WorkspaceSnapshot }
   /** Return the current Client Session face for the coordinator. */
   readonly coordinatorSession: () => Pick<SessionFace, 'beginSubmission' | 'prompt'> | undefined
+  /** Read durable user messages and accepted local submissions from this coordinator Session. */
+  readonly coordinatorEvidenceMessages: () => readonly string[]
   /** Stable identity of the coordinator Session. */
   readonly coordinatorSessionId: SessionId
   /** Locale-owned safety framing added before selected historical responsibility records. */
@@ -148,6 +150,13 @@ export interface ActivityCoordinationSurfaceOptions {
 
 const MAX_CONTEXT_MESSAGE_CODE_UNITS = 64_000
 const MAX_PROPOSAL_TEXT_LENGTH = 4_000
+
+interface SelectedHistoryEvidence {
+  readonly responsibilityId: string
+  readonly workspaceId: string
+  readonly sessionId: string
+  readonly reportIds: readonly string[]
+}
 
 const EMPTY_PROPOSAL_DRAFT: ActivityResponsibilityDraft = {
   targetKey: null,
@@ -531,6 +540,7 @@ export class ActivityCoordinationSurface {
     if (!current.open || history === undefined || activity === undefined
       || current.historyShares.some(item => item.status === 'sending')
       || current.statusReportShares.some(item => item.status === 'sending') || prior !== undefined) return
+    if (this.restoreRecordedShare(current, current.histories, current.statusReports, activity.id, responsibilityId)) return
     const session = this.options.coordinatorSession()
     if (session === undefined) {
       this.setHistoryShare(current, { responsibilityId, status: 'unavailable' })
@@ -581,6 +591,9 @@ export class ActivityCoordinationSurface {
       this.setUnavailableHistoryShare(this.state.getSnapshot(), responsibilityId)
       return
     }
+
+    const refreshedState = this.state.getSnapshot()
+    if (this.restoreRecordedShare(refreshedState, result.value.items, responsibilityReports, activity.id, responsibilityId)) return
 
     const reportsToShare = responsibilityReports.filter(report => !refreshed.statusReportShares.some(item =>
       item.reportId === report.id && ['sending', 'queued', 'uncertain'].includes(item.status)))
@@ -653,6 +666,7 @@ export class ActivityCoordinationSurface {
     if (!current.open || history === undefined || report === undefined || activity === undefined
       || current.historyShares.some(item => item.status === 'sending')
       || current.statusReportShares.some(item => item.status === 'sending') || prior !== undefined) return
+    if (this.restoreRecordedShare(current, current.histories, current.statusReports, activity.id, responsibilityId, reportId)) return
     const session = this.options.coordinatorSession()
     if (session === undefined) {
       this.setStatusReportShare(current, { responsibilityId, reportId, status: 'unavailable' })
@@ -703,6 +717,9 @@ export class ActivityCoordinationSurface {
       this.setUnavailableStatusReportShare(this.state.getSnapshot(), responsibilityId, reportId)
       return
     }
+
+    const refreshedState = this.state.getSnapshot()
+    if (this.restoreRecordedShare(refreshedState, result.value.items, [authorizedReport], activity.id, responsibilityId, reportId)) return
 
     const text = responsibilityHistoryMessage(
       activity,
@@ -888,9 +905,10 @@ export class ActivityCoordinationSurface {
       const authorizedReports = statusReports.filter(report => result.value.items.some(history =>
         history.id === report.responsibilityId
         && history.activityId === activityId
+        && report.activityId === activityId
         && history.proposal.proposal.target.sessionId === report.targetSessionId))
       const authorizedReportIds = new Set(authorizedReports.map(report => report.id))
-      this.state.set({
+      const next = {
         ...state,
         historyLoading: false,
         histories: result.value.items,
@@ -901,7 +919,14 @@ export class ActivityCoordinationSurface {
         statusReportShares: state.statusReportShares.filter(share => share.status !== 'unavailable'
           || !authorizedReportIds.has(share.reportId)),
         failure: state.failure === 'history' ? null : state.failure,
-      })
+      }
+      const restored = applyRecordedShares(
+        next,
+        result.value.items,
+        authorizedReports,
+        parseSelectedHistoryEvidence(this.options.coordinatorEvidenceMessages(), this.options.coordinatorSessionId, activityId),
+      )
+      this.state.set(restored)
     } catch (_error: unknown) {
       const state = this.state.getSnapshot()
       if (this.disposed || generation !== this.historyGeneration || state.selectedActivityId !== activityId) return
@@ -913,6 +938,26 @@ export class ActivityCoordinationSurface {
         failure: state.failure === null ? 'history' : state.failure,
       })
     }
+  }
+
+  private restoreRecordedShare(
+    state: ActivityCoordinationState,
+    histories: readonly ActivityResponsibilityHistory[],
+    reports: readonly ActivityResponsibilityStatusReport[],
+    activityId: ActivityId,
+    responsibilityId: ActivityResponsibilityHistory['id'],
+    reportId?: ActivityResponsibilityStatusReport['id'],
+  ): boolean {
+    const evidence = parseSelectedHistoryEvidence(
+      this.options.coordinatorEvidenceMessages(),
+      this.options.coordinatorSessionId,
+      activityId,
+    )
+    const selected = evidence.find(item => item.responsibilityId === responsibilityId
+      && (reportId === undefined || item.reportIds.includes(reportId)))
+    if (selected === undefined) return false
+    this.state.set(applyRecordedShares(state, histories, reports, [selected]))
+    return true
   }
 
   private startOperation(): AbortController {
@@ -1109,6 +1154,89 @@ export function responsibilityHistoryMessage(
     statusReports,
   }
   return `${preamble}\n${JSON.stringify(payload, null, 2)}`
+}
+
+function parseSelectedHistoryEvidence(
+  messages: readonly string[],
+  coordinatorSessionId: SessionId,
+  activityId: ActivityId,
+): SelectedHistoryEvidence[] {
+  const evidence: SelectedHistoryEvidence[] = []
+  for (const message of messages) {
+    const payloadStart = message.lastIndexOf('\n{')
+    if (payloadStart < 0) continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(message.slice(payloadStart + 1))
+    } catch (_error: unknown) {
+      continue
+    }
+    if (!isRecord(parsed) || parsed.recordType !== 'user-selected-activity-responsibility-history'
+      || parsed.coordinatorSessionId !== coordinatorSessionId || !isRecord(parsed.activity)
+      || parsed.activity.id !== activityId) continue
+    const responsibility = parsed.responsibility
+    if (!isRecord(responsibility) || responsibility.activityId !== activityId
+      || typeof responsibility.id !== 'string' || !isRecord(responsibility.proposal)
+      || !isRecord(responsibility.proposal.proposal) || !isRecord(responsibility.proposal.proposal.target)) continue
+    const target = responsibility.proposal.proposal.target
+    if (typeof target.workspaceId !== 'string' || typeof target.sessionId !== 'string'
+      || !Array.isArray(parsed.statusReports)) continue
+    const statusReports: readonly unknown[] = parsed.statusReports
+    const reportIds = statusReports.flatMap((report) => {
+      if (!isRecord(report) || report.activityId !== activityId
+        || report.responsibilityId !== responsibility.id
+        || report.targetSessionId !== target.sessionId || typeof report.id !== 'string') return []
+      return [report.id]
+    })
+    evidence.push({
+      responsibilityId: responsibility.id,
+      workspaceId: target.workspaceId,
+      sessionId: target.sessionId,
+      reportIds,
+    })
+  }
+  return evidence
+}
+
+function applyRecordedShares(
+  state: ActivityCoordinationState,
+  histories: readonly ActivityResponsibilityHistory[],
+  reports: readonly ActivityResponsibilityStatusReport[],
+  evidence: readonly SelectedHistoryEvidence[],
+): ActivityCoordinationState {
+  let historyShares = state.historyShares
+  let statusReportShares = state.statusReportShares
+  for (const selected of evidence) {
+    const history = histories.find(item => item.id === selected.responsibilityId
+      && item.proposal.proposal.target.workspaceId === selected.workspaceId
+      && item.proposal.proposal.target.sessionId === selected.sessionId)
+    if (history === undefined) continue
+    historyShares = upsertHistoryShare(historyShares, { responsibilityId: history.id, status: 'queued' })
+    for (const reportId of selected.reportIds) {
+      const report = reports.find(item => item.id === reportId && item.activityId === history.activityId
+        && item.responsibilityId === history.id && item.targetSessionId === selected.sessionId)
+      if (report !== undefined) {
+        statusReportShares = upsertStatusReportShare(statusReportShares, {
+          responsibilityId: history.id,
+          reportId: report.id,
+          status: 'queued',
+        })
+      }
+    }
+  }
+  const sharedReportIds = new Set(statusReportShares
+    .filter(share => share.status === 'queued')
+    .map(share => share.reportId))
+  return {
+    ...state,
+    historyShares,
+    statusReportShares,
+    availableReportIds: state.availableReportIds.filter(id => !sharedReportIds.has(id)),
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** Match every returned source to the exact candidate order selected by the user. */

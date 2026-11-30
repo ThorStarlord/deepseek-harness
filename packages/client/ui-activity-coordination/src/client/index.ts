@@ -58,6 +58,7 @@ export function apply(ctx: ClientContext): void {
         remote: ctx.remote.homeActivityCoordination,
         workspaces: ctx.workspaces.list,
         coordinatorSession: () => ctx.sessions.binding(sessionId)?.session,
+        coordinatorEvidenceMessages: () => coordinatorEvidenceMessages(ctx.sessions.binding(sessionId)),
         coordinatorSessionId: sessionId,
         responsibilityHistoryPreamble: translate('responsibility.history.reentryContext'),
         sourceMessage: messageId => sourceMessageFrom(ctx.sessions.binding(sessionId), messageId),
@@ -124,6 +125,21 @@ export function apply(ctx: ClientContext): void {
       },
     }), 'ui-activity-coordination: /coordinate command')
   })
+}
+
+/** Read user-selected coordination messages from the coordinator's current Session window.
+ * @param binding - current coordinator Session binding, when it still exists.
+ * @returns text from durable user messages and accepted local submissions.
+ */
+function coordinatorEvidenceMessages(binding: SessionBinding | undefined): string[] {
+  if (binding === undefined) return []
+  const durable = binding.eventSource.getSnapshot().entries.flatMap((entry) => {
+    if (entry.type !== 'event' || entry.event.type !== 'user/message') return []
+    return entry.event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
+  })
+  const pending = binding.session.getSnapshot().pendingSubmissions.map(submission => submission.text)
+  return [...new Set([...durable, ...pending])]
+    .filter(text => text.includes('user-selected-activity-responsibility-history'))
 }
 
 /** Resolve one model-authored message from the selected Session's loaded event window.

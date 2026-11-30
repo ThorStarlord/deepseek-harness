@@ -363,7 +363,7 @@ describe('web e2e: Activity cross-Session coordination', () => {
       hasText: 'A new target report is available. Review it before adding it to the coordinator conversation.',
     }).waitFor({ timeout: 10_000 })
     await currentResponsibility.getByRole('button', {
-      name: 'Add the new target report to this conversation',
+      name: 'Add this target report to this conversation',
     }).waitFor({ state: 'visible' })
     await currentResponsibility.getByText(statusArguments.summary, { exact: true }).waitFor({ state: 'visible' })
     await page.setViewportSize(viewport)
@@ -373,7 +373,7 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-report-notice.png'), fullPage: true })
     await page.setViewportSize({ width: 390, height: 844 })
     const reportShare = currentResponsibility.getByRole('button', {
-      name: 'Add the new target report to this conversation',
+      name: 'Add this target report to this conversation',
     })
     await reportShare.scrollIntoViewIfNeeded()
     const narrowReportNotice = await responsibilityDialog.evaluate(dialog => ({

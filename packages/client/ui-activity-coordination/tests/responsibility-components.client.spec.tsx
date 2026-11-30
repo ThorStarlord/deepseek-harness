@@ -209,6 +209,22 @@ describe('ActivityResponsibilityHistory', () => {
     expect(addToConversation).not.toHaveBeenCalled()
   })
 
+  it('keeps a persisted report actionable when its availability notice was missed', () => {
+    const item = history('report-without-notice', [proposed()])
+    const report = statusReport(item.id)
+    const addReportToConversation = vi.fn(async () => undefined)
+    const ui = render(<History
+      state={state({ histories: [item], statusReports: [report] })}
+      addReportToConversation={addReportToConversation}
+    />)
+
+    const share = ui.getByRole('button', { name: en['responsibility.history.share.report'] })
+    expect(share).toBeTruthy()
+    expect(share.textContent).not.toContain('new')
+    fireEvent.click(share)
+    expect(addReportToConversation).toHaveBeenCalledWith(item.id, report.id)
+  })
+
   it('renders report-level pending, queued, uncertain, too-large, and unavailable states', () => {
     const item = history('report-states', [proposed()])
     const statuses = ['sending', 'queued', 'uncertain', 'too-large', 'unavailable'] as const

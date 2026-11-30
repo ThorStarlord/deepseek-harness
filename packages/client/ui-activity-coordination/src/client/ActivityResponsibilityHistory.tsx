@@ -131,7 +131,6 @@ function StatusReportShareAction({
   const share = state.statusReportShares.find(item => item.reportId === report.id)
   const disabled = share !== undefined || state.historyShares.some(item => item.status === 'sending')
     || state.statusReportShares.some(item => item.status === 'sending')
-  if (!state.availableReportIds.includes(report.id) && share === undefined) return null
   return (
     <>
       <Button variant="outline" disabled={disabled} onClick={() => { void addToConversation(report.responsibilityId, report.id) }}>
