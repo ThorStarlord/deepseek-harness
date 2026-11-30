@@ -89,6 +89,8 @@ interface ToolArgsMap {
     /** Required with sandbox_permissions: one sentence for the user explaining why this exact command needs the wider access. Use the language of the user’s current request. */
     justification?: string;
   } & Record<string, JsonValue>;
+  /** Coordinate one read-only analysis across exactly two explicitly selected registered local Git Workspaces. DSH starts one fresh read-only child Session per repository and returns separate findings with repository identity, branch, committed revision, staged, unstaged, untracked and ignored state, child Session and run attribution. Workers inspect the live working trees; the result reports if source state changed during analysis. A user must approve the exact repository selection and task before repository contents are inspected. Working-tree comparisons require Git 2.31 or newer; older versions stop with an error. With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. It disables local clean/process filters found before comparison; concurrent local Git configuration changes are not covered. */
+  coordinate_repositories: unknown;
   /** Create a persisted goal that keeps this session working across automatic continuation rounds. Use it when the direct human request is a long-running objective, even if the user did not say "goal"; not for single-turn work. */
   create_goal: {
     /** The concrete completion objective inferred from the direct human request. */
@@ -370,6 +372,33 @@ interface ToolOutputMap {
       enforcement?: string;
       runnerFailed?: boolean;
     };
+  };
+  coordinate_repositories: {
+    repositories: ({
+      execution: "result" | "startup-error" | "result-error";
+      gitCommandEnforcement: "full" | "partial";
+      workspaceId: string;
+      workspaceTitle: string;
+      root: string;
+      gitIdentity: string;
+      head: string;
+      branch: string | null;
+      stagedPaths: string[];
+      unstagedPaths: string[];
+      untrackedPaths: string[];
+      stagedCount: number;
+      unstagedCount: number;
+      untrackedCount: number;
+      ignoredPathCount: number;
+      childSessionId: string | null;
+      runId: string | null;
+      stopReason: string;
+      assistantOutput: string;
+      sourceChanged: boolean | null;
+      observedAtStart: string;
+      observedAtEnd: string | null;
+      observationError: string | null;
+    })[];
   };
   create_goal: {
     goal: null;
