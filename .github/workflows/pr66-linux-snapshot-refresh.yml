@@ -42,10 +42,10 @@ jobs:
         run: pnpm run build:artifacts
         timeout-minutes: 20
 
-      - name: Refresh only failed PR 66 browser scenarios
+      - name: Refresh streaming fence snapshot
         env:
           DSH_SNAPSHOT: refresh
-        run: pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/approval-composer.e2e.ts apps/web/tests/changed-files-turn.e2e.ts apps/web/tests/collapse-timing.e2e.ts apps/web/tests/creation-recommendations.e2e.ts apps/web/tests/deepseek-messages-chat.e2e.ts apps/web/tests/default-workspace.e2e.ts apps/web/tests/feedback-command.e2e.ts apps/web/tests/feedback-release.e2e.ts apps/web/tests/file-upload-round.e2e.ts apps/web/tests/github-ready-review.e2e.ts apps/web/tests/goal-multi-turn-actions.e2e.ts apps/web/tests/lifecycle-chrome.e2e.ts apps/web/tests/live-interactions.e2e.ts apps/web/tests/permission-policy-context.e2e.ts apps/web/tests/plan-review.e2e.ts apps/web/tests/plugin-recommendations.e2e.ts apps/web/tests/question-composer.e2e.ts apps/web/tests/question-composer-recommended.e2e.ts apps/web/tests/queue-image.e2e.ts apps/web/tests/replay-round-trip.e2e.ts apps/web/tests/session-inspector.e2e.ts apps/web/tests/session-replay-reload.e2e.ts apps/web/tests/steering.e2e.ts apps/web/tests/streaming-fence-highlight.e2e.ts apps/web/tests/subagent-conversation.e2e.ts apps/web/tests/subagent-interrupt-ui.e2e.ts apps/web/tests/turn-tail-actions.e2e.ts apps/web/tests/voice-input.e2e.ts
+        run: pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/streaming-fence-highlight.e2e.ts
         timeout-minutes: 45
 
       - name: Collect refreshed Web snapshots
@@ -54,8 +54,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/refreshed-snapshots"
           cp -a snapshots/web "$RUNNER_TEMP/refreshed-snapshots/"
           cp -a apps/web/tests/expected "$RUNNER_TEMP/refreshed-snapshots/app-expected"
-          git diff --binary -- snapshots/web apps/web/tests/expected > "$RUNNER_TEMP/snapshot-refresh.patch"
-          git status --short -- snapshots/web apps/web/tests/expected > "$RUNNER_TEMP/snapshot-refresh-status.txt"
+          cp -a apps/web/tests/snapshots "$RUNNER_TEMP/refreshed-snapshots/app-snapshots"
+          git diff --binary -- snapshots/web apps/web/tests/expected apps/web/tests/snapshots > "$RUNNER_TEMP/snapshot-refresh.patch"
+          git status --short -- snapshots/web apps/web/tests/expected apps/web/tests/snapshots > "$RUNNER_TEMP/snapshot-refresh-status.txt"
 
       - uses: actions/upload-artifact@v7.0.1
         if: always()
