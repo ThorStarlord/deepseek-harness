@@ -80,7 +80,7 @@ function TargetStatusReports({
             <strong>{t(`responsibility.progress.${report.status}`)}</strong>
             <time dateTime={report.recordedAt}>{new Date(report.recordedAt).toLocaleString()}</time>
             <p>{t('responsibility.progress.source', { session: report.targetSessionId, event: String(report.sourceEventSeq) })}</p>
-            <blockquote>{report.summary}</blockquote>
+            <ScrollableEvidence>{report.summary}</ScrollableEvidence>
           </li>
         ))}
       </ol>
