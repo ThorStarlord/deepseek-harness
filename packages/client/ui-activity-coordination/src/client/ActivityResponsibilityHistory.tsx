@@ -163,6 +163,7 @@ function ResponsibilityShareAction({
   readonly addToConversation: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
 }) {
   const share = state.historyShares.find(item => item.responsibilityId === history.id)
+  const hasCompletedTargetReport = history.facts.some(fact => fact.kind === 'reported')
   const disabled = (share !== undefined && share.status !== 'no-completed-report') || state.reconciling.includes(history.id)
     || state.historyShares.some(item => item.status === 'sending')
     || state.statusReportShares.some(item => item.status === 'sending')
@@ -174,7 +175,7 @@ function ResponsibilityShareAction({
       <Button variant="outline" disabled={disabled} onClick={() => { void addToConversation(history.id) }}>
         {label}
       </Button>
-      {share !== undefined && share.status !== 'sending' && (
+      {share !== undefined && share.status !== 'sending' && share.status !== 'no-completed-report' && !hasCompletedTargetReport && (
         <p className={share.status === 'uncertain' ? css.error : css.status} role={share.status === 'uncertain' ? 'alert' : 'status'}>
           {t(`responsibility.history.share.${share.status}`)}
         </p>
@@ -192,19 +193,28 @@ function CompletedReportRelayAction({
 }) {
   if (!history.facts.some(fact => fact.kind === 'dispatch-attempted')) return null
   const share = state.historyShares.find(item => item.responsibilityId === history.id)
+  const hasCompletedTargetReport = history.facts.some(fact => fact.kind === 'reported')
   const disabled = state.reconciling.includes(history.id)
     || (share !== undefined && share.status !== 'no-completed-report')
     || state.historyShares.some(item => item.status === 'sending')
     || state.statusReportShares.some(item => item.status === 'sending')
   const loading = state.reconciling.includes(history.id) || share?.status === 'sending'
   return (
-    <Button
-      variant="outline"
-      disabled={disabled}
-      onClick={() => { void reconcileAndAddCompletedReport(history.id) }}
-    >
-      {loading ? t('responsibility.reconcileAndShare.loading') : t('responsibility.reconcileAndShare.button')}
-    </Button>
+    <>
+      <Button
+        variant="outline"
+        disabled={disabled}
+        onClick={() => { void reconcileAndAddCompletedReport(history.id) }}
+      >
+        {loading ? t('responsibility.reconcileAndShare.loading') : t('responsibility.reconcileAndShare.button')}
+      </Button>
+      {share !== undefined && share.status !== 'sending'
+        && (share.status === 'no-completed-report' || hasCompletedTargetReport) && (
+        <p className={share.status === 'uncertain' ? css.error : css.status} role={share.status === 'uncertain' ? 'alert' : 'status'}>
+          {t(`responsibility.history.share.${share.status}`)}
+        </p>
+      )}
+    </>
   )
 }
 function HistoryFact({ fact, t }: { readonly fact: ActivityResponsibilityFact; readonly t: ActivityCoordinationProps['t'] }) {

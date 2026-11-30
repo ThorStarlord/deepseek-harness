@@ -126,7 +126,7 @@ The current package coordinates selected DSH-native root Sessions; it does not p
 
 ### Completed target report
 
-The **Refresh and add completed report** action performs one explicit passive target reconciliation, then re-reads the responsibility through the authenticated Remote and queues the complete saved responsibility record, including its source-attributed target report summary (capped at 4,000 Unicode code points), only when that exact target report is still present. This is not the target Session's full transcript. Waiting or missing-report states queue nothing. The action does not wake or resume the target, invoke a provider, retry delivery, or authorize more work. The summary is authored by the target Session and remains self-reported and unverified until separate verification or user acceptance is recorded.
+The **Refresh and ask coordinator to review report** action performs one explicit passive target reconciliation, then re-reads the responsibility through the authenticated Remote. If the exact completed target report is still present, the action queues the saved responsibility record, including its source-attributed report summary (capped at 4,000 Unicode code points), as a user prompt in the coordinator Session. Clicking the action can start a coordinator turn and invoke its configured provider; report availability alone never starts that turn. The target Session is not woken or resumed, and the action does not retry target delivery or authorize more work. Waiting or missing-report states queue nothing. The summary is authored by the target Session and remains self-reported and unverified until separate verification or user acceptance is recorded.
 
 <a id="dev-note"></a>
 ### Dev Note

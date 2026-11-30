@@ -327,6 +327,7 @@ export class ActivityCoordinationSurface {
       selectedKeys: [],
       snapshots: [],
       histories: [],
+      reconciling: [],
       availableReportIds: [],
       historyShares: [],
       statusReportShares: [],
@@ -534,7 +535,7 @@ export class ActivityCoordinationSurface {
         sessionId: target.sessionId,
       }, operation.signal)
       const state = this.state.getSnapshot()
-      if (this.disposed || panelGeneration !== this.panelGeneration) return undefined
+      if (this.disposed || panelGeneration !== this.panelGeneration || state.selectedActivityId !== history.activityId) return undefined
       const reconciling = state.reconciling.filter(id => id !== responsibilityId)
       if (!result.ok) {
         this.state.set({ ...state, reconciling, failure: 'reconcile' })
@@ -558,7 +559,7 @@ export class ActivityCoordinationSurface {
       return result.value
     } catch (_error: unknown) {
       const state = this.state.getSnapshot()
-      if (this.disposed || panelGeneration !== this.panelGeneration) return undefined
+      if (this.disposed || panelGeneration !== this.panelGeneration || state.selectedActivityId !== history.activityId) return undefined
       this.state.set({ ...state, reconciling: state.reconciling.filter(id => id !== responsibilityId), failure: 'reconcile' })
       return undefined
     } finally {

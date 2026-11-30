@@ -1467,6 +1467,37 @@ describe('Activity coordination discovery', () => {
     expect(harness.session.prompt).not.toHaveBeenCalled()
   })
 
+  it('does not apply a reconciliation result after selecting another Activity', async () => {
+    const secondActivity: Activity = { ...activity, id: brandString<ActivityId>('activity-2'), name: 'Second Activity' }
+    const secondItem: ActivityCoordinationCatalogItem = { ...catalogItem, activity: secondActivity }
+    const dispatched = dispatchedHistory()
+    const harness = surface({ activities: [catalogItem, secondItem] })
+    harness.remote.responsibilities.mockImplementation(async ({ activityId }) => ({
+      ok: true,
+      value: { items: activityId === activity.id ? [dispatched] : [] },
+    }))
+    const pending = Promise.withResolvers<RemoteResult<ActivityCoordinationReconcileResult>>()
+    harness.remote.reconcileResponsibility.mockImplementationOnce(() => pending.promise)
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().histories).toEqual([dispatched]))
+
+    const reconciliation = harness.subject.reconcileResponsibility(responsibilityId)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().reconciling).toEqual([responsibilityId]))
+    harness.subject.selectActivity(secondActivity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().historyLoading).toBe(false))
+    pending.resolve({ ok: true, value: { ...reconcileResult, history: dispatched } })
+    await reconciliation
+
+    expect(harness.subject.state.getSnapshot()).toMatchObject({
+      selectedActivityId: secondActivity.id,
+      histories: [],
+      reconciling: [],
+      reconcileResults: [],
+      failure: null,
+    })
+  })
+
   it('does not queue if the fresh authorized history no longer contains the completed report', async () => {
     const harness = surface()
     const dispatched = dispatchedHistory()

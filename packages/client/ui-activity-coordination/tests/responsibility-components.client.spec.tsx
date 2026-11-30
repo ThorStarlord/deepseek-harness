@@ -198,7 +198,7 @@ describe('ActivityResponsibilityHistory', () => {
     expect(addToConversation).toHaveBeenCalledWith(histories[5]!.id)
   })
 
-  it('offers one explicit passive reconcile-and-share action only for dispatched work', () => {
+  it('offers one explicit reconcile-and-ask action only for dispatched work', () => {
     const dispatched = history('relay-action', [
       proposed(),
       fact('relay-attempt', 2, { kind: 'dispatch-attempted', promptRequestId: requestId('relay-prompt'), targetSessionId: sessionId, source: 'session-controller.prompt' }),
@@ -222,9 +222,33 @@ describe('ActivityResponsibilityHistory', () => {
       historyShares: [{ responsibilityId: dispatched.id, status: 'no-completed-report' }],
       reconcileResults: [{ history: dispatched, observed: { cursor: 8, active: true, running: true, queueAvailable: false, pendingInput: [] }, reportState: 'awaiting-turn-end' }],
     })} reconcileAndAddCompletedReport={relay} />)
-    expect(noReport.getByText(en['responsibility.history.share.no-completed-report'])).toBeTruthy()
-    expect((noReport.getByRole('button', { name: en['responsibility.reconcileAndShare.button'] }) as HTMLButtonElement).disabled).toBe(false)
+    const noReportStatus = noReport.getByText(en['responsibility.history.share.no-completed-report'])
+    const noReportAction = noReport.getByRole('button', { name: en['responsibility.reconcileAndShare.button'] })
+    expect(noReportAction).toBeTruthy()
+    expect((noReportAction as HTMLButtonElement).disabled).toBe(false)
+    expect(noReportAction.nextElementSibling).toBe(noReportStatus)
     noReport.unmount()
+
+    const completed = history('relay-completed', [
+      proposed(),
+      fact('relay-completed-attempt', 2, {
+        kind: 'dispatch-attempted', promptRequestId: requestId('relay-prompt'), targetSessionId: sessionId,
+        source: 'session-controller.prompt',
+      }),
+      fact('relay-completed-report', 3, {
+        kind: 'reported', targetSessionId: sessionId, promptRequestId: requestId('relay-prompt'),
+        sourceEventSeqs: [23], summary: 'Target report.', reportedAt: '2026-11-30T12:00:00.000Z',
+        source: 'target-session-assistant-message',
+      }),
+    ])
+    const queued = render(<History state={state({
+      histories: [completed],
+      historyShares: [{ responsibilityId: completed.id, status: 'queued' }],
+    })} reconcileAndAddCompletedReport={relay} />)
+    const queuedStatus = queued.getByText(en['responsibility.history.share.queued'])
+    const reviewAction = queued.getByRole('button', { name: en['responsibility.reconcileAndShare.button'] })
+    expect(reviewAction.nextElementSibling).toBe(queuedStatus)
+    queued.unmount()
 
     const notDispatched = render(<History state={state({ histories: [history('relay-no-dispatch', [proposed()])] })} />)
     expect(notDispatched.queryByRole('button', { name: en['responsibility.reconcileAndShare.button'] })).toBeNull()
