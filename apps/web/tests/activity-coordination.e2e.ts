@@ -421,10 +421,36 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await responsibility.getByText(savedProposal.responsibilityId, { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText('Prompt admission recorded', { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText('Target progress reports', { exact: true }).waitFor({ state: 'visible' })
+    const reenteredReportShare = responsibility.getByRole('button', {
+      name: 'Add this target report to this conversation',
+    })
+    await reenteredReportShare.waitFor({ state: 'visible' })
+    expect(await responsibility.getByRole('status').filter({
+      hasText: 'A new target report is available. Review it before adding it to the coordinator conversation.',
+    }).count()).toBe(0)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await reenteredReportShare.scrollIntoViewIfNeeded()
+    const reenteredReportLayout = await historyDialog.evaluate(element => ({
+      dialogWidth: element.getBoundingClientRect().width,
+      viewportWidth: window.innerWidth,
+      documentWidth: document.documentElement.scrollWidth,
+    }))
+    expect(reenteredReportLayout.dialogWidth).toBeLessThanOrEqual(reenteredReportLayout.viewportWidth)
+    expect(reenteredReportLayout.documentWidth).toBeLessThanOrEqual(reenteredReportLayout.viewportWidth)
+    const reenteredReportBounds = await reenteredReportShare.boundingBox()
+    if (reenteredReportBounds === null) throw new Error('The reentered report action is not visible on the narrow screen.')
+    expect(reenteredReportBounds.y).toBeGreaterThanOrEqual(0)
+    expect(reenteredReportBounds.y + reenteredReportBounds.height).toBeLessThanOrEqual(844)
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-report-reentry-narrow.png'), fullPage: true })
+    await page.setViewportSize(viewport)
     await responsibility.getByText('These are self-reported updates. They do not establish completion, verification, or user acceptance.', { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText('Blocked', { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText('Waiting for the selected dependency before continuing the read-only review.', { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText(new RegExp(`source event ${statusCall.seq}`)).waitFor({ state: 'visible' })
+    await reenteredReportShare.click()
+    await responsibility.getByRole('status').filter({
+      hasText: 'Selected evidence was queued in this coordinator conversation. It does not authorize more work.',
+    }).waitFor({ state: 'visible' })
     await page.setViewportSize({ width: 390, height: 844 })
     const recoveredStatus = responsibility.getByText('Blocked', { exact: true })
     const selfReportNotice = responsibility.getByText(
