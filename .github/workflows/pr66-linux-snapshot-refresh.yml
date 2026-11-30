@@ -15,6 +15,7 @@ concurrency:
 jobs:
   refresh:
     runs-on: ubuntu-24.04
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -34,8 +35,15 @@ jobs:
       - name: Install Web test browsers
         run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit
 
+      - name: Build Web artifacts
+        run: pnpm run build:artifacts
+        timeout-minutes: 20
+
       - name: Refresh only the three changed prompt pins
-        run: pnpm run test:web:refresh -- apps/web/tests/official-subagent-bundle.e2e.ts apps/web/tests/standalone-string-editor.e2e.ts apps/web/tests/ptc-round.e2e.ts
+        env:
+          DSH_SNAPSHOT: refresh
+        run: pnpm exec vitest run --config vitest.web.config.ts apps/web/tests/official-subagent-bundle.e2e.ts apps/web/tests/standalone-string-editor.e2e.ts apps/web/tests/ptc-round.e2e.ts
+        timeout-minutes: 25
 
       - name: Collect refreshed snapshots
         if: always()
