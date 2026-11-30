@@ -28,12 +28,17 @@ export function ActivityResponsibilityHistory({
   ) => Promise<void>
 }) {
   if (state.historyLoading) return <p className={css.status} role="status">{t('responsibility.history.loading')}</p>
-  if (state.failure === 'history') return (
-    <div>
-      <p className={css.error} role="alert">{t('responsibility.error.history')}</p>
-      <Button variant="outline" onClick={() => { void refresh() }}>{t('responsibility.history.retry')}</Button>
-    </div>
-  )
+  if (state.failure === 'history') {
+    const unavailableShare = state.historyShares.some(item => item.status === 'unavailable')
+      || state.statusReportShares.some(item => item.status === 'unavailable')
+    return (
+      <div>
+        <p className={css.error} role="alert">{t('responsibility.error.history')}</p>
+        {unavailableShare && <p className={css.status} role="status">{t('responsibility.history.share.not-added')}</p>}
+        <Button variant="outline" onClick={() => { void refresh() }}>{t('responsibility.history.retry')}</Button>
+      </div>
+    )
+  }
   if (state.histories.length === 0) return null
   return (
     <section className={css.history} aria-label={t('responsibility.history.heading')}>

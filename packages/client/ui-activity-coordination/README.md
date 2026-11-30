@@ -95,7 +95,7 @@ After the user selects a saved responsibility, the current coordinator receives 
 
 #### Token effect
 
-The full record and target-attributed status reports not already added through this open panel are queued as one user message when they fit the message limit; DSH refuses an oversized record without truncating historical facts. A newly reported status can also be added on its own. Each report identity can be queued only once through the current panel, and an uncertain submission is not retried automatically. Reports remain untrusted self-reports included only after the user selects an action.
+The full record and target-attributed status reports not already added through this open panel are queued as one user message when they fit the message limit; DSH refuses an oversized record without truncating historical facts. A newly reported status can also be added on its own. Each report identity can be queued only once through the current panel; if a full-history submission is uncertain, its included reports are also blocked from individual requeue. An uncertain submission is not retried automatically. Reports remain untrusted self-reports included only after the user selects an action.
 
 #### KV Cache effect
 
@@ -109,7 +109,7 @@ The target Session receives the status tool only while it has an admitted or unr
 
 #### Token effect
 
-The tool definition is available only in eligible target Sessions. Its summary is limited to one line and 1,000 characters. When the coordination panel is open on the matching Activity, a payload-free Host notification triggers an authenticated refresh of the responsibility ledger. The Remote event is scoped to the Activity, coordinator Session, target Session, Workspace, and exact report identity. The Client does not receive report text in the notification or start a model turn; the user explicitly adds the selected report to the conversation. A report already queued through this open panel cannot be added again; reopening the Activity does not send it automatically. Notification delivery is best-effort; reopening the Activity or explicitly refreshing its history recovers a stored report if a listener fails.
+The tool definition is available only in eligible target Sessions. Its summary is limited to one line and 1,000 characters. When the coordination panel is open on the matching Activity, a payload-free Host notification triggers an authenticated refresh of the responsibility ledger. The Remote event is scoped to the Activity, coordinator Session, target Session, Workspace, and exact report identity. The Client does not receive report text in the notification or start a model turn; the user explicitly adds the selected report to the conversation. A report already queued through this open panel cannot be added again; reopening the Activity does not send it automatically. If the authenticated read needed to add a report fails, cached report content is cleared and the panel explains that nothing was added; an explicit history retry restores the report action only when a fresh read confirms its Activity, responsibility, and target identity. Notification delivery is best-effort; reopening the Activity or explicitly refreshing its history recovers a stored report if a listener fails.
 
 #### KV Cache effect
 

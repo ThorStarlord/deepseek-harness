@@ -902,7 +902,7 @@ describe('Activity coordination discovery', () => {
 
       expect(harness.session.prompt, testCase.name).not.toHaveBeenCalled()
       expect(harness.subject.state.getSnapshot()).toMatchObject({
-        histories: [], statusReports: [], availableReportIds: [], failure: 'history',
+        histories: [], statusReports: [], availableReportIds: [report.id], failure: 'history',
         statusReportShares: [{ responsibilityId, reportId: report.id, status: 'unavailable' }],
       })
     }
@@ -924,9 +924,57 @@ describe('Activity coordination discovery', () => {
 
     expect(harness.session.prompt).not.toHaveBeenCalled()
     expect(harness.subject.state.getSnapshot()).toMatchObject({
-      histories: [], statusReports: [], availableReportIds: [], failure: 'history',
+      histories: [], statusReports: [], availableReportIds: [report.id], failure: 'history',
       statusReportShares: [{ responsibilityId, reportId: report.id, status: 'unavailable' }],
     })
+  })
+
+  it('restores a report action only after a fresh authorized history read', async () => {
+    const harness = surface()
+    const report = statusReport('report-history-retry', sessionA, 17)
+    harness.remote.responsibilities.mockResolvedValue({
+      ok: true,
+      value: { items: [responsibilityHistory], statusReports: [report] },
+    })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().historyLoading).toBe(false))
+    harness.subject.notifyStatusReportAvailable({
+      activityId: activity.id,
+      responsibilityId,
+      reportId: report.id,
+      coordinatingSessionId: coordinatorSessionId,
+      targetSessionId: sessionA,
+      workspaceId: workspaceA.workspaceId,
+    })
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().availableReportIds).toEqual([report.id]))
+    await vi.waitFor(() => expect(harness.remote.responsibilities).toHaveBeenCalledTimes(2))
+
+    harness.remote.responsibilities.mockRejectedValueOnce(new Error('temporary history read failure'))
+    await harness.subject.addStatusReportToConversation(responsibilityId, report.id)
+
+    expect(harness.session.prompt).not.toHaveBeenCalled()
+    expect(harness.subject.state.getSnapshot()).toMatchObject({
+      histories: [], statusReports: [], availableReportIds: [report.id], failure: 'history',
+      statusReportShares: [{ responsibilityId, reportId: report.id, status: 'unavailable' }],
+    })
+    expect(JSON.stringify(harness.subject.state.getSnapshot())).not.toContain(report.summary)
+
+    harness.remote.responsibilities.mockResolvedValueOnce({
+      ok: true,
+      value: { items: [responsibilityHistory], statusReports: [report] },
+    })
+    await harness.subject.refreshResponsibilities()
+
+    expect(harness.subject.state.getSnapshot()).toMatchObject({
+      histories: [responsibilityHistory], statusReports: [report], availableReportIds: [report.id], failure: null,
+      statusReportShares: [],
+    })
+    await harness.subject.addStatusReportToConversation(responsibilityId, report.id)
+    expect(harness.subject.state.getSnapshot().statusReportShares).toEqual([
+      { responsibilityId, reportId: report.id, status: 'queued' },
+    ])
+    expect(harness.session.prompt).toHaveBeenCalledOnce()
   })
 
   it('leaves a report unavailable when the coordinating Session is absent', async () => {
@@ -1369,6 +1417,39 @@ describe('Activity coordination discovery', () => {
     }
   })
 
+  it('clears unavailable history sharing only when a later read confirms or denies access', async () => {
+    const recovered = surface()
+    recovered.remote.responsibilities.mockResolvedValue({ ok: true, value: { items: [responsibilityHistory] } })
+    await recovered.subject.open()
+    recovered.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(recovered.subject.state.getSnapshot().histories).toHaveLength(1))
+    recovered.remote.responsibilities.mockRejectedValueOnce(new Error('temporary read failure'))
+
+    await recovered.subject.addResponsibilityToConversation(responsibilityId)
+
+    expect(recovered.subject.state.getSnapshot().historyShares).toEqual([{ responsibilityId, status: 'unavailable' }])
+    recovered.remote.responsibilities.mockResolvedValueOnce({ ok: true, value: { items: [responsibilityHistory] } })
+    await recovered.subject.refreshResponsibilities()
+
+    expect(recovered.subject.state.getSnapshot()).toMatchObject({ failure: null, historyShares: [], histories: [responsibilityHistory] })
+    await recovered.subject.addResponsibilityToConversation(responsibilityId)
+    expect(recovered.session.prompt).toHaveBeenCalledOnce()
+
+    const denied = surface()
+    denied.remote.responsibilities.mockResolvedValue({ ok: true, value: { items: [responsibilityHistory] } })
+    await denied.subject.open()
+    denied.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(denied.subject.state.getSnapshot().histories).toHaveLength(1))
+    denied.remote.responsibilities.mockRejectedValueOnce(new Error('temporary read failure'))
+    await denied.subject.addResponsibilityToConversation(responsibilityId)
+    denied.remote.responsibilities.mockResolvedValueOnce({ ok: true, value: { items: [] } })
+    await denied.subject.refreshResponsibilities()
+
+    expect(denied.subject.state.getSnapshot()).toMatchObject({
+      failure: null, histories: [], historyShares: [{ responsibilityId, status: 'unavailable' }],
+    })
+  })
+
   it('does not queue refreshed full history after the coordinator Session changes', async () => {
     const coordinatorSession = vi.fn<() => Pick<SessionFace, 'beginSubmission' | 'prompt'> | undefined>()
     const harness = surface({ coordinatorSession })
@@ -1615,6 +1696,40 @@ describe('Activity coordination discovery', () => {
       { responsibilityId, reportId: report.id, status: 'uncertain' },
     ])
     expect(harness.session.prompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('marks every report in an uncertain full-history submission to prevent individual requeue', async () => {
+    const harness = surface()
+    const reports = [
+      statusReport('report-history-throw-a', sessionA, 18),
+      statusReport('report-history-throw-b', sessionA, 19),
+    ]
+    harness.remote.responsibilities.mockResolvedValue({
+      ok: true,
+      value: { items: [responsibilityHistory], statusReports: reports },
+    })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().histories).toHaveLength(1))
+    harness.session.prompt.mockRejectedValueOnce(new Error('submission outcome unavailable'))
+
+    await harness.subject.addResponsibilityToConversation(responsibilityId)
+
+    expect(harness.subject.state.getSnapshot().historyShares).toEqual([
+      { responsibilityId, status: 'uncertain' },
+    ])
+    expect(harness.subject.state.getSnapshot().statusReportShares).toEqual(reports.map(report => ({
+      responsibilityId,
+      reportId: report.id,
+      status: 'uncertain',
+    })))
+    const readsBeforeDuplicateAttempts = harness.remote.responsibilities.mock.calls.length
+    await Promise.all(reports.map(report => harness.subject.addStatusReportToConversation(responsibilityId, report.id)))
+    await harness.subject.addResponsibilityToConversation(responsibilityId)
+
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(readsBeforeDuplicateAttempts)
+    expect(harness.session.beginSubmission).toHaveBeenCalledOnce()
+    expect(harness.session.prompt).toHaveBeenCalledOnce()
   })
 
   it('does not restore an open panel when a queued history submission settles after disposal', async () => {

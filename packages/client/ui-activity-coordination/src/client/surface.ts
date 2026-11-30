@@ -624,7 +624,15 @@ export class ActivityCoordinationSurface {
     } catch {
       const state = this.state.getSnapshot()
       if (this.disposed || !state.open) return
-      this.setHistoryShare(state, { responsibilityId, status: 'uncertain' })
+      this.state.set({
+        ...state,
+        historyShares: upsertHistoryShare(state.historyShares, { responsibilityId, status: 'uncertain' }),
+        statusReportShares: reportsToShare.reduce((shares, report) => upsertStatusReportShare(shares, {
+          responsibilityId,
+          reportId: report.id,
+          status: 'uncertain',
+        }), state.statusReportShares),
+      })
     }
   }
 
@@ -829,7 +837,6 @@ export class ActivityCoordinationSurface {
       ...state,
       histories: [],
       statusReports: [],
-      availableReportIds: [],
       historyShares: upsertHistoryShare(state.historyShares, { responsibilityId, status: 'unavailable' }),
       historyLoading: false,
       failure: 'history',
@@ -845,7 +852,9 @@ export class ActivityCoordinationSurface {
       ...state,
       histories: [],
       statusReports: [],
-      availableReportIds: [],
+      availableReportIds: state.availableReportIds.includes(reportId)
+        ? state.availableReportIds
+        : [...state.availableReportIds, reportId],
       statusReportShares: upsertStatusReportShare(state.statusReportShares, {
         responsibilityId,
         reportId,
@@ -871,18 +880,26 @@ export class ActivityCoordinationSurface {
           historyLoading: false,
           histories: [],
           statusReports: [],
-          availableReportIds: [],
           failure: state.failure === null ? 'history' : state.failure,
         })
         return
       }
+      const statusReports = result.value.statusReports ?? []
+      const authorizedReports = statusReports.filter(report => result.value.items.some(history =>
+        history.id === report.responsibilityId
+        && history.activityId === activityId
+        && history.proposal.proposal.target.sessionId === report.targetSessionId))
+      const authorizedReportIds = new Set(authorizedReports.map(report => report.id))
       this.state.set({
         ...state,
         historyLoading: false,
         histories: result.value.items,
-        statusReports: result.value.statusReports ?? [],
-        availableReportIds: state.availableReportIds.filter(id =>
-          (result.value.statusReports ?? []).some(report => report.id === id)),
+        statusReports,
+        availableReportIds: state.availableReportIds.filter(id => authorizedReportIds.has(id)),
+        historyShares: state.historyShares.filter(share => share.status !== 'unavailable'
+          || !result.value.items.some(history => history.id === share.responsibilityId && history.activityId === activityId)),
+        statusReportShares: state.statusReportShares.filter(share => share.status !== 'unavailable'
+          || !authorizedReportIds.has(share.reportId)),
         failure: state.failure === 'history' ? null : state.failure,
       })
     } catch (_error: unknown) {
@@ -893,7 +910,6 @@ export class ActivityCoordinationSurface {
         historyLoading: false,
         histories: [],
         statusReports: [],
-        availableReportIds: [],
         failure: state.failure === null ? 'history' : state.failure,
       })
     }

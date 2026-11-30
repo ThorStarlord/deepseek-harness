@@ -69,6 +69,27 @@ describe('ActivityResponsibilityHistory', () => {
     expect(empty.container.textContent).toBe('')
   })
 
+  it('explains that selected evidence was not added after an authenticated history read fails', () => {
+    const refresh = vi.fn(async () => undefined)
+    const unavailable = render(<History state={state({
+      failure: 'history',
+      statusReportShares: [{ responsibilityId, reportId: brandString<ActivityResponsibilityStatusReport['id']>('report-unavailable'), status: 'unavailable' }],
+    })} refresh={refresh} />)
+
+    expect(unavailable.getByRole('alert').textContent).toBe(en['responsibility.error.history'])
+    expect(unavailable.getByRole('status').textContent).toBe(en['responsibility.history.share.not-added'])
+    expect(unavailable.queryByText('A bounded target self-report.')).toBeNull()
+    fireEvent.click(unavailable.getByRole('button', { name: en['responsibility.history.retry'] }))
+    expect(refresh).toHaveBeenCalledOnce()
+    unavailable.unmount()
+
+    const fullHistoryUnavailable = render(<History state={state({
+      failure: 'history',
+      historyShares: [{ responsibilityId, status: 'unavailable' }],
+    })} />)
+    expect(fullHistoryUnavailable.getByRole('status').textContent).toBe(en['responsibility.history.share.not-added'])
+  })
+
   it('renders every durable fact and the distinct reconciliation and sharing states', () => {
     const histories = [
       history('one', [
