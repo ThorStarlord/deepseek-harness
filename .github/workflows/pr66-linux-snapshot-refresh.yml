@@ -1,0 +1,57 @@
+name: PR 66 Linux snapshot refresh
+
+on:
+  push:
+    branches:
+      - codex/pr66-linux-snapshot-refresh-20261130
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr66-linux-snapshot-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: 24.9
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Web test browsers
+        run: pnpm --filter @deepseek-ai/dsh-web-frontend exec playwright install --with-deps chromium webkit
+
+      - name: Refresh only the three changed prompt pins
+        run: pnpm run test:web:refresh -- apps/web/tests/official-subagent-bundle.e2e.ts apps/web/tests/standalone-string-editor.e2e.ts apps/web/tests/ptc-round.e2e.ts
+
+      - name: Collect refreshed snapshots
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/refreshed-snapshots"
+          cp -a snapshots/web/official-subagent-bundle snapshots/web/optional-string-editor snapshots/web/ptc-round "$RUNNER_TEMP/refreshed-snapshots/"
+          git diff --binary -- snapshots/web/official-subagent-bundle snapshots/web/optional-string-editor snapshots/web/ptc-round > "$RUNNER_TEMP/snapshot-refresh.patch"
+          git status --short -- snapshots/web/official-subagent-bundle snapshots/web/optional-string-editor snapshots/web/ptc-round > "$RUNNER_TEMP/snapshot-refresh-status.txt"
+
+      - uses: actions/upload-artifact@v7.0.1
+        if: always()
+        with:
+          name: pr66-linux-snapshot-refresh
+          path: |
+            ${{ runner.temp }}/refreshed-snapshots
+            ${{ runner.temp }}/snapshot-refresh.patch
+            ${{ runner.temp }}/snapshot-refresh-status.txt
+          if-no-files-found: warn
+          retention-days: 7
