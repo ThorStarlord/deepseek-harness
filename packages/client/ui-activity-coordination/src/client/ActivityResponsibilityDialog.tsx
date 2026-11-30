@@ -13,9 +13,10 @@ import css from './CoordinateDialog.module.css'
  */
 export function ActivityResponsibilityDialog({
   state, dismiss, selectActivity, selectProposalTarget, editProposalDraft, proposeResponsibility,
-  confirmAndDispatch, reconcileResponsibility, refreshResponsibilities, addResponsibilityToConversation, t,
+  confirmAndDispatch, reconcileResponsibility, refreshResponsibilities, addResponsibilityToConversation,
+  addStatusReportToConversation, t,
 }: Pick<ActivityCoordinationProps,
-  'dismiss' | 'selectActivity' | 'selectProposalTarget' | 'editProposalDraft' | 'proposeResponsibility' | 'confirmAndDispatch' | 'reconcileResponsibility' | 'refreshResponsibilities' | 'addResponsibilityToConversation' | 't'
+  'dismiss' | 'selectActivity' | 'selectProposalTarget' | 'editProposalDraft' | 'proposeResponsibility' | 'confirmAndDispatch' | 'reconcileResponsibility' | 'refreshResponsibilities' | 'addResponsibilityToConversation' | 'addStatusReportToConversation' | 't'
 > & { readonly state: ActivityCoordinationState }) {
   const activity = state.activities.find(item => item.activity.id === state.selectedActivityId)
   const selectedTarget = state.candidates.find(candidate => candidate.key === state.responsibilityDraft.targetKey)
@@ -222,6 +223,7 @@ export function ActivityResponsibilityDialog({
             reconcile={reconcileResponsibility}
             refresh={refreshResponsibilities}
             addToConversation={addResponsibilityToConversation}
+            addReportToConversation={addStatusReportToConversation}
           />
         )}
       </div>

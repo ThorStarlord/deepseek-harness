@@ -145,7 +145,7 @@ describe('ActivityResponsibilityHistory', () => {
     expect(ui.getByText('Reported by Session session-1 · source event 88')).toBeTruthy()
     expect(ui.getByText('A bounded target self-report.')).toBeTruthy()
 
-    const shareButtons = ui.getAllByRole('button', { name: /responsibility|historical/i })
+    const shareButtons = ui.getAllByRole('button', { name: /responsibility|historical|selected evidence/i })
     expect(shareButtons[0]?.textContent).toBe(en['responsibility.history.share.loading'])
     expect((shareButtons[0] as HTMLButtonElement).disabled).toBe(true)
     expect((shareButtons[1] as HTMLButtonElement).disabled).toBe(true)
@@ -171,17 +171,53 @@ describe('ActivityResponsibilityHistory', () => {
 
   it('shows a new-report notice and keeps conversation sharing explicit', () => {
     const item = history('new-report', [proposed()])
+    const report = statusReport(item.id)
     const addToConversation = vi.fn(async () => undefined)
+    const addReportToConversation = vi.fn(async () => undefined)
     const ui = render(<History
-      state={state({ histories: [item], availableReportResponsibilityIds: [item.id] })}
+      state={state({ histories: [item], statusReports: [report], availableReportIds: [report.id] })}
       addToConversation={addToConversation}
+      addReportToConversation={addReportToConversation}
     />)
 
     expect(ui.getByRole('status').textContent).toBe(en['responsibility.progress.available'])
     const share = ui.getByRole('button', { name: en['responsibility.history.share.report'] })
     expect(share).toBeTruthy()
     fireEvent.click(share)
-    expect(addToConversation).toHaveBeenCalledWith(item.id)
+    expect(addReportToConversation).toHaveBeenCalledWith(item.id, report.id)
+    expect(addToConversation).not.toHaveBeenCalled()
+  })
+
+  it('renders report-level pending, queued, uncertain, too-large, and unavailable states', () => {
+    const item = history('report-states', [proposed()])
+    const statuses = ['sending', 'queued', 'uncertain', 'too-large', 'unavailable'] as const
+    const reports = statuses.map((_, index) => ({
+      ...statusReport(item.id),
+      id: brandString<ActivityResponsibilityStatusReport['id']>(`status-report-${index}`),
+    }))
+    const unsharedReport = { ...statusReport(item.id), id: brandString<ActivityResponsibilityStatusReport['id']>('status-report-unshared') }
+    const ui = render(<History state={state({
+      histories: [item],
+      statusReports: [...reports, unsharedReport],
+      availableReportIds: [...reports.map(report => report.id), unsharedReport.id],
+      statusReportShares: statuses.map((status, index) => ({
+        responsibilityId: item.id,
+        reportId: reports[index]!.id,
+        status,
+      })),
+    })} />)
+
+    expect(ui.getAllByRole('button', { name: en['responsibility.history.share.loading'] })).toHaveLength(1)
+    expect(ui.getAllByRole('button', { name: en['responsibility.history.share.report'] })).toHaveLength(5)
+    expect(ui.getByRole('alert').textContent).toBe(en['responsibility.history.share.uncertain'])
+    expect(ui.getByText(en['responsibility.history.share.queued'])).toBeTruthy()
+    expect(ui.getByText(en['responsibility.history.share.too-large'])).toBeTruthy()
+    expect(ui.getByText(en['responsibility.history.share.unavailable'])).toBeTruthy()
+    const reportButtons = [
+      ...ui.getAllByRole('button', { name: en['responsibility.history.share.loading'] }),
+      ...ui.getAllByRole('button', { name: en['responsibility.history.share.report'] }),
+    ]
+    expect(reportButtons.every(button => button.hasAttribute('disabled'))).toBe(true)
   })
 })
 
@@ -358,13 +394,25 @@ function History({
   reconcile = vi.fn(async () => undefined),
   refresh = vi.fn(async () => undefined),
   addToConversation = vi.fn(async () => undefined),
+  addReportToConversation = vi.fn(async () => undefined),
 }: {
   readonly state: ActivityCoordinationState
   readonly reconcile?: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
   readonly refresh?: () => Promise<void>
   readonly addToConversation?: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
+  readonly addReportToConversation?: (
+    responsibilityId: ResponsibilityHistory['id'],
+    reportId: ActivityResponsibilityStatusReport['id'],
+  ) => Promise<void>
 }) {
-  return <ActivityResponsibilityHistory state={value} t={t} reconcile={reconcile} refresh={refresh} addToConversation={addToConversation} />
+  return <ActivityResponsibilityHistory
+    state={value}
+    t={t}
+    reconcile={reconcile}
+    refresh={refresh}
+    addToConversation={addToConversation}
+    addReportToConversation={addReportToConversation}
+  />
 }
 
 function Dialog({ state: value, overrides = {} }: {
@@ -384,6 +432,7 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
     proposeResponsibility: vi.fn(async () => undefined), confirmAndDispatch: vi.fn(async () => undefined),
     reconcileResponsibility: vi.fn(async () => undefined), refreshResponsibilities: vi.fn(async () => undefined),
     addResponsibilityToConversation: vi.fn(async () => undefined),
+    addStatusReportToConversation: vi.fn(async () => undefined),
     t, ...overrides,
   }
 }
@@ -391,8 +440,8 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
 function state(overrides: Partial<ActivityCoordinationState> = {}): ActivityCoordinationState {
   return {
     open: true, mode: 'responsibility', phase: 'ready', activities: [], selectedActivityId: null, candidates: [],
-    selectedKeys: [], snapshots: [], histories: [], statusReports: [], availableReportResponsibilityIds: [],
-    historyShares: [], historyLoading: false, sourceMessage: null,
+    selectedKeys: [], snapshots: [], histories: [], statusReports: [], availableReportIds: [],
+    historyShares: [], statusReportShares: [], historyLoading: false, sourceMessage: null,
     responsibilityPhase: 'idle',
     responsibilityDraft: { targetKey: null, task: '', inScopeText: '', outOfScopeText: '', expectedOutcome: '', prerequisitesText: '', conflictingWorkText: '' },
     proposalRequestId: null, proposalFact: null, dispatchResult: null, reconcileResults: [], reconciling: [], failure: null,

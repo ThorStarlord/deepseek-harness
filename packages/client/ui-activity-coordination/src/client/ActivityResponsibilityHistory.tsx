@@ -1,7 +1,11 @@
 /** Recovered advisory responsibility facts and explicit passive reconciliation. */
 
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { ActivityResponsibilityFact, ActivityResponsibilityHistory as ResponsibilityHistory } from '@deepseek-ai/dsh-home-activity/responsibility-types'
+import type {
+  ActivityResponsibilityFact,
+  ActivityResponsibilityHistory as ResponsibilityHistory,
+  ActivityResponsibilityStatusReport,
+} from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type { ActivityCoordinationState } from './surface.ts'
 import type { ActivityCoordinationProps } from './slots.ts'
 import { ScrollableEvidence } from './ScrollableEvidence.tsx'
@@ -12,12 +16,16 @@ import css from './CoordinateDialog.module.css'
  * @returns the Activity history view, or nothing when no responsibility has been saved.
  */
 export function ActivityResponsibilityHistory({
-  state, t, reconcile, refresh, addToConversation,
+  state, t, reconcile, refresh, addToConversation, addReportToConversation,
 }: Pick<ActivityCoordinationProps, 't'> & {
   readonly state: ActivityCoordinationState
   readonly reconcile: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
   readonly refresh: () => Promise<void>
   readonly addToConversation: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
+  readonly addReportToConversation: (
+    responsibilityId: ResponsibilityHistory['id'],
+    reportId: ActivityResponsibilityStatusReport['id'],
+  ) => Promise<void>
 }) {
   if (state.historyLoading) return <p className={css.status} role="status">{t('responsibility.history.loading')}</p>
   if (state.failure === 'history') return (
@@ -48,11 +56,10 @@ export function ActivityResponsibilityHistory({
               </ol>
               <TargetStatusReports
                 reports={state.statusReports.filter(report => report.responsibilityId === history.id)}
+                state={state}
+                addToConversation={addReportToConversation}
                 t={t}
               />
-              {state.availableReportResponsibilityIds.includes(history.id) && (
-                <p className={css.status} role="status">{t('responsibility.progress.available')}</p>
-              )}
               <ResponsibilityShareAction history={history} state={state} t={t} addToConversation={addToConversation} />
               {history.facts.some(fact => fact.kind === 'dispatch-attempted') && (
                 <Button
@@ -73,9 +80,14 @@ export function ActivityResponsibilityHistory({
 }
 
 function TargetStatusReports({
-  reports, t,
+  reports, state, addToConversation, t,
 }: {
   readonly reports: NonNullable<ActivityCoordinationState['statusReports']>
+  readonly state: ActivityCoordinationState
+  readonly addToConversation: (
+    responsibilityId: ResponsibilityHistory['id'],
+    reportId: ActivityResponsibilityStatusReport['id'],
+  ) => Promise<void>
   readonly t: ActivityCoordinationProps['t']
 }) {
   if (reports.length === 0) return null
@@ -90,10 +102,42 @@ function TargetStatusReports({
             <time dateTime={report.recordedAt}>{new Date(report.recordedAt).toLocaleString()}</time>
             <p>{t('responsibility.progress.source', { session: report.targetSessionId, event: String(report.sourceEventSeq) })}</p>
             <ScrollableEvidence>{report.summary}</ScrollableEvidence>
+            {state.availableReportIds.includes(report.id) && (
+              <p className={css.status} role="status">{t('responsibility.progress.available')}</p>
+            )}
+            <StatusReportShareAction report={report} state={state} t={t} addToConversation={addToConversation} />
           </li>
         ))}
       </ol>
     </section>
+  )
+}
+
+function StatusReportShareAction({
+  report, state, t, addToConversation,
+}: Pick<ActivityCoordinationProps, 't'> & {
+  readonly report: ActivityResponsibilityStatusReport
+  readonly state: ActivityCoordinationState
+  readonly addToConversation: (
+    responsibilityId: ResponsibilityHistory['id'],
+    reportId: ActivityResponsibilityStatusReport['id'],
+  ) => Promise<void>
+}) {
+  const share = state.statusReportShares.find(item => item.reportId === report.id)
+  const disabled = share !== undefined || state.historyShares.some(item => item.status === 'sending')
+    || state.statusReportShares.some(item => item.status === 'sending')
+  if (!state.availableReportIds.includes(report.id) && share === undefined) return null
+  return (
+    <>
+      <Button variant="outline" disabled={disabled} onClick={() => { void addToConversation(report.responsibilityId, report.id) }}>
+        {share?.status === 'sending' ? t('responsibility.history.share.loading') : t('responsibility.history.share.report')}
+      </Button>
+      {share !== undefined && share.status !== 'sending' && (
+        <p className={share.status === 'uncertain' ? css.error : css.status} role={share.status === 'uncertain' ? 'alert' : 'status'}>
+          {t(`responsibility.history.share.${share.status}`)}
+        </p>
+      )}
+    </>
   )
 }
 
@@ -108,9 +152,7 @@ function ResponsibilityShareAction({
   const disabled = share !== undefined || state.historyShares.some(item => item.status === 'sending')
   const label = share?.status === 'sending'
     ? t('responsibility.history.share.loading')
-    : state.availableReportResponsibilityIds.includes(history.id)
-      ? t('responsibility.history.share.report')
-      : t('responsibility.history.share.button')
+    : t('responsibility.history.share.button')
   return (
     <>
       <Button variant="outline" disabled={disabled} onClick={() => { void addToConversation(history.id) }}>

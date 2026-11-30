@@ -368,8 +368,9 @@ function state(overrides: Partial<ActivityCoordinationState> = {}): ActivityCoor
     snapshots: [],
     histories: [],
     statusReports: [],
-    availableReportResponsibilityIds: [],
+    availableReportIds: [],
     historyShares: [],
+    statusReportShares: [],
     historyLoading: false,
     sourceMessage: null,
     responsibilityPhase: 'idle',
@@ -403,6 +404,7 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
     reconcileResponsibility: vi.fn(async () => undefined),
     refreshResponsibilities: vi.fn(async () => undefined),
     addResponsibilityToConversation: vi.fn(async () => undefined),
+    addStatusReportToConversation: vi.fn(async () => undefined),
     t,
     ...overrides,
   }

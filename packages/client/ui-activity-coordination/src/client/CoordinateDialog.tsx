@@ -11,7 +11,7 @@ export function CoordinateDialog({
   useCoordination, dismiss, selectActivity, toggleTarget, discover, addToConversation,
   selectProposalTarget, editProposalDraft, proposeResponsibility, confirmAndDispatch, reconcileResponsibility,
   refreshResponsibilities,
-  addResponsibilityToConversation, t,
+  addResponsibilityToConversation, addStatusReportToConversation, t,
 }: ActivityCoordinationProps) {
   const state = useCoordination(value => value)
   if (state.mode === 'responsibility') {
@@ -27,6 +27,7 @@ export function CoordinateDialog({
         reconcileResponsibility={reconcileResponsibility}
         refreshResponsibilities={refreshResponsibilities}
         addResponsibilityToConversation={addResponsibilityToConversation}
+        addStatusReportToConversation={addStatusReportToConversation}
         t={t}
       />
     )
@@ -208,6 +209,7 @@ export function CoordinateDialog({
             reconcile={reconcileResponsibility}
             refresh={refreshResponsibilities}
             addToConversation={addResponsibilityToConversation}
+            addReportToConversation={addStatusReportToConversation}
           />
         )}
       </div>

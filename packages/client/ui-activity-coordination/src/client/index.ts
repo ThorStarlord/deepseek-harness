@@ -93,6 +93,8 @@ export function apply(ctx: ClientContext): void {
         reconcileResponsibility: responsibilityId => surface.reconcileResponsibility(responsibilityId),
         refreshResponsibilities: () => surface.refreshResponsibilities(),
         addResponsibilityToConversation: responsibilityId => surface.addResponsibilityToConversation(responsibilityId),
+        addStatusReportToConversation: (responsibilityId, reportId) =>
+          surface.addStatusReportToConversation(responsibilityId, reportId),
       }
     },
   }, CoordinateDialog))

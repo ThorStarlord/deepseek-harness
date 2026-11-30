@@ -3,7 +3,10 @@
 import type { InjectFace, PropsLocale, HostObservable, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
-import type { ActivityResponsibilityId } from '@deepseek-ai/dsh-home-activity/responsibility-types'
+import type {
+  ActivityResponsibilityId,
+  ActivityResponsibilityStatusReportId,
+} from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type {} from './locales.ts'
 import type { ActivityCoordinationState, ActivityResponsibilityDraft } from './surface.ts'
 
@@ -35,6 +38,11 @@ export interface ActivityCoordinationInjected {
   refreshResponsibilities: () => Promise<void>
   /** Add one selected historical responsibility to this coordinator Session as a user message. */
   addResponsibilityToConversation: (responsibilityId: ActivityResponsibilityId) => Promise<void>
+  /** Add one selected target status report to this coordinator Session as a user message. */
+  addStatusReportToConversation: (
+    responsibilityId: ActivityResponsibilityId,
+    reportId: ActivityResponsibilityStatusReportId,
+  ) => Promise<void>
 }
 
 /** Full props of the `conversation.input.overlay` entry. */
