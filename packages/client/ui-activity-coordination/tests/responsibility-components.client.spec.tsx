@@ -136,8 +136,16 @@ describe('ActivityResponsibilityHistory', () => {
       })),
     })
     const reconcile = vi.fn(async () => undefined)
+    const reconcileAndAdd = vi.fn(async () => undefined)
     const addToConversation = vi.fn(async () => undefined)
-    const ui = render(<History state={value} reconcile={reconcile} addToConversation={addToConversation} />)
+    const ui = render(
+      <History
+        state={value}
+        reconcile={reconcile}
+        reconcileAndAddCompletedReport={reconcileAndAdd}
+        addToConversation={addToConversation}
+      />,
+    )
 
     for (const key of [
       'responsibility.fact.proposed', 'responsibility.fact.confirmed', 'responsibility.fact.dispatch-attempted',
@@ -190,6 +198,37 @@ describe('ActivityResponsibilityHistory', () => {
     expect(addToConversation).toHaveBeenCalledWith(histories[5]!.id)
   })
 
+  it('offers one explicit passive reconcile-and-share action only for dispatched work', () => {
+    const dispatched = history('relay-action', [
+      proposed(),
+      fact('relay-attempt', 2, { kind: 'dispatch-attempted', promptRequestId: requestId('relay-prompt'), targetSessionId: sessionId, source: 'session-controller.prompt' }),
+    ])
+    const relay = vi.fn(async () => undefined)
+    const waiting = render(<History state={state({ histories: [dispatched] })} reconcileAndAddCompletedReport={relay} />)
+    const action = waiting.getByRole('button', { name: en['responsibility.reconcileAndShare.button'] })
+    fireEvent.click(action)
+    expect(relay).toHaveBeenCalledWith(dispatched.id)
+    waiting.unmount()
+
+    const loading = render(<History
+      state={state({ histories: [dispatched], reconciling: [dispatched.id] })}
+      reconcileAndAddCompletedReport={relay}
+    />)
+    expect((loading.getByRole('button', { name: en['responsibility.reconcileAndShare.loading'] }) as HTMLButtonElement).disabled).toBe(true)
+    loading.unmount()
+
+    const noReport = render(<History state={state({
+      histories: [dispatched],
+      historyShares: [{ responsibilityId: dispatched.id, status: 'no-completed-report' }],
+      reconcileResults: [{ history: dispatched, observed: { cursor: 8, active: true, running: true, queueAvailable: false, pendingInput: [] }, reportState: 'awaiting-turn-end' }],
+    })} reconcileAndAddCompletedReport={relay} />)
+    expect(noReport.getByText(en['responsibility.history.share.no-completed-report'])).toBeTruthy()
+    expect((noReport.getByRole('button', { name: en['responsibility.reconcileAndShare.button'] }) as HTMLButtonElement).disabled).toBe(false)
+    noReport.unmount()
+
+    const notDispatched = render(<History state={state({ histories: [history('relay-no-dispatch', [proposed()])] })} />)
+    expect(notDispatched.queryByRole('button', { name: en['responsibility.reconcileAndShare.button'] })).toBeNull()
+  })
   it('shows a new-report notice and keeps conversation sharing explicit', () => {
     const item = history('new-report', [proposed()])
     const report = statusReport(item.id)
@@ -432,9 +471,11 @@ function History({
   refresh = vi.fn(async () => undefined),
   addToConversation = vi.fn(async () => undefined),
   addReportToConversation = vi.fn(async () => undefined),
+  reconcileAndAddCompletedReport = vi.fn(async () => undefined),
 }: {
   readonly state: ActivityCoordinationState
   readonly reconcile?: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
+  readonly reconcileAndAddCompletedReport?: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
   readonly refresh?: () => Promise<void>
   readonly addToConversation?: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
   readonly addReportToConversation?: (
@@ -446,6 +487,7 @@ function History({
     state={value}
     t={t}
     reconcile={reconcile}
+    reconcileAndAddCompletedReport={reconcileAndAddCompletedReport}
     refresh={refresh}
     addToConversation={addToConversation}
     addReportToConversation={addReportToConversation}
@@ -467,7 +509,9 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
     dismiss: vi.fn(), selectActivity: vi.fn(), toggleTarget: vi.fn(), discover: vi.fn(async () => undefined),
     addToConversation: vi.fn(async () => undefined), selectProposalTarget: vi.fn(), editProposalDraft: vi.fn(),
     proposeResponsibility: vi.fn(async () => undefined), confirmAndDispatch: vi.fn(async () => undefined),
-    reconcileResponsibility: vi.fn(async () => undefined), refreshResponsibilities: vi.fn(async () => undefined),
+    reconcileResponsibility: vi.fn(async () => undefined),
+    reconcileAndAddCompletedReport: vi.fn(async () => undefined),
+    refreshResponsibilities: vi.fn(async () => undefined),
     addResponsibilityToConversation: vi.fn(async () => undefined),
     addStatusReportToConversation: vi.fn(async () => undefined),
     t, ...overrides,

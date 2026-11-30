@@ -13,10 +13,10 @@ import css from './CoordinateDialog.module.css'
  */
 export function ActivityResponsibilityDialog({
   state, dismiss, selectActivity, selectProposalTarget, editProposalDraft, proposeResponsibility,
-  confirmAndDispatch, reconcileResponsibility, refreshResponsibilities, addResponsibilityToConversation,
+  confirmAndDispatch, reconcileResponsibility, reconcileAndAddCompletedReport, refreshResponsibilities, addResponsibilityToConversation,
   addStatusReportToConversation, t,
 }: Pick<ActivityCoordinationProps,
-  'dismiss' | 'selectActivity' | 'selectProposalTarget' | 'editProposalDraft' | 'proposeResponsibility' | 'confirmAndDispatch' | 'reconcileResponsibility' | 'refreshResponsibilities' | 'addResponsibilityToConversation' | 'addStatusReportToConversation' | 't'
+  'dismiss' | 'selectActivity' | 'selectProposalTarget' | 'editProposalDraft' | 'proposeResponsibility' | 'confirmAndDispatch' | 'reconcileResponsibility' | 'reconcileAndAddCompletedReport' | 'refreshResponsibilities' | 'addResponsibilityToConversation' | 'addStatusReportToConversation' | 't'
 > & { readonly state: ActivityCoordinationState }) {
   const activity = state.activities.find(item => item.activity.id === state.selectedActivityId)
   const selectedTarget = state.candidates.find(candidate => candidate.key === state.responsibilityDraft.targetKey)
@@ -221,6 +221,7 @@ export function ActivityResponsibilityDialog({
             state={state}
             t={t}
             reconcile={reconcileResponsibility}
+            reconcileAndAddCompletedReport={reconcileAndAddCompletedReport}
             refresh={refreshResponsibilities}
             addToConversation={addResponsibilityToConversation}
             addReportToConversation={addStatusReportToConversation}

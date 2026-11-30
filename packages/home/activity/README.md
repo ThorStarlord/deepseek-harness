@@ -20,6 +20,8 @@ Save named Activities with objectives and descriptive scope beyond their Session
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [Dev Note](#dev-note)
 
+- [Superagent V0 operational handoff](#superagent-v0-operational-handoff)
+
 -----
 
 <a id="use-this-package"></a>
@@ -56,6 +58,17 @@ The storage providers own their settings; see the [JSON backend](../../storage/s
 The optional Host `@deepseek-ai/dsh-home-activity/coordination` service exposes authenticated Client routes for bounded discovery and responsibility supervision. It rechecks Activity associations, Workspace membership, root Session identity, matching repository paths, and current access on each read or dispatch. Responsibility histories are returned only when the caller can read the source coordinator Session, target Session, and Workspace; Activity links alone grant no access. Discovery is passive. Responsibility records do not authorize access, and only an authenticated owner confirmation can dispatch the saved proposal through the target Session's native prompt route. See the [coordination UI](../../client/ui-activity-coordination/README.md) for the user interaction and its evidence limits.
 
 A composition that enables delegation also mounts `@deepseek-ai/dsh-home-activity/delegations`, `@deepseek-ai/dsh-subagent`, and a provider supported by the command. The Web profile includes the `spawn` provider; `codex` and `claude-code` are available when their optional native providers are enabled.
+
+<a id="superagent-v0-operational-handoff"></a>
+## Superagent V0 operational handoff
+
+Use the supported Web launcher, pnpm run dev:web, from the repository root, then open /coordinate in a root coordinating Session. This is the generic supported launch, not the verified name of the historical demo profile. The current documentation does not record that pilot's exact profile name, runtime overlay, DSH home, or credential-source path; reuse the already configured authorized local DSH provider and never copy, print, or write credential values.
+
+For the Activity, use /activity open <activity-id> to inspect its identity, /activity workspaces and /activity sessions to inspect registered resources, then link the selected Workspace and existing root Sessions to the Activity. Confirm each target Session belongs to its selected Workspace. These links provide coordination context only; they grant no read or execution access. Authenticated coordination routes recheck user access and Activity, Workspace, and Session identity.
+
+In the coordinator Session, explicitly instruct it to coordinate the selected existing root Sessions rather than inspect their repositories itself or spawn replacement child agents. Use /coordinate to discover selected Sessions, review bounded recommendations, and confirm each exact responsibility through the authenticated interaction. Then explicitly reconcile the target and add its recoverable completed report to the coordinator conversation. No content is added when no completed report is available. A target report is a source-attributed self-report summary capped at 4,000 Unicode code points; it does not establish independent verification or user acceptance.
+
+Earlier evidence recorded with PRs #59 and #61 includes a genuine-model multi-repository pilot and a separate clean-build single-target round trip. Their source revisions differ; together they do not establish a fresh three-target pilot on the final clean build. Check the PR records for exact revisions and evidence before reusing them, and do not describe a candidate run as canonical integration.
 
 -----
 

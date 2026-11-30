@@ -9,7 +9,8 @@ import css from './CoordinateDialog.module.css'
 /** Render one Activity's linked Session selection and snapshot preview. */
 export function CoordinateDialog({
   useCoordination, dismiss, selectActivity, toggleTarget, discover, addToConversation,
-  selectProposalTarget, editProposalDraft, proposeResponsibility, confirmAndDispatch, reconcileResponsibility,
+  selectProposalTarget, editProposalDraft, proposeResponsibility, confirmAndDispatch,
+  reconcileResponsibility, reconcileAndAddCompletedReport,
   refreshResponsibilities,
   addResponsibilityToConversation, addStatusReportToConversation, t,
 }: ActivityCoordinationProps) {
@@ -25,6 +26,7 @@ export function CoordinateDialog({
         proposeResponsibility={proposeResponsibility}
         confirmAndDispatch={confirmAndDispatch}
         reconcileResponsibility={reconcileResponsibility}
+        reconcileAndAddCompletedReport={reconcileAndAddCompletedReport}
         refreshResponsibilities={refreshResponsibilities}
         addResponsibilityToConversation={addResponsibilityToConversation}
         addStatusReportToConversation={addStatusReportToConversation}
@@ -207,6 +209,7 @@ export function CoordinateDialog({
             state={state}
             t={t}
             reconcile={reconcileResponsibility}
+            reconcileAndAddCompletedReport={reconcileAndAddCompletedReport}
             refresh={refreshResponsibilities}
             addToConversation={addResponsibilityToConversation}
             addReportToConversation={addStatusReportToConversation}

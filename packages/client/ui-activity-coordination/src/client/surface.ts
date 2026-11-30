@@ -91,7 +91,7 @@ export interface ActivityCoordinationCandidate {
 /** One explicit attempt to add a complete historical responsibility to this coordinator Session. */
 export interface ActivityResponsibilityShareStatus {
   readonly responsibilityId: ActivityResponsibilityHistory['id']
-  readonly status: 'sending' | 'queued' | 'uncertain' | 'too-large' | 'unavailable'
+  readonly status: 'sending' | 'queued' | 'uncertain' | 'too-large' | 'unavailable' | 'no-completed-report'
 }
 
 /** One explicit attempt to add a particular target report to this coordinator Session. */
@@ -491,9 +491,37 @@ export class ActivityCoordinationSurface {
    * @param responsibilityId - Stable saved responsibility identity.
    */
   async reconcileResponsibility(responsibilityId: ActivityResponsibilityHistory['id']): Promise<void> {
+    await this.reconcileResponsibilityWithResult(responsibilityId)
+  }
+
+  /** Reconcile a target and add its completed attributed history after fresh authorization.
+   * @param responsibilityId - Stable saved responsibility identity.
+   */
+  async reconcileAndAddCompletedReport(responsibilityId: ActivityResponsibilityHistory['id']): Promise<void> {
+    const current = this.state.getSnapshot()
+    const priorShare = current.historyShares.find(item => item.responsibilityId === responsibilityId)
+    const history = current.histories.find(item => item.id === responsibilityId)
+    if (!current.open || history === undefined
+      || !history.facts.some(fact => fact.kind === 'dispatch-attempted')
+      || current.reconciling.includes(responsibilityId)
+      || (priorShare !== undefined && priorShare.status !== 'no-completed-report')
+      || current.historyShares.some(item => item.status === 'sending')
+      || current.statusReportShares.some(item => item.status === 'sending')) return
+    const result = await this.reconcileResponsibilityWithResult(responsibilityId)
+    const report = result?.report
+    if (result === undefined || result.reportState !== 'reported' || report === undefined
+      || report.activityId !== result.history.activityId || report.responsibilityId !== responsibilityId
+      || report.targetSessionId !== result.history.proposal.proposal.target.sessionId
+      || !result.history.facts.some(fact => fact.kind === 'reported' && fact.id === report.id)) return
+    await this.addResponsibilityHistoryToConversation(responsibilityId, true)
+  }
+
+  private async reconcileResponsibilityWithResult(
+    responsibilityId: ActivityResponsibilityHistory['id'],
+  ): Promise<ActivityCoordinationReconcileResult | undefined> {
     const current = this.state.getSnapshot()
     const history = current.histories.find(item => item.id === responsibilityId)
-    if (!current.open || history === undefined || current.reconciling.includes(responsibilityId)) return
+    if (!current.open || history === undefined || current.reconciling.includes(responsibilityId)) return undefined
     const target = history.proposal.proposal.target
     const panelGeneration = this.panelGeneration
     const operation = this.startOperation()
@@ -506,24 +534,33 @@ export class ActivityCoordinationSurface {
         sessionId: target.sessionId,
       }, operation.signal)
       const state = this.state.getSnapshot()
-      if (this.disposed || panelGeneration !== this.panelGeneration) return
+      if (this.disposed || panelGeneration !== this.panelGeneration) return undefined
       const reconciling = state.reconciling.filter(id => id !== responsibilityId)
       if (!result.ok) {
         this.state.set({ ...state, reconciling, failure: 'reconcile' })
-        return
+        return undefined
+      }
+      const refreshedHistory = result.value.history
+      if (refreshedHistory.id !== responsibilityId || refreshedHistory.activityId !== history.activityId
+        || refreshedHistory.proposal.proposal.target.workspaceId !== target.workspaceId
+        || refreshedHistory.proposal.proposal.target.sessionId !== target.sessionId) {
+        this.state.set({ ...state, reconciling, failure: 'reconcile' })
+        return undefined
       }
       this.state.set({
         ...state,
         reconciling,
-        histories: upsertHistory(state.histories, result.value.history),
+        histories: upsertHistory(state.histories, refreshedHistory),
         statusReports: upsertStatusReports(state.statusReports, result.value.statusReports ?? []),
         reconcileResults: upsertReconcileResult(state.reconcileResults, result.value),
         failure: null,
       })
+      return result.value
     } catch (_error: unknown) {
       const state = this.state.getSnapshot()
-      if (this.disposed || panelGeneration !== this.panelGeneration) return
+      if (this.disposed || panelGeneration !== this.panelGeneration) return undefined
       this.state.set({ ...state, reconciling: state.reconciling.filter(id => id !== responsibilityId), failure: 'reconcile' })
+      return undefined
     } finally {
       this.finishOperation(operation)
     }
@@ -533,13 +570,22 @@ export class ActivityCoordinationSurface {
    * @param responsibilityId - Stable identity of the saved Activity responsibility.
    */
   async addResponsibilityToConversation(responsibilityId: ActivityResponsibilityHistory['id']): Promise<void> {
+    await this.addResponsibilityHistoryToConversation(responsibilityId, false)
+  }
+
+  private async addResponsibilityHistoryToConversation(
+    responsibilityId: ActivityResponsibilityHistory['id'],
+    requireCompletedReport: boolean,
+  ): Promise<void> {
     const current = this.state.getSnapshot()
     const history = current.histories.find(item => item.id === responsibilityId)
     const activity = current.activities.find(item => item.activity.id === history?.activityId)?.activity
     const prior = current.historyShares.find(item => item.responsibilityId === responsibilityId)
     if (!current.open || history === undefined || activity === undefined
+      || current.reconciling.includes(responsibilityId)
       || current.historyShares.some(item => item.status === 'sending')
-      || current.statusReportShares.some(item => item.status === 'sending') || prior !== undefined) return
+      || current.statusReportShares.some(item => item.status === 'sending')
+      || (prior !== undefined && prior.status !== 'no-completed-report')) return
     if (this.restoreRecordedShare(current, current.histories, current.statusReports, activity.id, responsibilityId)) return
     const session = this.options.coordinatorSession()
     if (session === undefined) {
@@ -580,6 +626,13 @@ export class ActivityCoordinationSurface {
       report.activityId === authorizedHistory.activityId
       && report.responsibilityId === responsibilityId
       && report.targetSessionId === authorizedHistory.proposal.proposal.target.sessionId)
+    if (requireCompletedReport && authorizedHistory !== undefined
+      && !authorizedHistory.facts.some(fact => fact.kind === 'reported'
+        && fact.targetSessionId === authorizedHistory.proposal.proposal.target.sessionId)) {
+      this.state.set({ ...refreshed, histories: result.value.items, statusReports, failure: null })
+      this.setHistoryShare(this.state.getSnapshot(), { responsibilityId, status: 'no-completed-report' })
+      return
+    }
     this.state.set({
       ...refreshed,
       histories: result.value.items,

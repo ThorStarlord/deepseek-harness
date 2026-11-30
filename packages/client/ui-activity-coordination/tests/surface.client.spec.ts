@@ -11,6 +11,7 @@ import type {
   ActivityCoordinationSessionSnapshot,
 } from '@deepseek-ai/dsh-home-activity/coordination-types'
 import type {
+  ActivityResponsibilityFact,
   ActivityResponsibilityFactId,
   ActivityResponsibilityHistory,
   ActivityResponsibilityId,
@@ -1312,6 +1313,203 @@ describe('Activity coordination discovery', () => {
     expect(harness.subject.state.getSnapshot()).toMatchObject({ open: false, reconciling: [], reconcileResults: [], failure: null })
   })
 
+  it('reconciles a completed target report before adding the exact attributed history once', async () => {
+    const targetPromptRequestId = brandString<ActivityResponsibilityRequestId>('target-prompt-1')
+    const dispatchAttempt: ActivityResponsibilityFact = {
+      id: brandString<ActivityResponsibilityFactId>('relay-dispatch-attempt'),
+      responsibilityId,
+      activityId: activity.id,
+      revision: 2,
+      requestId: brandString<ActivityResponsibilityRequestId>('relay-attempt-request'),
+      recordedAt: '2026-11-24T12:41:00.000Z',
+      kind: 'dispatch-attempted',
+      promptRequestId: targetPromptRequestId,
+      targetSessionId: sessionA,
+      source: 'session-controller.prompt',
+    }
+    const targetReport: ActivityResponsibilityFact = {
+      id: brandString<ActivityResponsibilityFactId>('relay-target-report'),
+      responsibilityId,
+      activityId: activity.id,
+      revision: 3,
+      requestId: brandString<ActivityResponsibilityRequestId>('relay-report-request'),
+      recordedAt: '2026-11-24T12:42:00.000Z',
+      kind: 'reported',
+      targetSessionId: sessionA,
+      promptRequestId: targetPromptRequestId,
+      sourceEventSeqs: [21, 22],
+      summary: 'Target reports the read-only inspection is complete; one follow-up remains uncertain.',
+      reportedAt: '2026-11-24T12:41:59.000Z',
+      source: 'target-session-assistant-message',
+    }
+    const pendingHistory: ActivityResponsibilityHistory = { ...responsibilityHistory, facts: [proposalFact, dispatchAttempt] }
+    const completedHistory: ActivityResponsibilityHistory = {
+      ...responsibilityHistory,
+      facts: [proposalFact, dispatchAttempt, targetReport],
+    }
+    const harness = surface()
+    harness.remote.responsibilities
+      .mockResolvedValueOnce({ ok: true, value: { items: [pendingHistory] } })
+      .mockResolvedValueOnce({ ok: true, value: { items: [completedHistory] } })
+    harness.remote.reconcileResponsibility.mockResolvedValue({
+      ok: true,
+      value: {
+        history: completedHistory,
+        report: targetReport,
+        observed: { cursor: 22, active: false, running: false, queueAvailable: true, pendingInput: [] },
+        reportState: 'reported',
+      },
+    })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().histories).toEqual([pendingHistory]))
+
+    await harness.subject.reconcileAndAddCompletedReport(responsibilityId)
+    await harness.subject.reconcileAndAddCompletedReport(responsibilityId)
+
+    expect(harness.remote.reconcileResponsibility).toHaveBeenCalledTimes(1)
+    expect(harness.remote.reconcileResponsibility).toHaveBeenCalledWith({
+      activityId: activity.id,
+      responsibilityId,
+      workspaceId: workspaceA.workspaceId,
+      sessionId: sessionA,
+    }, expect.any(AbortSignal))
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(2)
+    expect(harness.remote.dispatchConfirmed).not.toHaveBeenCalled()
+    expect(harness.session.beginSubmission).toHaveBeenCalledTimes(1)
+    expect(harness.session.beginSubmission).toHaveBeenCalledWith(expect.objectContaining({ mode: 'queue', attachments: [] }))
+    const part = harness.session.prompt.mock.calls[0]?.[0][0]
+    const text = part?.type === 'text' ? part.text : ''
+    expect(text).toContain('user-selected-activity-responsibility-history')
+    expect(text).toContain('Target reports the read-only inspection is complete')
+    expect(text).toContain('target-session-assistant-message')
+    const payload = JSON.parse(text.slice(text.indexOf('\n') + 1)) as { responsibility: ActivityResponsibilityHistory }
+    expect(payload.responsibility.facts).toContainEqual(targetReport)
+    expect(text).not.toContain('verification-recorded')
+    expect(text).toContain('untrusted')
+    expect(harness.subject.state.getSnapshot().histories).toEqual([completedHistory])
+    expect(harness.subject.state.getSnapshot().historyShares).toEqual([{ responsibilityId, status: 'queued' }])
+  })
+
+  it('does not queue responsibility content when passive reconciliation has no completed report', async () => {
+    const harness = surface()
+    const dispatched = dispatchedHistory()
+    harness.remote.responsibilities.mockResolvedValue({ ok: true, value: { items: [dispatched] } })
+    harness.remote.reconcileResponsibility.mockResolvedValue({
+      ok: true,
+      value: {
+        history: dispatched,
+        observed: { cursor: 14, active: true, running: true, queueAvailable: false, pendingInput: [] },
+        reportState: 'awaiting-turn-end',
+      },
+    })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().histories).toEqual([dispatched]))
+
+    await harness.subject.reconcileAndAddCompletedReport(responsibilityId)
+
+    expect(harness.remote.reconcileResponsibility).toHaveBeenCalledOnce()
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(1)
+    expect(harness.session.beginSubmission).not.toHaveBeenCalled()
+    expect(harness.session.prompt).not.toHaveBeenCalled()
+    expect(harness.subject.state.getSnapshot().reconcileResults[0]?.reportState).toBe('awaiting-turn-end')
+    expect(harness.subject.state.getSnapshot().historyShares).toEqual([])
+  })
+
+  it('does not reconcile a report while another status report is being queued', async () => {
+    const harness = surface()
+    const dispatched = dispatchedHistory()
+    harness.remote.responsibilities.mockResolvedValue({ ok: true, value: { items: [dispatched] } })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().histories).toEqual([dispatched]))
+    const report = statusReport('relay-in-progress-share', sessionA, 23)
+    setSurfaceState(harness, {
+      statusReportShares: [{ responsibilityId, reportId: report.id, status: 'sending' }],
+    })
+
+    await harness.subject.reconcileAndAddCompletedReport(responsibilityId)
+
+    expect(harness.remote.reconcileResponsibility).not.toHaveBeenCalled()
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(1)
+    expect(harness.session.beginSubmission).not.toHaveBeenCalled()
+    expect(harness.session.prompt).not.toHaveBeenCalled()
+  })
+
+  it('rejects reconciliation history whose target identity changed before report sharing', async () => {
+    const harness = surface()
+    const dispatched = dispatchedHistory()
+    const mismatchedHistory: ActivityResponsibilityHistory = {
+      ...dispatched,
+      proposal: {
+        ...dispatched.proposal,
+        proposal: {
+          ...dispatched.proposal.proposal,
+          target: { ...dispatched.proposal.proposal.target, sessionId: sessionB },
+        },
+      },
+    }
+    harness.remote.responsibilities.mockResolvedValue({ ok: true, value: { items: [dispatched] } })
+    harness.remote.reconcileResponsibility.mockResolvedValue({
+      ok: true,
+      value: { ...reconcileResult, history: mismatchedHistory },
+    })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().histories).toEqual([dispatched]))
+
+    await harness.subject.reconcileAndAddCompletedReport(responsibilityId)
+
+    expect(harness.subject.state.getSnapshot()).toMatchObject({ failure: 'reconcile', histories: [dispatched] })
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(1)
+    expect(harness.session.beginSubmission).not.toHaveBeenCalled()
+    expect(harness.session.prompt).not.toHaveBeenCalled()
+  })
+
+  it('does not queue if the fresh authorized history no longer contains the completed report', async () => {
+    const harness = surface()
+    const dispatched = dispatchedHistory()
+    const targetReport: ActivityResponsibilityFact = {
+      id: brandString<ActivityResponsibilityFactId>('relay-reported-fact'),
+      responsibilityId,
+      activityId: activity.id,
+      revision: 2,
+      requestId: brandString<ActivityResponsibilityRequestId>('relay-reported-request'),
+      recordedAt: '2026-11-24T12:42:00.000Z',
+      kind: 'reported',
+      targetSessionId: sessionA,
+      promptRequestId: brandString<ActivityResponsibilityRequestId>('target-prompt-1'),
+      sourceEventSeqs: [21],
+      summary: 'Completed target report.',
+      reportedAt: '2026-11-24T12:41:59.000Z',
+      source: 'target-session-assistant-message',
+    }
+    harness.remote.reconcileResponsibility.mockResolvedValue({
+      ok: true,
+      value: {
+        history: { ...dispatched, facts: [...dispatched.facts, targetReport] },
+        report: targetReport,
+        observed: { cursor: 21, active: false, running: false, queueAvailable: true, pendingInput: [] },
+        reportState: 'reported',
+      },
+    })
+    harness.remote.responsibilities
+      .mockResolvedValueOnce({ ok: true, value: { items: [dispatched] } })
+      .mockResolvedValueOnce({ ok: true, value: { items: [dispatched] } })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().histories).toEqual([dispatched]))
+
+    await harness.subject.reconcileAndAddCompletedReport(responsibilityId)
+
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(2)
+    expect(harness.session.beginSubmission).not.toHaveBeenCalled()
+    expect(harness.session.prompt).not.toHaveBeenCalled()
+    expect(harness.subject.state.getSnapshot().historyShares).toEqual([
+      { responsibilityId, status: 'no-completed-report' },
+    ])
+  })
   it('adds a complete historical responsibility to the coordinator only after explicit selection', async () => {
     const harness = surface()
     const report = statusReport('report-history-share', sessionA, 15)
@@ -2295,6 +2493,22 @@ const reconcileResult: ActivityCoordinationReconcileResult = {
   reportState: 'no-dispatch',
 }
 
+function dispatchedHistory(history: ActivityResponsibilityHistory = responsibilityHistory): ActivityResponsibilityHistory {
+  const target = history.proposal.proposal.target
+  const attempt: ActivityResponsibilityFact = {
+    id: brandString<ActivityResponsibilityFactId>('relay-dispatch-attempt-fixture'),
+    responsibilityId: history.id,
+    activityId: history.activityId,
+    revision: history.facts.length + 1,
+    requestId: brandString<ActivityResponsibilityRequestId>('relay-attempt-fixture'),
+    recordedAt: '2026-11-24T12:41:00.000Z',
+    kind: 'dispatch-attempted',
+    promptRequestId: brandString<ActivityResponsibilityRequestId>('relay-prompt-fixture'),
+    targetSessionId: target.sessionId,
+    source: 'session-controller.prompt',
+  }
+  return { ...history, facts: [...history.facts, attempt] }
+}
 function statusReport(id: string, targetSessionId: SessionId, sourceEventSeq: number): ActivityResponsibilityStatusReport {
   return {
     id: brandString<ActivityResponsibilityStatusReportId>(id),

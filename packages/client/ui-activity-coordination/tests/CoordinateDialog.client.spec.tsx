@@ -402,6 +402,7 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
     proposeResponsibility: vi.fn(async () => undefined),
     confirmAndDispatch: vi.fn(async () => undefined),
     reconcileResponsibility: vi.fn(async () => undefined),
+    reconcileAndAddCompletedReport: vi.fn(async () => undefined),
     refreshResponsibilities: vi.fn(async () => undefined),
     addResponsibilityToConversation: vi.fn(async () => undefined),
     addStatusReportToConversation: vi.fn(async () => undefined),

@@ -92,6 +92,7 @@ export function apply(ctx: ClientContext): void {
         proposeResponsibility: () => surface.proposeResponsibility(),
         confirmAndDispatch: () => surface.confirmAndDispatch(),
         reconcileResponsibility: responsibilityId => surface.reconcileResponsibility(responsibilityId),
+        reconcileAndAddCompletedReport: responsibilityId => surface.reconcileAndAddCompletedReport(responsibilityId),
         refreshResponsibilities: () => surface.refreshResponsibilities(),
         addResponsibilityToConversation: responsibilityId => surface.addResponsibilityToConversation(responsibilityId),
         addStatusReportToConversation: (responsibilityId, reportId) =>
