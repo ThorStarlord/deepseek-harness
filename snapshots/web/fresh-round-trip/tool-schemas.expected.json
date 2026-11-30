@@ -138,7 +138,7 @@
     },
     {
       "name": "coordinate_repositories",
-      "description": "Coordinate one read-only analysis across exactly two explicitly selected registered local Git Workspaces. DSH starts one fresh read-only child Session per repository and returns separate findings with repository identity, branch, committed revision, staged, unstaged, untracked and ignored state, child Session and run attribution. Workers inspect the live working trees; the result reports if source state changed during analysis. A user must approve the exact repository selection and task before repository contents are inspected.",
+      "description": "Coordinate one read-only analysis across exactly two explicitly selected registered local Git Workspaces. DSH starts one fresh read-only child Session per repository and returns separate findings with repository identity, branch, committed revision, staged, unstaged, untracked and ignored state, child Session and run attribution. Workers inspect the live working trees; the result reports if source state changed during analysis. A user must approve the exact repository selection and task before repository contents are inspected. Working-tree comparisons require Git 2.31 or newer; older versions stop with an error. With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. It disables local clean/process filters found before comparison; concurrent local Git configuration changes are not covered.",
       "parameters": {
         "type": "object",
         "properties": {

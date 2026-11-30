@@ -199,6 +199,8 @@ function createCoordinationTool(
       'branch, committed revision, staged, unstaged, untracked and ignored state, child Session and run attribution.',
       'Workers inspect the live working trees; the result reports if source state changed during analysis.',
       'A user must approve the exact repository selection and task before repository contents are inspected.',
+      'Working-tree comparisons require Git 2.31 or newer; older versions stop with an error.',
+      'With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. It disables local clean/process filters found before comparison; concurrent local Git configuration changes are not covered.',
     ].join(' '),
     parameters: {
       type: 'object',
@@ -503,6 +505,9 @@ async function repositoryReadApprovalDecision(
     reason,
     displayReason: {
       en: [
+        'Warning: With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. On Git 2.31 or newer, it disables the local clean/process filters found before this comparison; a concurrent local Git configuration change is not covered.',
+        'Working-tree comparisons require Git 2.31 or newer; older versions stop with an error.',
+        'Review both repository roots and the task below before deciding; scroll within the details if needed.',
         'Allow one read-only analysis of these two repositories?',
         `Repository 1: ${selection[0]}`,
         `Repository 2: ${selection[1]}`,
@@ -510,7 +515,10 @@ async function repositoryReadApprovalDecision(
         'After approval, this starts one read-only DSH child Session per repository. These Sessions have no write, shell, process, further delegation, or sandbox-mode-change capability.',
       ].join('\n'),
       zh: [
+        '警告：沙箱仅部分强制执行时，DSH 会在操作系统沙箱外的主机进程中运行固定的 Git 只读命令。Git 2.31 或更高版本会禁用本次比较前扫描到的仓库本地 clean/process filter；扫描后并发更改本地 Git 配置不在此保护范围内。',
+        '工作树比较需要 Git 2.31 或更高版本；较旧版本会以错误停止。',
         '是否允许只读分析以下两个仓库？',
+        '请在作出决定前检查两个仓库根目录和下方任务；如需查看完整内容，请在详情区域内滚动。',
         `仓库 1：${selection[0]}`,
         `仓库 2：${selection[1]}`,
         `任务：${args.task}`,
