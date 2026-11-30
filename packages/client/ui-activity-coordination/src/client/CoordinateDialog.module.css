@@ -1,4 +1,6 @@
 .dialog.dialog {
+  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
   width: min(720px, 100%);
   max-height: calc(100dvh - 48px);
   gap: 12px;
@@ -32,7 +34,7 @@
   width: 100%;
   min-height: 38px;
   padding: 7px 10px;
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
@@ -55,7 +57,7 @@
   min-width: 0;
   margin: 0;
   padding: 12px;
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-lg);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
@@ -120,8 +122,10 @@
   cursor: pointer;
 }
 
-.target:hover:not(:has(input:disabled)) {
-  background: var(--dsw-alias-interactive-bg-hover);
+@media (hover: hover) {
+  .target:hover:not(:has(input:disabled)) {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
 }
 
 .target input {
@@ -202,7 +206,7 @@
 
 .snapshot {
   min-width: 0;
-  border: 1px solid var(--dsw-alias-border-l4);
+  border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
 }
@@ -263,7 +267,7 @@
   margin: 4px 0 0;
   padding: 8px;
   overflow: auto;
-  border-left: 2px solid var(--dsw-alias-border-l3);
+  border-left: 0.5px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
@@ -289,7 +293,7 @@
   margin: 0;
   padding: 8px;
   overflow: auto;
-  border-left: 2px solid var(--dsw-alias-border-l3);
+  border-left: 0.5px solid var(--dsw-alias-border-l3);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
@@ -326,7 +330,7 @@
   width: 100%;
   min-height: 38px;
   padding: 7px 9px;
-  border: 1px solid var(--dsw-alias-border-l3);
+  border: 0.5px solid var(--dsw-alias-border-l3);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
@@ -387,7 +391,7 @@
 
 .historyItem {
   min-width: 0;
-  border: 1px solid var(--dsw-alias-border-l4);
+  border: 0.5px solid var(--dsw-alias-border-l4);
   border-radius: var(--dsw-radius-md);
   background: var(--dsw-alias-bg-layer-2);
 }
