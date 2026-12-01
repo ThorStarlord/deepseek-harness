@@ -149,26 +149,34 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
     expect(await approval.getByText(/On Windows/u).count()).toBe(0)
     await page.setViewportSize({ width: 390, height: 640 })
     const reject = approval.getByRole('button', { name: 'Reject' })
+    const allow = approval.getByRole('button', { name: 'Allow once' })
     const scrollState = await scroll.evaluate((element) => {
       const approval = element.closest<HTMLElement>('[data-approval-key]')
-      const action = approval?.querySelector<HTMLButtonElement>('button')
-      if (approval === null || approval === undefined || action === null || action === undefined) return undefined
+      const actions = [...approval?.querySelectorAll<HTMLButtonElement>('button') ?? []]
+      if (approval === null || approval === undefined || actions.length !== 2) return undefined
       const body = element.getBoundingClientRect()
-      const actionRect = action.getBoundingClientRect()
+      const actionRects = actions.map(action => action.getBoundingClientRect())
       return {
         overflows: element.scrollHeight > element.clientHeight,
-        actionIsOutsideDetails: !element.contains(action),
-        actionVisibleInWindow: actionRect.top >= 0 && actionRect.bottom <= window.innerHeight,
-        actionFollowsDetails: actionRect.top >= body.bottom,
+        actionsOutsideDetails: actions.every(action => !element.contains(action)),
+        actionsVisibleInWindow: actionRects.every(rect => rect.top >= 0 && rect.bottom <= window.innerHeight),
+        actionsFollowDetails: actionRects.every(rect => rect.top >= body.bottom),
       }
     })
-    expect(scrollState).toEqual({ overflows: true, actionIsOutsideDetails: true, actionVisibleInWindow: true, actionFollowsDetails: true })
+    expect(scrollState).toEqual({ overflows: true, actionsOutsideDetails: true, actionsVisibleInWindow: true, actionsFollowDetails: true })
     await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
     const actionVisibleAtEnd = await reject.evaluate((button) => {
       const action = button.getBoundingClientRect()
       return action.top >= 0 && action.bottom <= window.innerHeight
     })
     expect(actionVisibleAtEnd).toBe(true)
+    expect(await allow.isVisible()).toBe(true)
+    expect(await allow.isEnabled()).toBe(true)
+    const allowVisibleAtEnd = await allow.evaluate((button) => {
+      const action = button.getBoundingClientRect()
+      return action.top >= 0 && action.bottom <= window.innerHeight
+    })
+    expect(allowVisibleAtEnd).toBe(true)
     await reject.click()
 
     const settledSessionId = await settled
