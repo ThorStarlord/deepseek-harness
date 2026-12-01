@@ -3,6 +3,7 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { ActivityResponsibilityStatusReportAvailable } from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { CommandUiContract } from '@deepseek-ai/dsh-client-ui-commands/client'
 import { IconDataOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -46,6 +47,10 @@ export function apply(ctx: ClientContext): void {
   const translate = ctx.locale.bind(NS)
   const surfaces = new Map<SessionId, ActivityCoordinationSurface>()
 
+  ctx.effect(() => ctx.remote.$on('home-activity/responsibility-status-report-available', (notice: ActivityResponsibilityStatusReportAvailable) => {
+    surfaces.get(notice.coordinatingSessionId)?.notifyStatusReportAvailable(notice)
+  }), 'ui-activity-coordination: responsibility report notifications')
+
   const surfaceFor = (sessionId: SessionId): ActivityCoordinationSurface => {
     let surface = surfaces.get(sessionId)
     if (surface === undefined) {
@@ -53,6 +58,7 @@ export function apply(ctx: ClientContext): void {
         remote: ctx.remote.homeActivityCoordination,
         workspaces: ctx.workspaces.list,
         coordinatorSession: () => ctx.sessions.binding(sessionId)?.session,
+        coordinatorEvidenceMessages: () => coordinatorEvidenceMessages(ctx.sessions.binding(sessionId)),
         coordinatorSessionId: sessionId,
         coordinatorWorkspaceId: () => {
           const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
@@ -94,7 +100,10 @@ export function apply(ctx: ClientContext): void {
         proposeResponsibility: () => surface.proposeResponsibility(),
         confirmAndDispatch: () => surface.confirmAndDispatch(),
         reconcileResponsibility: responsibilityId => surface.reconcileResponsibility(responsibilityId),
+        refreshResponsibilities: () => surface.refreshResponsibilities(),
         addResponsibilityToConversation: responsibilityId => surface.addResponsibilityToConversation(responsibilityId),
+        addStatusReportToConversation: (responsibilityId, reportId) =>
+          surface.addStatusReportToConversation(responsibilityId, reportId),
       }
     },
   }, CoordinateDialog))
@@ -124,6 +133,21 @@ export function apply(ctx: ClientContext): void {
       },
     }), 'ui-activity-coordination: /coordinate command')
   })
+}
+
+/** Read user-selected coordination messages from the coordinator's current Session window.
+ * @param binding - current coordinator Session binding, when it still exists.
+ * @returns text from durable user messages and accepted local submissions.
+ */
+function coordinatorEvidenceMessages(binding: SessionBinding | undefined): string[] {
+  if (binding === undefined) return []
+  const durable = binding.eventSource.getSnapshot().entries.flatMap((entry) => {
+    if (entry.type !== 'event' || entry.event.type !== 'user/message') return []
+    return entry.event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
+  })
+  const pending = binding.session.getSnapshot().pendingSubmissions.map(submission => submission.text)
+  return [...new Set([...durable, ...pending])]
+    .filter(text => text.includes('user-selected-activity-responsibility-history'))
 }
 
 /** Resolve one model-authored message from the selected Session's loaded event window.

@@ -24,6 +24,7 @@ import type {
   ActivityResponsibilityReportedFact,
   ActivityResponsibilityRequestId,
   ActivityResponsibilityStatusReport,
+  ActivityResponsibilityStatusReportAvailable,
   ActivityResponsibilityVerificationFact,
   BeginActivityResponsibilityDispatchRequest,
   ConfirmActivityResponsibilityRequest,
@@ -416,6 +417,15 @@ export class HomeActivityResponsibilityService extends Service {
       } catch (cause: unknown) {
         throw new ActivityResponsibilityStorageError(cause)
       }
+      const notice: ActivityResponsibilityStatusReportAvailable = Object.freeze({
+        activityId: history.activityId,
+        responsibilityId: history.id,
+        reportId: report.id,
+        coordinatingSessionId: history.proposal.source.sessionId,
+        targetSessionId,
+        workspaceId: history.proposal.proposal.target.workspaceId,
+      })
+      this.emitStatusReportAvailable(notice)
       return report
     })
   }
@@ -706,6 +716,24 @@ export class HomeActivityResponsibilityService extends Service {
   private requireStatusReportsTable(): KvTable<string, ActivityResponsibilityStatusReport> {
     if (this.statusReportsTable === undefined) throw new Error('Home Activity responsibility status report storage is not ready')
     return this.statusReportsTable
+  }
+
+  /** Emit a report notice without changing the outcome of its durable write.
+   * @param notice - Identity-only notice for the coordinator's saved report.
+   */
+  private emitStatusReportAvailable(notice: ActivityResponsibilityStatusReportAvailable): void {
+    const args: unknown[] = ['home-activity/responsibility-status-report-available', notice]
+    const reportFailure = (): void => {
+      this.ctx.logger.warn('home-activity: a report notification failed after the report was saved; refresh Activity history to recover it')
+    }
+    for (const callback of this.ctx.events.dispatch('emit', args)) {
+      try {
+        const returned: unknown = callback(notice)
+        void Promise.resolve(returned).catch(reportFailure)
+      } catch {
+        reportFailure()
+      }
+    }
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {

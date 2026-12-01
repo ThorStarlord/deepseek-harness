@@ -95,7 +95,7 @@ After the user selects a saved responsibility, the current coordinator receives 
 
 #### Token effect
 
-The full record is added as one queued user message when it fits the message limit. DSH refuses an oversized record without truncating historical facts.
+The complete record and authorized target reports are queued as one user message when they fit the message limit; DSH refuses an oversized record without truncating historical facts. A report can also be added on its own. The Client reconstructs queued-report markers from matching selected-history messages in the coordinator's loaded event window and accepted local submissions. An uncertain submission is not retried automatically. The loaded event window is bounded, so an older selection outside it may not be recognized. Reports remain untrusted self-reports included only after the user selects an action.
 
 #### KV Cache effect
 
@@ -109,7 +109,7 @@ The target Session receives the status tool only while it has an admitted or unr
 
 #### Token effect
 
-The tool definition is available only in eligible target Sessions. Its summary is limited to one line and 1,000 characters.
+The tool definition is available only in eligible target Sessions. Its summary is limited to one line and 1,000 characters. When the coordination panel is open on the matching Activity, a payload-free Host notification triggers an authenticated refresh of the responsibility ledger. The Remote event carries the exact report identity; access checks use the Activity, coordinator Session, target Session, and Workspace resources. The Client does not receive report text in the notification or start a model turn; the user explicitly adds a selected report to the conversation. Every report returned by the authenticated history read has an explicit action, even when its availability notification was missed while the panel was closed. Reopening the panel or refreshing history recovers stored reports without sending them. The Client restores queued-report markers from matching selected-history messages in the coordinator's loaded event window and accepted local submissions, preventing repeat additions when those records are present. The Session event window is bounded, so a sufficiently old selection outside the loaded window may not be recognized. An uncertain submission marker is panel state, not durable; if reentry cannot find the accepted message or pending echo, DSH cannot tell whether the submission was accepted. Inspect the coordinator conversation before adding the same report again. If the authenticated read needed to add a report fails, cached report content is cleared and the panel explains that nothing was added. A report is target-reported evidence, and adding it requires an explicit user action.
 
 #### KV Cache effect
 

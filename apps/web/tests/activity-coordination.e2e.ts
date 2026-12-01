@@ -357,6 +357,45 @@ describe('web e2e: Activity cross-Session coordination', () => {
       status: 'blocked',
       summary: statusArguments.summary,
     })
+    const currentResponsibility = responsibilityDialog.locator('details').filter({ hasText: savedTask })
+    await currentResponsibility.locator('summary').click()
+    await currentResponsibility.getByRole('status').filter({
+      hasText: 'A new target report is available. Review it before adding it to the coordinator conversation.',
+    }).waitFor({ timeout: 10_000 })
+    await currentResponsibility.getByRole('button', {
+      name: 'Add this target report to this conversation',
+    }).waitFor({ state: 'visible' })
+    await currentResponsibility.getByText(statusArguments.summary, { exact: true }).waitFor({ state: 'visible' })
+    await page.setViewportSize(viewport)
+    await currentResponsibility.getByRole('status').filter({
+      hasText: 'A new target report is available. Review it before adding it to the coordinator conversation.',
+    }).scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-report-notice.png'), fullPage: true })
+    await page.setViewportSize({ width: 390, height: 844 })
+    const reportShare = currentResponsibility.getByRole('button', {
+      name: 'Add this target report to this conversation',
+    })
+    await reportShare.scrollIntoViewIfNeeded()
+    const narrowReportNotice = await responsibilityDialog.evaluate(dialog => ({
+      dialogWidth: dialog.getBoundingClientRect().width,
+      viewportWidth: window.innerWidth,
+      documentWidth: document.documentElement.scrollWidth,
+    }))
+    expect(narrowReportNotice.dialogWidth).toBeLessThanOrEqual(narrowReportNotice.viewportWidth)
+    expect(narrowReportNotice.documentWidth).toBeLessThanOrEqual(narrowReportNotice.viewportWidth)
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-report-notice-narrow.png'), fullPage: true })
+    await reportShare.click()
+    await currentResponsibility.getByRole('status').filter({
+      hasText: 'Selected evidence was queued in this coordinator conversation. It does not authorize more work.',
+    }).waitFor({ state: 'visible' })
+    await page.setViewportSize(viewport)
+    const coordinatorEventsAfterShare = await readPersistedEvents(scaffold, coordinatorSessionId)
+    const sharedReportMessages = coordinatorEventsAfterShare.flatMap(event => event.type === 'user/message'
+      ? event.data.content.flatMap(block => block.type === 'text'
+        && block.text.includes('user-selected-activity-responsibility-history') ? [block.text] : [])
+      : [])
+    expect(sharedReportMessages).toHaveLength(1)
+    expect(sharedReportMessages[0]).toContain(statusArguments.summary)
     await responsibilityDialog.getByRole('button', { name: 'Cancel' }).click()
     await page.setViewportSize(viewport)
 
@@ -382,10 +421,36 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await responsibility.getByText(savedProposal.responsibilityId, { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText('Prompt admission recorded', { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText('Target progress reports', { exact: true }).waitFor({ state: 'visible' })
+    const reenteredReportShare = responsibility.getByRole('button', {
+      name: 'Add this target report to this conversation',
+    })
+    await reenteredReportShare.waitFor({ state: 'visible' })
+    expect(await responsibility.getByRole('status').filter({
+      hasText: 'A new target report is available. Review it before adding it to the coordinator conversation.',
+    }).count()).toBe(0)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await reenteredReportShare.scrollIntoViewIfNeeded()
+    const reenteredReportLayout = await historyDialog.evaluate(element => ({
+      dialogWidth: element.getBoundingClientRect().width,
+      viewportWidth: window.innerWidth,
+      documentWidth: document.documentElement.scrollWidth,
+    }))
+    expect(reenteredReportLayout.dialogWidth).toBeLessThanOrEqual(reenteredReportLayout.viewportWidth)
+    expect(reenteredReportLayout.documentWidth).toBeLessThanOrEqual(reenteredReportLayout.viewportWidth)
+    const reenteredReportBounds = await reenteredReportShare.boundingBox()
+    if (reenteredReportBounds === null) throw new Error('The reentered report action is not visible on the narrow screen.')
+    expect(reenteredReportBounds.y).toBeGreaterThanOrEqual(0)
+    expect(reenteredReportBounds.y + reenteredReportBounds.height).toBeLessThanOrEqual(844)
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-report-reentry-narrow.png'), fullPage: true })
+    await page.setViewportSize(viewport)
     await responsibility.getByText('These are self-reported updates. They do not establish completion, verification, or user acceptance.', { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText('Blocked', { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText('Waiting for the selected dependency before continuing the read-only review.', { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText(new RegExp(`source event ${statusCall.seq}`)).waitFor({ state: 'visible' })
+    await reenteredReportShare.click()
+    await responsibility.getByRole('status').filter({
+      hasText: 'Selected evidence was queued in this coordinator conversation. It does not authorize more work.',
+    }).waitFor({ state: 'visible' })
     await page.setViewportSize({ width: 390, height: 844 })
     const recoveredStatus = responsibility.getByText('Blocked', { exact: true })
     const selfReportNotice = responsibility.getByText(
@@ -424,10 +489,19 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-history-reentry-narrow.png'), fullPage: true })
     await page.setViewportSize(viewport)
     await responsibility.getByRole('button', { name: 'Add this responsibility to this conversation' }).click()
-    await responsibility.getByRole('status').filter({ hasText: 'Historical responsibility queued' }).waitFor({ state: 'visible' })
+    await responsibility.getByRole('status').filter({ hasText: 'Selected evidence was queued in this coordinator conversation.' }).last()
+      .waitFor({ state: 'visible' })
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-history-reentry.png'), fullPage: true })
     await expect.poll(async () => JSON.stringify(await readPersistedEvents(scaffold, freshCoordinatorSessionId)))
       .toContain('user-selected-activity-responsibility-history')
+    const recoveredCoordinatorEvents = await readPersistedEvents(scaffold, freshCoordinatorSessionId)
+    const recoveredHistoryInput = recoveredCoordinatorEvents.flatMap(event => event.type === 'user/message'
+      ? event.data.content.flatMap(block => block.type === 'text' ? [block.text] : [])
+      : []).find(text => text.includes('user-selected-activity-responsibility-history'))
+    if (recoveredHistoryInput === undefined) throw new Error('The fresh coordinator did not retain its selected responsibility evidence.')
+    expect(recoveredHistoryInput).toContain(statusArguments.summary)
+    expect(recoveredHistoryInput).toContain(`"sourceEventSeq": ${statusCall.seq}`)
+    expect(recoveredHistoryInput.match(/Waiting for the selected dependency before continuing the read-only review\./gu)).toHaveLength(1)
     const targetEventsAfterReentry = await Promise.all(targetSessions.map(target =>
       readPersistedEvents(scaffold, target.id),
     ))

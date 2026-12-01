@@ -5,6 +5,16 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import type { ActivityId } from './activity-types.ts'
 
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** A durable target report is available to its linked coordinator; the payload contains identities only.
+     * @mode emit
+     * @param notice - Activity, responsibility, report, coordinator, target, and Workspace identities.
+     */
+    'home-activity/responsibility-status-report-available': (notice: ActivityResponsibilityStatusReportAvailable) => void
+  }
+}
+
 /** Stable identity of one responsibility proposed for a target Session. */
 export type ActivityResponsibilityId = Branded<'ActivityResponsibilityId'>
 
@@ -33,6 +43,16 @@ export interface ActivityResponsibilityStatusReport {
   readonly sourceEventSeq: number
   readonly recordedAt: string
   readonly source: 'target-session-status-tool'
+}
+
+/** Payload-free identities for notifying the exact coordinator that a target report was saved. */
+export interface ActivityResponsibilityStatusReportAvailable {
+  readonly activityId: ActivityId
+  readonly responsibilityId: ActivityResponsibilityId
+  readonly reportId: ActivityResponsibilityStatusReportId
+  readonly coordinatingSessionId: SessionId
+  readonly targetSessionId: SessionId
+  readonly workspaceId: WorkspaceId
 }
 
 /** Request for a target Session to append one bounded status report. */

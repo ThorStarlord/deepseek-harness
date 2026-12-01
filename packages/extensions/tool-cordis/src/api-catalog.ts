@@ -5459,6 +5459,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'reloads', description: 'Replaced plugins and their module locations.' }],
   },
   {
+    name: 'home-activity/responsibility-status-report-available',
+    mode: 'emit',
+    signature: '\'home-activity/responsibility-status-report-available\': (notice: ActivityResponsibilityStatusReportAvailable) => void',
+    summary: 'A durable target report is available to its linked coordinator; the payload contains identities only.',
+    description: 'A durable target report is available to its linked coordinator; the payload contains identities only.',
+    parameters: [{ name: 'notice', description: 'Activity, responsibility, report, coordinator, target, and Workspace identities.' }],
+  },
+  {
     name: 'llm-pi-ai/request-headers',
     mode: 'waterfall',
     signature: '\'llm-pi-ai/request-headers\'(request: PiAiRequestHeaderContext, headers: Headers, next: () => Headers): Headers',
@@ -6073,6 +6081,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ActivityResponsibilityStatusReport',
     declaration: 'export interface ActivityResponsibilityStatusReport {\n    readonly id: ActivityResponsibilityStatusReportId;\n    readonly activityId: ActivityId;\n    readonly responsibilityId: ActivityResponsibilityId;\n    readonly targetSessionId: SessionId;\n    readonly promptRequestId: ActivityResponsibilityRequestId;\n    readonly status: ActivityResponsibilityStatus;\n    readonly summary: string;\n    readonly sourceEventSeq: number;\n    readonly recordedAt: string;\n    readonly source: \'target-session-status-tool\';\n}',
+  },
+  {
+    name: 'ActivityResponsibilityStatusReportAvailable',
+    declaration: 'export interface ActivityResponsibilityStatusReportAvailable {\n    readonly activityId: ActivityId;\n    readonly responsibilityId: ActivityResponsibilityId;\n    readonly reportId: ActivityResponsibilityStatusReportId;\n    readonly coordinatingSessionId: SessionId;\n    readonly targetSessionId: SessionId;\n    readonly workspaceId: WorkspaceId;\n}',
   },
   {
     name: 'ActivityResponsibilityStatusReportId',
