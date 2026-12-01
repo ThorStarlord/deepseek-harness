@@ -422,7 +422,7 @@ function createWorkingTreeReadTool(
       if (isSensitivePath(canonicalPath) || isGitMetadataPath(canonicalPath)) {
         throw new MultiRepositoryError('secret files and Git metadata are excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       }
-      for (const path of new Set([requested, canonicalPath])) {
+      for (const path of new Set([canonicalPath, requested])) {
         if (await isIgnoredPath(ctx, root, path, exec.signal)) {
           throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
         }
