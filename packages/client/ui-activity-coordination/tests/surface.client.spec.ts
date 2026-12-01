@@ -1389,6 +1389,8 @@ describe('Activity coordination discovery', () => {
     expect(harness.remote.dispatchConfirmed).not.toHaveBeenCalled()
     expect(harness.session.beginSubmission).toHaveBeenCalledTimes(1)
     expect(harness.session.beginSubmission).toHaveBeenCalledWith(expect.objectContaining({ mode: 'queue', attachments: [] }))
+    expect(harness.session.prompt).toHaveBeenCalledTimes(1)
+    expect(harness.session.prompt.mock.calls[0]?.[1]).toBe('queue')
     const part = harness.session.prompt.mock.calls[0]?.[0][0]
     const text = part?.type === 'text' ? part.text : ''
     expect(text).toContain('user-selected-activity-responsibility-history')

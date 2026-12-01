@@ -206,7 +206,7 @@ describe('ActivityResponsibilityHistory', () => {
     const relay = vi.fn(async () => undefined)
     const waiting = render(<History state={state({ histories: [dispatched] })} reconcileAndAddCompletedReport={relay} />)
     const action = waiting.getByRole('button', { name: en['responsibility.reconcileAndShare.button'] })
-    expect(en['responsibility.reconcileAndShare.button']).toBe('Refresh and add report to conversation')
+    expect(en['responsibility.reconcileAndShare.button']).toBe('Refresh and ask coordinator to review report')
     fireEvent.click(action)
     expect(relay).toHaveBeenCalledWith(dispatched.id)
     waiting.unmount()
@@ -215,7 +215,7 @@ describe('ActivityResponsibilityHistory', () => {
       state={state({ histories: [dispatched], reconciling: [dispatched.id] })}
       reconcileAndAddCompletedReport={relay}
     />)
-    expect(en['responsibility.reconcileAndShare.loading']).toBe('Refreshing target and adding report…')
+    expect(en['responsibility.reconcileAndShare.loading']).toBe('Refreshing target and asking coordinator to review report…')
     expect((loading.getByRole('button', { name: en['responsibility.reconcileAndShare.loading'] }) as HTMLButtonElement).disabled).toBe(true)
     loading.unmount()
 

@@ -359,11 +359,23 @@ describe('web e2e: Activity cross-Session coordination', () => {
     })
     const currentResponsibility = responsibilityDialog.locator('details').filter({ hasText: savedTask })
     await currentResponsibility.locator('summary').click()
+    await page.setViewportSize({ width: 390, height: 844 })
+    const responsibilityId = currentResponsibility.locator('summary').locator('[class*="sessionId"]')
+    await responsibilityId.scrollIntoViewIfNeeded()
+    expect((await responsibilityId.textContent())?.trim()).toBe(savedProposal.responsibilityId)
+    expect(await responsibilityId.evaluate(element => getComputedStyle(element).overflowWrap)).toBe('break-word')
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-history-summary-narrow.png'), fullPage: true })
+    await page.setViewportSize({ width: 1280, height: 900 })
     const reconcileAction = currentResponsibility.getByRole('button', {
-      name: 'Refresh and add report to conversation',
+      name: 'Refresh and ask coordinator to review report',
     })
     await reconcileAction.waitFor({ state: 'visible' })
+    await page.setViewportSize({ width: 1280, height: 900 })
     await reconcileAction.scrollIntoViewIfNeeded()
+    const desktopActionBounds = await reconcileAction.boundingBox()
+    if (desktopActionBounds === null) throw new Error('The report recovery action is not visible on desktop.')
+    expect(desktopActionBounds.x).toBeGreaterThanOrEqual(0)
+    expect(desktopActionBounds.x + desktopActionBounds.width).toBeLessThanOrEqual(1280)
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-reconcile-action.png'), fullPage: true })
     await page.setViewportSize({ width: 390, height: 844 })
     await reconcileAction.scrollIntoViewIfNeeded()
@@ -399,9 +411,13 @@ describe('web e2e: Activity cross-Session coordination', () => {
     expect(narrowReportNotice.documentWidth).toBeLessThanOrEqual(narrowReportNotice.viewportWidth)
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-report-notice-narrow.png'), fullPage: true })
     await reportShare.click()
+    await expect.poll(async () => (await readPersistedEvents(scaffold, coordinatorSessionId)).flatMap(event =>
+      event.type === 'user/message' ? event.data.content.flatMap(block => block.type === 'text'
+        && block.text.includes('user-selected-activity-responsibility-history') ? [block.text] : []) : [],
+    ).length, { timeout: 10_000 }).toBe(1)
     await currentResponsibility.getByRole('status').filter({
-      hasText: 'Selected evidence was queued in this coordinator conversation. It does not authorize more work.',
-    }).waitFor({ state: 'visible' })
+      hasText: 'Selected evidence was queued as a coordinator prompt. This does not authorize more work.',
+    }).last().waitFor({ state: 'visible' })
     await page.setViewportSize(viewport)
     const coordinatorEventsAfterShare = await readPersistedEvents(scaffold, coordinatorSessionId)
     const sharedReportMessages = coordinatorEventsAfterShare.flatMap(event => event.type === 'user/message'
@@ -463,7 +479,7 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await responsibility.getByText(new RegExp(`source event ${statusCall.seq}`)).waitFor({ state: 'visible' })
     await reenteredReportShare.click()
     await responsibility.getByRole('status').filter({
-      hasText: 'Selected evidence was queued in this coordinator conversation. It does not authorize more work.',
+      hasText: 'Selected evidence was queued as a coordinator prompt. This does not authorize more work.',
     }).waitFor({ state: 'visible' })
     await page.setViewportSize({ width: 390, height: 844 })
     const recoveredStatus = responsibility.getByText('Blocked', { exact: true })
@@ -503,7 +519,7 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-history-reentry-narrow.png'), fullPage: true })
     await page.setViewportSize(viewport)
     await responsibility.getByRole('button', { name: 'Add this responsibility to this conversation' }).click()
-    await responsibility.getByRole('status').filter({ hasText: 'Selected evidence was queued in this coordinator conversation.' }).last()
+    await responsibility.getByRole('status').filter({ hasText: 'Selected evidence was queued as a coordinator prompt.' }).last()
       .waitFor({ state: 'visible' })
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-history-reentry.png'), fullPage: true })
     await expect.poll(async () => JSON.stringify(await readPersistedEvents(scaffold, freshCoordinatorSessionId)))
@@ -521,5 +537,5 @@ describe('web e2e: Activity cross-Session coordination', () => {
     ))
     expect(countDeliveryInputs(targetEventsAfterReentry[0] ?? [])).toBe(1)
     expect(countDeliveryInputs(targetEventsAfterReentry[1] ?? [])).toBe(0)
-  }, 90_000)
+  }, 120_000)
 })
