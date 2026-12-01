@@ -33,6 +33,7 @@ const roots: Context[] = []
 const coordinatorSessionId = SessionId('10000000-0000-4000-8000-000000000001')
 const targetSessionId = SessionId('20000000-0000-4000-8000-000000000002')
 const workspaceId = WorkspaceId('30000000-0000-4000-8000-000000000003')
+const coordinatorWorkspaceId = WorkspaceId('30000000-0000-4000-8000-000000000004')
 const repositoryPath = 'C:\\coordination-fixture'
 const proposalRequest: Omit<CreateActivityResponsibilityRequest, 'activityId' | 'requestId'> = {
   coordinatingSessionId: coordinatorSessionId,
@@ -242,6 +243,46 @@ it('denies unselected resources before Host inspection and rejects a non-owner e
   expect(promptRoute(ctx).prompts).toHaveLength(0)
 })
 
+it('declares the coordinator Workspace before reading its Session', async () => {
+  const ctx = await harness()
+  const activity = await ctx.homeActivities.create({
+    name: 'Protect coordinator access',
+    objective: 'Require access to the coordinator Workspace before reading its source Session.',
+    boundaries: { inScope: ['Save a scoped recommendation.'], outOfScope: ['Do not inspect an unauthorized coordinator.'] },
+  })
+  await ctx.homeActivityAssociations.linkWorkspace(activity.id, workspaceId)
+  await ctx.homeActivityAssociations.linkWorkspace(activity.id, coordinatorWorkspaceId)
+  await ctx.homeActivityAssociations.linkSession(activity.id, coordinatorSessionId)
+  await ctx.homeActivityAssociations.linkSession(activity.id, targetSessionId)
+
+  const action = 'homeActivityCoordination/propose'
+  const activityRole: RemoteAccessRole<'activity'> = { name: 'test:proposal-activity', resource: 'activity', actions: [action] }
+  const workspaceRole: RemoteAccessRole<'workspace'> = { name: 'test:proposal-workspace', resource: 'workspace', actions: [action] }
+  const sessionRole: RemoteAccessRole<'session'> = { name: 'test:proposal-session', resource: 'session', actions: [action] }
+  ctx.remoteAccess.registerPolicy('coord-test', {
+    bindings: principal => principal.id === guest.id ? [
+      { role: activityRole, resource: { kind: 'activity', id: activity.id } },
+      { role: workspaceRole, resource: { kind: 'workspace', id: workspaceId } },
+      { role: sessionRole, resource: { kind: 'session', id: coordinatorSessionId } },
+      { role: sessionRole, resource: { kind: 'session', id: targetSessionId } },
+    ] : [],
+  })
+
+  await expect(ctx.typertGateway.invoke({
+    peer: new Peer(ctx, { principal: guest }),
+    namespace: 'homeActivityCoordination',
+    method: 'propose',
+    args: { request: {
+      ...proposalRequest,
+      activityId: activity.id,
+      requestId: activityResponsibilityRequestId('00000000-0000-4000-8000-000000000603'),
+      coordinatingWorkspaceId: coordinatorWorkspaceId,
+    } },
+  })).rejects.toMatchObject({ code: 'remote-access/denied' })
+  expect(ctx.sessionQuery.observeSession).not.toHaveBeenCalled()
+  expect(ctx.homeActivityResponsibilities.list(activity.id)).toHaveLength(0)
+})
+
 it('resolves every selected Session resource before a non-owner discovery request is denied', async () => {
   const ctx = await harness()
   const activity = await ctx.homeActivities.create({
@@ -323,7 +364,20 @@ async function harness() {
     path: repositoryPath,
     createdAt: '2026-11-24T00:00:00.000Z',
     updatedAt: '2026-11-24T00:00:00.000Z',
-    sessionIds: [coordinatorSessionId, targetSessionId],
+    sessionIds: [targetSessionId],
+    setTitle: async () => {},
+    attachSession: async () => {},
+    insertSessionBefore: async () => {},
+    detachSession: async () => {},
+    status: async () => 'ok',
+  }
+  const coordinatorWorkspace: Workspace = {
+    id: coordinatorWorkspaceId,
+    title: 'Coordinator fixture',
+    path: 'C:\\coordination-coordinator-fixture',
+    createdAt: '2026-11-24T00:00:00.000Z',
+    updatedAt: '2026-11-24T00:00:00.000Z',
+    sessionIds: [coordinatorSessionId],
     setTitle: async () => {},
     attachSession: async () => {},
     insertSessionBefore: async () => {},
@@ -331,8 +385,8 @@ async function harness() {
     status: async () => 'ok',
   }
   ctx.provide('workspaceRegistry', {
-    get: (id: WorkspaceId) => id === workspaceId ? workspace : undefined,
-    list: () => [workspace],
+    get: (id: WorkspaceId) => id === workspaceId ? workspace : id === coordinatorWorkspaceId ? coordinatorWorkspace : undefined,
+    list: () => [workspace, coordinatorWorkspace],
   } as never)
   ctx.provide('sessionPersistence', {
     stat: async (id: SessionId) => id === coordinatorSessionId || id === targetSessionId

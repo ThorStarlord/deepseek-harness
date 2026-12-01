@@ -1863,8 +1863,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'histories in append order without exposing references the caller cannot read.',
       },
       {
-        signature: '@Remote({ resources: { activity: request => request.activityId, workspace: request => request.target.workspaceId, session: request => [request.coordinatingSessionId, request.target.sessionId], } }) async propose( request: ActivityCoordinationProposalRequest, signal: AbortSignal, ): Promise<ActivityResponsibilityProposedFact>',
-        description: 'Save an agent recommendation only when its source is an attributed assistant message in the coordinating Session. This operation records advisory intent; it does not confirm or send the task.',
+        signature: '@Remote({ resources: { activity: request => request.activityId, workspace: request => [request.coordinatingWorkspaceId, request.target.workspaceId], session: request => [request.coordinatingSessionId, request.target.sessionId], } }) async propose( request: ActivityCoordinationProposalRequest, signal: AbortSignal, ): Promise<ActivityResponsibilityProposedFact>',
+        description: 'Save an agent recommendation only when the caller may read its associated coordinator Workspace and source message. This operation records advisory intent; it does not confirm or send the task.',
         parameters: [{ name: 'request', description: 'bounded proposal, selected target, and exact source message identity.' }, { name: 'signal', description: 'cancellation for passive source and target reads.' }],
         returns: 'the append-only proposal fact and stable responsibility identity.',
       },
@@ -5932,7 +5932,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ActivityCoordinationProposalRequest',
-    declaration: 'export interface ActivityCoordinationProposalRequest extends ActivityResponsibilityProposal {\n    readonly activityId: ActivityId;\n    readonly requestId: ActivityResponsibilityRequestId;\n    readonly coordinatingSessionId: SessionId;\n    readonly sourceEventSeq: number;\n}',
+    declaration: 'export interface ActivityCoordinationProposalRequest extends ActivityResponsibilityProposal {\n    readonly activityId: ActivityId;\n    readonly requestId: ActivityResponsibilityRequestId;\n    readonly coordinatingSessionId: SessionId;\n    readonly coordinatingWorkspaceId: WorkspaceId;\n    readonly sourceEventSeq: number;\n}',
   },
   {
     name: 'ActivityCoordinationReconcileResult',

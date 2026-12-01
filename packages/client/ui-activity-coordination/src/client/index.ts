@@ -54,6 +54,14 @@ export function apply(ctx: ClientContext): void {
         workspaces: ctx.workspaces.list,
         coordinatorSession: () => ctx.sessions.binding(sessionId)?.session,
         coordinatorSessionId: sessionId,
+        coordinatorWorkspaceId: () => {
+          const cwd = ctx.sessions.list.getSnapshot().byId[sessionId]?.cwd
+          return cwd === undefined
+            ? undefined
+            : ctx.workspaces.list.getSnapshot().items.find(workspace =>
+              workspace.path === cwd && workspace.sessionIds.includes(sessionId),
+            )?.workspaceId
+        },
         responsibilityHistoryPreamble: translate('responsibility.history.reentryContext'),
         sourceMessage: messageId => sourceMessageFrom(ctx.sessions.binding(sessionId), messageId),
       })
