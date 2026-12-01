@@ -235,13 +235,13 @@ Authenticated Client API for Activity-scoped, passive Session discovery.
 @Remote({ resources: { activity: request => request.activityId } }) responsibilities(request: { readonly activityId: ActivityId }): ActivityCoordinationResponsibilityList
 
 /**
- * Save an agent recommendation only when its source is an attributed assistant message in the coordinating Session.
+ * Save an agent recommendation only when the caller may read its associated coordinator Workspace and source message.
  * This operation records advisory intent; it does not confirm or send the task.
  * @param request - bounded proposal, selected target, and exact source message identity.
  * @param signal - cancellation for passive source and target reads.
  * @returns the append-only proposal fact and stable responsibility identity.
  */
-@Remote({ resources: { activity: request => request.activityId, workspace: request => request.target.workspaceId, session: request => [request.coordinatingSessionId, request.target.sessionId], } }) async propose( request: ActivityCoordinationProposalRequest, signal: AbortSignal, ): Promise<ActivityResponsibilityProposedFact>
+@Remote({ resources: { activity: request => request.activityId, workspace: request => [request.coordinatingWorkspaceId, request.target.workspaceId], session: request => [request.coordinatingSessionId, request.target.sessionId], } }) async propose( request: ActivityCoordinationProposalRequest, signal: AbortSignal, ): Promise<ActivityResponsibilityProposedFact>
 
 /**
  * Recover append-only histories for an Activity without waking target Sessions.

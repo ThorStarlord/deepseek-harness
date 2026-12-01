@@ -65,6 +65,8 @@ export interface ActivityCoordinationProposalRequest extends ActivityResponsibil
   readonly activityId: ActivityId
   readonly requestId: ActivityResponsibilityRequestId
   readonly coordinatingSessionId: SessionId
+  /** Associated Workspace containing the coordinator; the Remote route checks it before reading the Session. */
+  readonly coordinatingWorkspaceId: WorkspaceId
   readonly sourceEventSeq: number
 }
 

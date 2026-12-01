@@ -124,6 +124,8 @@ export interface ActivityCoordinationSurfaceOptions {
   readonly coordinatorSession: () => Pick<SessionFace, 'beginSubmission' | 'prompt'> | undefined
   /** Stable identity of the coordinator Session. */
   readonly coordinatorSessionId: SessionId
+  /** Resolve the associated Workspace containing the coordinator from the current Client catalog. */
+  readonly coordinatorWorkspaceId: () => WorkspaceView['workspaceId'] | undefined
   /** Locale-owned safety framing added before selected historical responsibility records. */
   readonly responsibilityHistoryPreamble: string
   /** Resolve a model-authored assistant message already in the coordinator's loaded event window. */
@@ -345,7 +347,14 @@ export class ActivityCoordinationSurface {
     const source = current.sourceMessage
     if (activity === undefined || target === undefined || source === null) return
     const item = current.activities.find(entry => entry.activity.id === activity.id)
-    if (item === undefined || !item.associations.sessionIds.includes(this.options.coordinatorSessionId)) {
+    const coordinatorWorkspaceId = this.options.coordinatorWorkspaceId()
+    const coordinatorWorkspace = coordinatorWorkspaceId === undefined
+      ? undefined
+      : this.options.workspaces.getSnapshot().items.find(workspace => workspace.workspaceId === coordinatorWorkspaceId)
+    if (item === undefined || coordinatorWorkspaceId === undefined
+      || !item.associations.sessionIds.includes(this.options.coordinatorSessionId)
+      || !item.associations.workspaceIds.includes(coordinatorWorkspaceId)
+      || !coordinatorWorkspace?.sessionIds.includes(this.options.coordinatorSessionId)) {
       this.state.set({ ...current, failure: 'coordinator-unlinked' })
       return
     }
@@ -365,6 +374,7 @@ export class ActivityCoordinationSurface {
       activityId: activity.id,
       requestId,
       coordinatingSessionId: this.options.coordinatorSessionId,
+      coordinatingWorkspaceId: coordinatorWorkspaceId,
       sourceEventSeq: source.eventSeq,
     }
     this.state.set({ ...current, responsibilityPhase: 'saving', proposalRequestId: requestId, failure: null })
