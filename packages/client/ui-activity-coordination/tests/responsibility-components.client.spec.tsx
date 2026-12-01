@@ -198,7 +198,7 @@ describe('ActivityResponsibilityHistory', () => {
     expect(addToConversation).toHaveBeenCalledWith(histories[5]!.id)
   })
 
-  it('offers one explicit reconcile-and-ask action only for dispatched work', () => {
+  it('offers one explicit reconcile-and-add action only for dispatched work', () => {
     const dispatched = history('relay-action', [
       proposed(),
       fact('relay-attempt', 2, { kind: 'dispatch-attempted', promptRequestId: requestId('relay-prompt'), targetSessionId: sessionId, source: 'session-controller.prompt' }),
@@ -206,6 +206,7 @@ describe('ActivityResponsibilityHistory', () => {
     const relay = vi.fn(async () => undefined)
     const waiting = render(<History state={state({ histories: [dispatched] })} reconcileAndAddCompletedReport={relay} />)
     const action = waiting.getByRole('button', { name: en['responsibility.reconcileAndShare.button'] })
+    expect(en['responsibility.reconcileAndShare.button']).toBe('Refresh and add report to conversation')
     fireEvent.click(action)
     expect(relay).toHaveBeenCalledWith(dispatched.id)
     waiting.unmount()
@@ -214,6 +215,7 @@ describe('ActivityResponsibilityHistory', () => {
       state={state({ histories: [dispatched], reconciling: [dispatched.id] })}
       reconcileAndAddCompletedReport={relay}
     />)
+    expect(en['responsibility.reconcileAndShare.loading']).toBe('Refreshing target and adding report…')
     expect((loading.getByRole('button', { name: en['responsibility.reconcileAndShare.loading'] }) as HTMLButtonElement).disabled).toBe(true)
     loading.unmount()
 

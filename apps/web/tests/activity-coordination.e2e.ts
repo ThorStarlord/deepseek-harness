@@ -359,6 +359,20 @@ describe('web e2e: Activity cross-Session coordination', () => {
     })
     const currentResponsibility = responsibilityDialog.locator('details').filter({ hasText: savedTask })
     await currentResponsibility.locator('summary').click()
+    const reconcileAction = currentResponsibility.getByRole('button', {
+      name: 'Refresh and add report to conversation',
+    })
+    await reconcileAction.waitFor({ state: 'visible' })
+    await reconcileAction.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-reconcile-action.png'), fullPage: true })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await reconcileAction.scrollIntoViewIfNeeded()
+    const reconcileActionBounds = await reconcileAction.boundingBox()
+    if (reconcileActionBounds === null) throw new Error('The report recovery action is not visible at 390px.')
+    expect(reconcileActionBounds.x).toBeGreaterThanOrEqual(0)
+    expect(reconcileActionBounds.x + reconcileActionBounds.width).toBeLessThanOrEqual(390)
+    await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-reconcile-action-narrow.png'), fullPage: true })
+    await page.setViewportSize(viewport)
     await currentResponsibility.getByRole('status').filter({
       hasText: 'A new target report is available. Review it before adding it to the coordinator conversation.',
     }).waitFor({ timeout: 10_000 })
