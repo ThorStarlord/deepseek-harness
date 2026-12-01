@@ -988,8 +988,8 @@ describe('read-only multi-repository coordination', () => {
     const ignoredDirectory = join(f.alphaPath, 'private\\cache')
     await mkdir(ignoredDirectory)
     await writeFile(join(ignoredDirectory, 'payload.txt'), 'fixture-ignored-backslash-alias-secret')
-    await writeFile(join(f.alphaPath, '.gitignore'), String.raw`private\\cache/
-`)
+    const existingIgnoreRules = await readFile(join(f.alphaPath, '.gitignore'), 'utf8')
+    await writeFile(join(f.alphaPath, '.gitignore'), `${existingIgnoreRules}${String.raw`private\\cache/`}\n`)
     await symlink(ignoredDirectory, join(f.alphaPath, 'cache-alias'))
 
     f.parent.followup(createUserMessage({
@@ -999,22 +999,9 @@ describe('read-only multi-repository coordination', () => {
     await f.parent.whenIdle()
 
     const alphaWorker = [...f.childAgents.values()].find(child => f.ctx.workingDirectory.get(child.session) === f.alphaPath)
-    const alphaEvents = alphaWorker?.session.snapshotEvents() ?? []
-    const alphaAdapterRequests = f.adapter.requests.filter(request =>
-      String(request.sessionId) === String(alphaWorker?.session.id))
-    const assistantToolCallIds = alphaEvents.flatMap(event => event.type === 'assistant/message'
-      ? event.data.message.content.flatMap(block => block.type === 'tool-call' ? [String(block.id)] : [])
-      : [])
-    const toolResultIds = alphaEvents.flatMap(event => event.type === 'tool/result'
-      ? [String(event.data.message.toolCallId)]
-      : [])
-    const aliasResult = alphaEvents.find(event => event.type === 'tool/result'
+    const aliasResult = alphaWorker?.session.snapshotEvents().find(event => event.type === 'tool/result'
       && event.data.message.toolCallId === 'read-ignored-literal-backslash-alias')
-    expect(aliasResult, [
-      `alpha adapter request count: ${alphaAdapterRequests.length}`,
-      `alpha assistant tool-call IDs: ${assistantToolCallIds.join(', ') || '(none)'}`,
-      `alpha tool/result IDs: ${toolResultIds.join(', ') || '(none)'}`,
-    ].join('; ')).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
+    expect(aliasResult).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
     const workerRequests = f.adapter.requests.filter(request => request.sessionId !== f.parentId)
     expect(JSON.stringify(workerRequests)).not.toContain('fixture-ignored-backslash-alias-secret')
   }, 90_000)
