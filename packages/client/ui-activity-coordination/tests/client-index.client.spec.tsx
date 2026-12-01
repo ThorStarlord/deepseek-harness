@@ -186,6 +186,7 @@ describe('Activity coordination plugin entrypoints', () => {
     await commandDialog.confirmAndDispatch()
     const responsibilityId = brandString<ActivityResponsibilityId>('missing-responsibility')
     await commandDialog.reconcileResponsibility(responsibilityId)
+    await commandDialog.reconcileAndAddCompletedReport(responsibilityId)
     await commandDialog.addResponsibilityToConversation(responsibilityId)
     commandDialog.dismiss()
     await fiber.dispose()
@@ -235,5 +236,6 @@ function isCoordinationInjected(value: unknown): value is ActivityCoordinationIn
     && 'proposeResponsibility' in value && typeof value.proposeResponsibility === 'function'
     && 'confirmAndDispatch' in value && typeof value.confirmAndDispatch === 'function'
     && 'reconcileResponsibility' in value && typeof value.reconcileResponsibility === 'function'
+    && 'reconcileAndAddCompletedReport' in value && typeof value.reconcileAndAddCompletedReport === 'function'
     && 'addResponsibilityToConversation' in value && typeof value.addResponsibilityToConversation === 'function'
 }

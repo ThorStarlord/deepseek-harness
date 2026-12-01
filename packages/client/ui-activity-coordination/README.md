@@ -124,6 +124,10 @@ The current package coordinates selected DSH-native root Sessions; it does not p
 - Target admission confirms prompt delivery only. Execution, independent verification, and user acceptance remain separate facts.
 - The confirmation step does not check whether the target is currently available. A busy target may refuse the prompt; that outcome is reported separately.
 
+### Completed target report
+
+The **Refresh and ask coordinator to review report** action performs one explicit passive target reconciliation, then re-reads the responsibility through the authenticated Remote. If the exact completed target report is still present, the action queues the saved responsibility record, including its source-attributed report summary (capped at 4,000 Unicode code points), as a user prompt in the coordinator Session. Clicking the action can start a coordinator turn and invoke its configured provider; report availability alone never starts that turn. The target Session is not woken or resumed, and the action does not retry target delivery or authorize more work. Waiting or missing-report states queue nothing. The summary is authored by the target Session and remains self-reported and unverified until separate verification or user acceptance is recorded.
+
 <a id="dev-note"></a>
 ### Dev Note
 

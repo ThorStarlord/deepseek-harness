@@ -21,6 +21,8 @@ kind: "package-reference"
 - [已知限制与后续工作](#known-limitations-and-deferred-work)
 - [开发说明](#dev-note)
 
+- [Superagent V0 操作交接](#superagent-v0-operational-handoff)
+
 -----
 
 <a id="use-this-package"></a>
@@ -57,6 +59,17 @@ Web 和 SDK 配置会将此服务、关联与备注服务、JSON StorageDomain �
 可选的 Host `@deepseek-ai/dsh-home-activity/coordination` 服务提供经过身份验证的 Client 路由，用于有界发现和责任监督。提案请求会标明包含协调 Session 的 Activity 关联 Workspace，因此 Gateway 会在 Host 读取源 Session 前检查访问权限；随后 Host 会检查 Workspace 成员关系及 Session 的仓库路径。其他读取和分发会重新检查 Activity 关联、根 Session 身份、匹配的仓库路径及当前访问权限。只有调用者有权读取来源协调 Session、目标 Session 和 Workspace 时，服务才会返回责任历史；Activity 关联本身不会授予访问权。发现过程是被动的。责任记录本身不会授权访问；只有经过身份验证的所有者确认，才能通过目标 Session 原生 prompt 路由分发已保存的提议。用户交互及其证据限制请参阅[协调 UI](../../client/ui-activity-coordination/README.zh.md)。
 
 启用委派的组合还需挂载 `@deepseek-ai/dsh-home-activity/delegations`、`@deepseek-ai/dsh-subagent` 和命令支持的提供方。Web 配置包含 `spawn`；启用可选的原生 Codex 或 Claude Code 提供方后，也可选择 `codex` 或 `claude-code`。
+
+<a id="superagent-v0-operational-handoff"></a>
+## Superagent V0 操作交接
+
+使用仓库根目录支持的 pnpm run dev:web 启动 Web 应用，并从一个 root 协调 Session 打开 /coordinate。此命令是通用支持的启动方式，并非历史演示所用 profile 的已核实名称。当前文档未记录该演示的具体 profile、运行时 overlay、DSH home 或 credential-source 路径；请复用本机已配置的合法 DSH provider，不要复制、输出或写入 credential 值。
+
+准备 Activity 时，使用 /activity open <activity-id> 查看目标，使用 /activity workspaces 和 /activity sessions 检查注册资源，再将所选 Workspace 和已存在的 root Session 分别关联到 Activity。确认 Session 属于所选 Workspace。关联只提供协调上下文，不授予读取或执行权限；协调 Remote 会重新验证用户访问、Activity、Workspace 与 Session 身份。
+
+在协调 Session 中明确说明它要协调这些已存在的 root Sessions，不要自行检查目标仓库或生成替代 child agents。通过 /coordinate 发现已选 Session，检查任务建议后再使用认证确认操作；随后显式刷新目标并将可恢复的完成报告加入协调对话。没有完成报告时不会添加内容。目标报告是有来源的自报摘要，上限 4,000 个 Unicode 码点；它不证明独立验证或用户接受。
+
+早期已记录的 PR #59/#61 证据包括真实模型的多仓库 pilot 和独立的 clean-build 单目标 round trip；两者的来源修订不同，不构成最终 clean build 上重新完成三目标 pilot 的证据。使用前请查看 PR 中记录的确切修订和证据；不要把候选运行描述为 canonical integration。
 
 -----
 
