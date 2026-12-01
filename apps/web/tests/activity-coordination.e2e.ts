@@ -389,7 +389,7 @@ describe('web e2e: Activity cross-Session coordination', () => {
       hasText: 'A new target report is available. Review it before adding it to the coordinator conversation.',
     }).waitFor({ timeout: 10_000 })
     await currentResponsibility.getByRole('button', {
-      name: 'Add this target report to this conversation',
+      name: 'Ask coordinator to review this target report',
     }).waitFor({ state: 'visible' })
     await currentResponsibility.getByText(statusArguments.summary, { exact: true }).waitFor({ state: 'visible' })
     await page.setViewportSize(viewport)
@@ -399,7 +399,7 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await page.screenshot({ path: join(SCREENSHOT_DIR, 'activity-coordination-report-notice.png'), fullPage: true })
     await page.setViewportSize({ width: 390, height: 844 })
     const reportShare = currentResponsibility.getByRole('button', {
-      name: 'Add this target report to this conversation',
+      name: 'Ask coordinator to review this target report',
     })
     await reportShare.scrollIntoViewIfNeeded()
     const narrowReportNotice = await responsibilityDialog.evaluate(dialog => ({
@@ -452,7 +452,7 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await responsibility.getByText('Prompt admission recorded', { exact: true }).waitFor({ state: 'visible' })
     await responsibility.getByText('Target progress reports', { exact: true }).waitFor({ state: 'visible' })
     const reenteredReportShare = responsibility.getByRole('button', {
-      name: 'Add this target report to this conversation',
+      name: 'Ask coordinator to review this target report',
     })
     await reenteredReportShare.waitFor({ state: 'visible' })
     expect(await responsibility.getByRole('status').filter({
