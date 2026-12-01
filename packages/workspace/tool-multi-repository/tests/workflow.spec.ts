@@ -999,9 +999,22 @@ describe('read-only multi-repository coordination', () => {
     await f.parent.whenIdle()
 
     const alphaWorker = [...f.childAgents.values()].find(child => f.ctx.workingDirectory.get(child.session) === f.alphaPath)
-    const aliasResult = alphaWorker?.session.snapshotEvents().find(event => event.type === 'tool/result'
+    const alphaEvents = alphaWorker?.session.snapshotEvents() ?? []
+    const alphaAdapterRequests = f.adapter.requests.filter(request =>
+      String(request.sessionId) === String(alphaWorker?.session.id))
+    const assistantToolCallIds = alphaEvents.flatMap(event => event.type === 'assistant/message'
+      ? event.data.message.content.flatMap(block => block.type === 'tool-call' ? [String(block.id)] : [])
+      : [])
+    const toolResultIds = alphaEvents.flatMap(event => event.type === 'tool/result'
+      ? [String(event.data.message.toolCallId)]
+      : [])
+    const aliasResult = alphaEvents.find(event => event.type === 'tool/result'
       && event.data.message.toolCallId === 'read-ignored-literal-backslash-alias')
-    expect(aliasResult).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
+    expect(aliasResult, [
+      `alpha adapter request count: ${alphaAdapterRequests.length}`,
+      `alpha assistant tool-call IDs: ${assistantToolCallIds.join(', ') || '(none)'}`,
+      `alpha tool/result IDs: ${toolResultIds.join(', ') || '(none)'}`,
+    ].join('; ')).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
     const workerRequests = f.adapter.requests.filter(request => request.sessionId !== f.parentId)
     expect(JSON.stringify(workerRequests)).not.toContain('fixture-ignored-backslash-alias-secret')
   }, 90_000)
