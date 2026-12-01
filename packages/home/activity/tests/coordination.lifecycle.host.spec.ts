@@ -278,7 +278,7 @@ it('accepts only a model-authored source event and rejects invalid coordinating 
 })
 
 it('rechecks Activity, Workspace, Session, source availability, and cancellation before proposal reads', async () => {
-  const { ctx, activity, fixtures, workspaces, workspaceSessionIds } = await harness([coordinatorFixture, targetFixture])
+  const { ctx, activity, fixtures, workspaces, workspaceSessionIds, observeSession } = await harness([coordinatorFixture, targetFixture])
   await link(ctx, activity.id, [coordinatorFixture, targetFixture])
   const valid = proposalRequest(activity.id)
   await expect(invoke(ctx, 'propose', { ...valid, activityId: ActivityId('90000000-0000-4000-8000-000000000009') }))
@@ -290,6 +290,18 @@ it('rechecks Activity, Workspace, Session, source availability, and cancellation
   await expect(invoke(ctx, 'propose', valid))
     .rejects.toMatchObject({ code: 'activity-coordination/context-invalid', details: { reason: 'workspace-unavailable' } })
   workspaces.set(FIXTURE_WORKSPACE, workspace)
+
+  const unlinkedWorkspaceId = WorkspaceId('30000000-0000-4000-8000-000000000009')
+  workspaces.set(unlinkedWorkspaceId, {
+    ...workspace,
+    id: unlinkedWorkspaceId,
+    title: 'Unlinked coordinator fixture',
+    sessionIds: [COORDINATOR_SESSION],
+  })
+  observeSession.mockClear()
+  await expect(invoke(ctx, 'propose', { ...valid, coordinatingWorkspaceId: unlinkedWorkspaceId }))
+    .rejects.toMatchObject({ code: 'activity-coordination/context-invalid', details: { reason: 'coordinator-session-unavailable' } })
+  expect(observeSession).not.toHaveBeenCalledWith(COORDINATOR_SESSION, expect.anything())
 
   const memberIds = workspaceSessionIds.get(FIXTURE_WORKSPACE)
   if (memberIds === undefined) throw new Error('Workspace membership fixture is missing.')
@@ -1014,6 +1026,7 @@ function proposalRequest(activityId: ReturnType<typeof ActivityId>): ActivityCoo
     activityId,
     requestId: activityResponsibilityRequestId(requestId()),
     coordinatingSessionId: COORDINATOR_SESSION,
+    coordinatingWorkspaceId: FIXTURE_WORKSPACE,
     sourceEventSeq: 12,
     target: { workspaceId: FIXTURE_WORKSPACE, sessionId: TARGET_SESSION },
     task: 'Perform the selected parser task.',

@@ -211,7 +211,7 @@ export class ActivityCoordinationService extends TypertRemoteService {
   }
 
   /**
-   * Save an agent recommendation only when its source is an attributed assistant message in the coordinating Session.
+   * Save an agent recommendation only when the caller may read its associated coordinator Workspace and source message.
    * This operation records advisory intent; it does not confirm or send the task.
    * @param request - bounded proposal, selected target, and exact source message identity.
    * @param signal - cancellation for passive source and target reads.
@@ -219,7 +219,7 @@ export class ActivityCoordinationService extends TypertRemoteService {
    */
   @Remote({ resources: {
     activity: request => request.activityId,
-    workspace: request => request.target.workspaceId,
+    workspace: request => [request.coordinatingWorkspaceId, request.target.workspaceId],
     session: request => [request.coordinatingSessionId, request.target.sessionId],
   } })
   async propose(
@@ -231,7 +231,14 @@ export class ActivityCoordinationService extends TypertRemoteService {
       throw selectionInvalid('The coordinating Session and target Session must be different root Sessions.')
     }
     const associations = this.ctx.homeActivityAssociations.get(request.activityId)
-    if (!associations.sessionIds.includes(request.coordinatingSessionId)) {
+    if (!associations.sessionIds.includes(request.coordinatingSessionId)
+      || !associations.workspaceIds.includes(request.coordinatingWorkspaceId)) {
+      throw coordinatorInvalid(request.activityId, request.coordinatingSessionId)
+    }
+    const coordinatorWorkspace = this.ctx.workspaceRegistry.get(request.coordinatingWorkspaceId)
+    if (coordinatorWorkspace === undefined
+      || !coordinatorWorkspace.sessionIds.includes(request.coordinatingSessionId)
+      || !this.ctx.remoteAccess.allows({ kind: 'workspace', id: coordinatorWorkspace.id })) {
       throw coordinatorInvalid(request.activityId, request.coordinatingSessionId)
     }
     const source = await this.ctx.sessionQuery.observeSession(request.coordinatingSessionId, {
@@ -239,29 +246,29 @@ export class ActivityCoordinationService extends TypertRemoteService {
       projectionMode: 'none',
     })
     using ownedSource = source
-    if (ownedSource.header.id !== request.coordinatingSessionId || ownedSource.header.origin === 'subagent') {
-      throw coordinatorInvalid(request.activityId, request.coordinatingSessionId)
-    }
-    const coordinatorWorkspace = associations.workspaceIds
-      .map(workspaceId => this.ctx.workspaceRegistry.get(workspaceId))
-      .find(workspace => workspace !== undefined
-        && workspace.sessionIds.includes(request.coordinatingSessionId)
-        && workspace.path === ownedSource.header.cwd
-        && this.ctx.remoteAccess.allows({ kind: 'workspace', id: workspace.id }))
-    if (coordinatorWorkspace === undefined) {
+    if (ownedSource.header.id !== request.coordinatingSessionId || ownedSource.header.origin === 'subagent'
+      || ownedSource.header.cwd !== coordinatorWorkspace.path) {
       throw coordinatorInvalid(request.activityId, request.coordinatingSessionId)
     }
     const sourceEvent = ownedSource.events.find(event => event.seq === request.sourceEventSeq)
     if (sourceEvent?.type !== 'assistant/message' || sourceEvent.data.message.source.kind !== 'model') {
       throw proposalInvalid(request.activityId, request.coordinatingSessionId)
     }
-    const { activityId, requestId, coordinatingSessionId, sourceEventSeq, ...proposal } = request
+    const proposal: ActivityResponsibilityProposal = {
+      target: request.target,
+      task: request.task,
+      inScope: request.inScope,
+      outOfScope: request.outOfScope,
+      expectedOutcome: request.expectedOutcome,
+      prerequisites: request.prerequisites,
+      conflictingWork: request.conflictingWork,
+    }
     return await this.ctx.homeActivityResponsibilities.createProposal({
       ...proposal,
-      activityId,
-      requestId: activityResponsibilityRequestId(requestId),
-      coordinatingSessionId,
-      sourceEventSeq,
+      activityId: request.activityId,
+      requestId: activityResponsibilityRequestId(request.requestId),
+      coordinatingSessionId: request.coordinatingSessionId,
+      sourceEventSeq: request.sourceEventSeq,
     })
   }
 
