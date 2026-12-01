@@ -1001,7 +1001,7 @@ describe('read-only multi-repository coordination', () => {
     const alphaWorker = [...f.childAgents.values()].find(child => f.ctx.workingDirectory.get(child.session) === f.alphaPath)
     const aliasResult = alphaWorker?.session.snapshotEvents().find(event => event.type === 'tool/result'
       && event.data.message.toolCallId === 'read-ignored-literal-backslash-alias')
-    expect(aliasResult).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
+    expect(aliasResult, JSON.stringify(aliasResult)).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
     const workerRequests = f.adapter.requests.filter(request => request.sessionId !== f.parentId)
     expect(JSON.stringify(workerRequests)).not.toContain('fixture-ignored-backslash-alias-secret')
   }, 90_000)
