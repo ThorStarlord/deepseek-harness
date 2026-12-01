@@ -697,7 +697,7 @@ function positiveLineNumber(value: number | undefined, fallback: number, name: s
 }
 
 function normalizeGitPath(path: string): string {
-  return path.replaceAll('\\', '/').replace(/^\.\//u, '')
+  return path.split(sep).join('/').replace(/^\.\//u, '')
 }
 
 async function readRootInstructions(

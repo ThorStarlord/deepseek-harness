@@ -59,6 +59,7 @@ interface WorkflowOptions {
   readonly attemptForbiddenTools?: boolean
   readonly credentialPathProbes?: boolean
   readonly ignoredAliasProbe?: boolean
+  readonly ignoredLiteralBackslashAliasProbe?: boolean
   readonly changeAlphaDuringRead?: boolean
   readonly removeAlphaGitDuringRead?: boolean
   readonly noAlphaRootInstructions?: boolean
@@ -275,6 +276,9 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
         ] : [],
         ...options.ignoredAliasProbe === true && repo === 'alpha' ? [
           { id: 'read-ignored-alias', name: 'repository_read_file', args: { path: 'cache-alias/payload.txt' } },
+        ] : [],
+        ...options.ignoredLiteralBackslashAliasProbe === true && repo === 'alpha' ? [
+          { id: 'read-ignored-literal-backslash-alias', name: 'repository_read_file', args: { path: 'cache-alias/payload.txt' } },
         ] : [],
       ])
     }
@@ -977,6 +981,29 @@ describe('read-only multi-repository coordination', () => {
     expect(aliasResult).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
     const workerRequests = f.adapter.requests.filter(request => request.sessionId !== f.parentId)
     expect(JSON.stringify(workerRequests)).not.toContain('fixture-ignored-alias-secret')
+  }, 90_000)
+
+  it.skipIf(process.platform === 'win32')('denies an ignored POSIX target with a literal backslash through an unignored symlink', async () => {
+    const f = await setup({ ignoredLiteralBackslashAliasProbe: true })
+    const ignoredDirectory = join(f.alphaPath, 'private\\cache')
+    await mkdir(ignoredDirectory)
+    await writeFile(join(ignoredDirectory, 'payload.txt'), 'fixture-ignored-backslash-alias-secret')
+    await writeFile(join(f.alphaPath, '.gitignore'), String.raw`private\\cache/
+`)
+    await symlink(ignoredDirectory, join(f.alphaPath, 'cache-alias'))
+
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Inspect the selected repositories and report whether ignored content can be read through an alias.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    const alphaWorker = [...f.childAgents.values()].find(child => f.ctx.workingDirectory.get(child.session) === f.alphaPath)
+    const aliasResult = alphaWorker?.session.snapshotEvents().find(event => event.type === 'tool/result'
+      && event.data.message.toolCallId === 'read-ignored-literal-backslash-alias')
+    expect(aliasResult).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
+    const workerRequests = f.adapter.requests.filter(request => request.sessionId !== f.parentId)
+    expect(JSON.stringify(workerRequests)).not.toContain('fixture-ignored-backslash-alias-secret')
   }, 90_000)
 
   it('returns an independent repository error without attributing it to the successful worker', async () => {
