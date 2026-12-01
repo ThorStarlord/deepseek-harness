@@ -511,7 +511,21 @@ describe('Activity coordination discovery', () => {
     await harness.subject.proposeResponsibility()
 
     expect(harness.remote.propose).not.toHaveBeenCalled()
-    expect(harness.subject.state.getSnapshot()).toMatchObject({ responsibilityPhase: 'draft', failure: 'coordinator-unlinked' })
+    expect(harness.subject.state.getSnapshot()).toMatchObject({ responsibilityPhase: 'draft', failure: 'coordinator-workspace' })
+  })
+
+  it('does not save a proposal when the coordinator Workspace is not linked to the Activity', async () => {
+    const workspaceUnlinked = {
+      ...catalogItem,
+      associations: { ...catalogItem.associations, workspaceIds: [workspaceB.workspaceId] },
+    }
+    const harness = surface({ activities: [workspaceUnlinked] })
+    await openCompleteDraft(harness)
+
+    await harness.subject.proposeResponsibility()
+
+    expect(harness.remote.propose).not.toHaveBeenCalled()
+    expect(harness.subject.state.getSnapshot()).toMatchObject({ responsibilityPhase: 'draft', failure: 'coordinator-workspace' })
   })
 
   it('keeps proposal-save failures editable and reuses the request identity on retry', async () => {
