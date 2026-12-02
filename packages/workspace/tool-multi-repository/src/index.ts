@@ -10,7 +10,6 @@ import type { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
 import {
   collectSubprocessResult, readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported,
-  readOnlyGitPathspec,
 } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
@@ -927,8 +926,9 @@ async function isIgnoredPath(
   path: string,
   signal: AbortSignal,
 ): Promise<boolean> {
+  // check-ignore evaluates its parsed match as a path, so preserve literal pathname bytes.
   const result = await runGit(ctx, root,
-    ['check-ignore', '--no-index', '-q', '--', readOnlyGitPathspec(path)], signal, { acceptedExitCodes: [0, 1] })
+    ['check-ignore', '--no-index', '-q', '--', `:(top)${path}`], signal, { acceptedExitCodes: [0, 1] })
   return result.exitCode === 0
 }
 
