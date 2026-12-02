@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed, vi } from 'vitest'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentResult } from '@deepseek-ai/dsh-subagent'
 import {
   captureStableAria, compareOrRefreshGolden, launchWebScaffold, watchConsole,
@@ -26,6 +27,10 @@ const REPORTED_SCREENSHOT = join(SCREENSHOT_DIR, 'home-activity-artifacts.png')
 const MODE = webSnapshotMode()
 const PROMPT = 'Reply with the single word LIGHTHOUSE and stop.'
 const execFileAsync = promisify(execFile)
+const ACTIVE_SHELL_MODULE = process.platform === 'win32'
+  ? '@deepseek-ai/dsh-tool-pwsh'
+  : '@deepseek-ai/dsh-tool-bash'
+const ACTIVE_SHELL_MODULE_TOKEN = '{{active-shell-module}}'
 
 async function createLocalRepository(
   root: string,
@@ -139,9 +144,10 @@ describe('web e2e: Home Activity artifact pointers', () => {
     )
     expect(firstRepository.root).not.toBe(secondRepository.root)
     expect(secondRepository.revision).toMatch(/^[0-9a-f]{40}$/u)
-    const { sessionId: secondParentSessionId } = await hostRpc<{ sessionId: string }>(
+    const { sessionId: rawSecondParentSessionId } = await hostRpc<{ sessionId: string }>(
       scaffold, 'session/create', { request: { workspaceId: secondWorkspace.workspaceId } },
     )
+    const secondParentSessionId = SessionId(rawSecondParentSessionId)
     const secondSessionSnapshot = await scaffold.ctx.sessionPersistence.stat(secondParentSessionId)
     expect(secondSessionSnapshot?.header.cwd).toBe(secondWorkspaceRecord.path)
     expect(firstWorkspace.id).not.toBe(secondWorkspace.workspaceId)
@@ -199,7 +205,7 @@ describe('web e2e: Home Activity artifact pointers', () => {
 
     const admissionText = await page.getByText(/Delegation admitted: provider spawn/u).last().textContent() ?? ''
     expect(admissionText).toContain(`Child Session: ${firstChildSessionId}`)
-    expect(admissionText).toContain('Its provider report is pending; opening the Activity shows user disposition separately.')
+    expect(admissionText).toContain('The child Session is a separate one-shot DSH activation. Its result is not yet available, verified, or accepted.')
     await submit(`/activity open ${activity.id}`, /Activity: Release readiness/u)
     await page.getByRole('button', { name: /Activity: Release readiness/u }).last().click()
     await page.getByText(/Provider report: not recorded/u).last().waitFor({ timeout: 10_000 })
@@ -210,11 +216,13 @@ describe('web e2e: Home Activity artifact pointers', () => {
       [secondParentSessionId, '{{parent-session-id-2}}'],
       [firstChildSessionId, '{{child-session-id}}'],
       [activity.createdAt, '{{activity-created-at}}'],
+      [ACTIVE_SHELL_MODULE, ACTIVE_SHELL_MODULE_TOKEN],
     ] as const
     const pendingSnapshot = await captureStableAria(
       page, '[class*="centerCol"]', scaffold.workspaceCwd, { replacements: [...replacements, ...pathReplacements] },
     )
     await compareOrRefreshGolden(PENDING_EXPECTED, pendingSnapshot, MODE)
+    expect(pendingSnapshot).toContain(ACTIVE_SHELL_MODULE_TOKEN)
     expect(pendingSnapshot).toContain('Delegation state: admitted.')
     expect(pendingSnapshot).toContain('Provider report: not recorded; opening the Activity does not wait for the child Session.')
     await mkdir(SCREENSHOT_DIR, { recursive: true })
@@ -309,6 +317,7 @@ describe('web e2e: Home Activity artifact pointers', () => {
       page, '[class*="centerCol"]', scaffold.workspaceCwd, { replacements: reportReplacements },
     )
     await compareOrRefreshGolden(REPORTED_EXPECTED, reportedSnapshot, MODE)
+    expect(reportedSnapshot).toContain(ACTIVE_SHELL_MODULE_TOKEN)
     expect(reportedSnapshot).toContain('Delegation state: reported.')
     expect(reportedSnapshot).toContain('Provider report: received; DSH has not independently verified it.')
     expect(reportedSnapshot).toContain('Provider-reported output: The checklist contains two unverified migration steps.')

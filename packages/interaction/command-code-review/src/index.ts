@@ -11,7 +11,11 @@ import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SubagentRunId } from '@deepseek-ai/dsh-subagent'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { assertReadOnlyGitCommand, gitNullDevice } from './git-command.ts'
+import { assertReadOnlyGitCommand } from './git-command.ts'
+import {
+  collectSubprocessResult, readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported,
+  readOnlyGitPathspec,
+} from '@deepseek-ai/dsh-subprocess'
 import { sameRepositoryPath } from './repository-path.ts'
 import {
   digestSnapshot,
@@ -29,7 +33,6 @@ import type { CapturedRepository, RepositorySnapshot } from './render.ts'
 import type {} from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-subagent'
-import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type {} from '@deepseek-ai/dsh-agent-loop'
 
@@ -384,7 +387,7 @@ async function readInstructions(
   for (const directory of [...directories].sort()) {
     for (const name of REVIEW_INSTRUCTIONS) {
       const relativePath = directory === '.' ? name : `${directory.split(sep).join('/')}/${name}`
-      const ignored = await runGit(ctx, root, ['check-ignore', '--no-index', '-q', '--', relativePath], maxOutputBytes, signal, [0, 1])
+      const ignored = await runGit(ctx, root, ['check-ignore', '--no-index', '-q', '--', readOnlyGitPathspec(relativePath)], maxOutputBytes, signal, [0, 1])
       if (ignored.exitCode === 0) continue
       const lexical = await ctx.fs.lstat(relativePath, { cwd: root }, signal)
       if (lexical?.type !== 'file') continue
@@ -431,9 +434,11 @@ async function runGit(
   acceptedExitCodes: readonly number[] = [0],
 ): Promise<GitResult> {
   assertReadOnlyGitCommand(args)
+  const filterDrivers = isWorkingTreeComparison(args)
+    ? await readRepositoryFilterDrivers(ctx, cwd, maxOutputBytes, signal)
+    : []
   const confinedPolicy: SandboxPolicy = { mode: 'read-only', workspaceRoot: cwd }
   const confined = await ctx.sandbox.confine(['git', ...args], confinedPolicy, signal)
-  const device = gitNullDevice(process.platform)
   const argv = confined.enforcement === 'full' ? confined.argv : ['git', ...args]
   const handle = ctx.subprocess.spawn({
     argv,
@@ -445,31 +450,9 @@ async function runGit(
     },
     graceMs: 5_000,
     signal,
-    env: {
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: device,
-      GIT_CONFIG_COUNT: '2',
-      GIT_CONFIG_KEY_0: 'core.fsmonitor',
-      GIT_CONFIG_VALUE_0: 'false',
-      GIT_CONFIG_KEY_1: 'core.hooksPath',
-      GIT_CONFIG_VALUE_1: device,
-      GIT_OPTIONAL_LOCKS: '0',
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_PAGER: device,
-      GIT_DIR: undefined,
-      GIT_WORK_TREE: undefined,
-      GIT_INDEX_FILE: undefined,
-      GIT_COMMON_DIR: undefined,
-      GIT_PREFIX: undefined,
-      GIT_OBJECT_DIRECTORY: undefined,
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
-      GIT_NO_REPLACE_OBJECTS: '1',
-    },
+    env: readOnlyGitEnvironment(process.platform, filterDrivers),
   })
-  const outcome = await handle.done
-  await handle.waitForExit(signal)
-  const stdout = handle.collected.stdout?.readFrom(0)
-  const stderr = handle.collected.stderr?.readFrom(0)
+  const { outcome, stdout, stderr } = await collectSubprocessResult(handle, signal)
   if (stdout?.lossy === true || stderr?.lossy === true) {
     throw new CodeReviewError('Git review output exceeded the configured capture limit.', 'REVIEW_GIT_OUTPUT_TOO_LARGE')
   }
@@ -477,6 +460,27 @@ async function runGit(
     throw new CodeReviewError(`Git could not read the current repository state: ${stderr?.text.trim() || args.join(' ')}`, 'REVIEW_GIT_FAILED')
   }
   return { stdout: stdout?.text ?? '', exitCode: outcome.exitCode }
+}
+
+async function readRepositoryFilterDrivers(
+  ctx: ReviewInvocationContext,
+  cwd: string,
+  maxOutputBytes: number,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const version = await runGit(ctx, cwd, ['version'], maxOutputBytes, signal)
+  if (!readOnlyGitConfigCountSupported(version.stdout)) {
+    throw new CodeReviewError('Read-only Git review requires Git 2.31 or newer to apply required configuration overrides.', 'REVIEW_GIT_FILTER_CONFIG_UNSUPPORTED')
+  }
+  const result = await runGit(ctx, cwd,
+    ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], maxOutputBytes, signal, [0, 1])
+  const drivers = readOnlyGitFilterDrivers(result.stdout)
+  return drivers
+}
+
+function isWorkingTreeComparison(args: readonly string[]): boolean {
+  const verb = args.find(argument => argument !== '--' && !argument.startsWith('-'))
+  return verb === 'diff' || verb === 'status'
 }
 
 function assertConfiguration(config: Config): void {

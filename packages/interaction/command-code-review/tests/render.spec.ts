@@ -71,12 +71,20 @@ describe('review evidence rendering', () => {
   it('keeps Git path parsing, secret-name filtering, and text output explicit', () => {
     expect(splitNul('src/a.ts\0\0src/b.ts\0')).toEqual(['src/a.ts', 'src/b.ts'])
     expect(splitNul('')).toEqual([])
-    for (const path of ['.env', 'config/.env.local', 'signing.pem', 'client.key', 'archive.p12', 'archive.pfx', 'credentials.json', 'secrets', 'id_rsa', 'id_ed25519_old']) {
+    for (const path of [
+      '.env', 'config/.env.local', 'signing.pem', 'client.key', 'archive.p12', 'archive.pfx',
+      'credentials.json', '.credentials.yaml', 'credential', 'secrets', '.secrets.json', '.secret',
+      '.git-credentials', '.netrc', '.npmrc', '.pypirc', '.docker/config.json',
+      'id_rsa', 'id_ed25519_old', 'id_ecdsa', 'id_dsa',
+    ]) {
       expect(isSensitivePath(path), path).toBe(true)
     }
+    expect(isSensitivePath('config.json')).toBe(false)
+    expect(isSensitivePath('src/config.json')).toBe(false)
     expect(isSensitivePath('src/core.ts')).toBe(false)
     expect(isGitMetadataPath('.git/config')).toBe(true)
-    expect(isGitMetadataPath('src/.git/config')).toBe(false)
+    expect(isGitMetadataPath('src/.git/config')).toBe(true)
+    expect(isGitMetadataPath('src\\.GIT\\config')).toBe(true)
     expect(outputText([
       { type: 'reasoning', text: 'hidden analysis' },
       { type: 'text', text: ' finding ' },

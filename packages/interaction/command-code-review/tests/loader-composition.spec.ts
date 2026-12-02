@@ -1,20 +1,29 @@
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { runLoaderSmoke } from '@deepseek-ai/dsh-loader-smoke'
+import { sameRepositoryPath } from '../src/repository-path.ts'
 
 const processTimeoutMs = 120_000
 const binScript = fileURLToPath(new URL('./fixtures/loader/driver.ts', import.meta.url))
 const configPath = fileURLToPath(new URL('./fixtures/loader/code-review.patch.yml', import.meta.url))
 const tsconfigPath = fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url))
+const temporaryCwds: string[] = []
+
+afterEach(async () => {
+  await Promise.all(temporaryCwds.splice(0).map(cwd => rm(cwd, { recursive: true, force: true })))
+})
 
 describe('read-only code review production composition', () => {
   it('reviews live Git state through AgentLoop, loads project and user Skills, and preserves the repository', async () => {
+    const cwd = await mkdtemp(join(tmpdir(), 'dsh-code-review-loader-'))
+    temporaryCwds.push(cwd)
     let repositoryRoot = ''
     const { stdout, stderr } = await runLoaderSmoke({
       label: 'code-review-read-only',
-      tempDirPrefix: 'dsh-code-review-loader-',
+      cwd,
       binScript,
       libBinScript: binScript,
       configPath,
@@ -66,7 +75,7 @@ describe('read-only code review production composition', () => {
     expect(result.parentOutput).toContain('Repository:')
     expect(result.parentOutput).toContain('Committed HEAD:')
     expect(result.parentOutput).toContain('Working tree changed during review: yes')
-    expect(result.repository?.root).toBe(repositoryRoot)
+    await expectSameRepositoryPath(result.repository?.root, repositoryRoot)
     expect(result.repository?.branch).toBe('review-priority-two')
     expect(result.repository?.head).toMatch(/^[a-f0-9]{40}$/u)
     expect(result.repository?.changedDuringReview).toBe(true)
@@ -77,7 +86,7 @@ describe('read-only code review production composition', () => {
     expect(completed?.sessionId).toBeDefined()
     expect(completed?.sessionId).not.toBe(result.parentSessionId)
     expect(completed?.runId).toBeDefined()
-    expect(completed?.cwd).toBe(repositoryRoot)
+    await expectSameRepositoryPath(completed?.cwd, repositoryRoot)
     expect(completed?.tools).toEqual(['skill'])
     expect(completed?.skillSources).toEqual(['project', 'user'])
     expect(completed?.attemptedTools).toEqual([])
@@ -85,7 +94,7 @@ describe('read-only code review production composition', () => {
     expect(denied?.sessionId).toBeDefined()
     expect(denied?.sessionId).not.toBe(completed?.sessionId)
     expect(denied?.runId).toBeDefined()
-    expect(denied?.cwd).toBe(repositoryRoot)
+    await expectSameRepositoryPath(denied?.cwd, repositoryRoot)
     expect(denied?.mode).toBe('deny-tools')
     expect(denied?.tools).toEqual(['skill'])
     expect(denied?.attemptedTools).toEqual([
@@ -98,6 +107,12 @@ describe('read-only code review production composition', () => {
     ])
   }, processTimeoutMs + 15_000)
 })
+
+async function expectSameRepositoryPath(actual: string | undefined, expected: string): Promise<void> {
+  if (actual === undefined) throw new Error('The code review result omitted its repository path.')
+  const [actualCanonical, expectedCanonical] = await Promise.all([realpath(actual), realpath(expected)])
+  expect(sameRepositoryPath(actualCanonical, expectedCanonical)).toBe(true)
+}
 
 async function snapshotRepository(root: string): Promise<string> {
   const files = [

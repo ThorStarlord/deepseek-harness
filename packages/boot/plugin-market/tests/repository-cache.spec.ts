@@ -1,9 +1,9 @@
 /** Partial clones of real local repositories: reads, README lookup, limits, eviction, and Git failures, including a stalled Git fixture. */
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DetailFailure } from '@deepseek-ai/dsh-plugin-detail'
@@ -268,7 +268,7 @@ it('deletes least recently used repositories beyond the cache size and stale sta
   utimesSync(join(root, 'cache', '.init-stale'), new Date(0), new Date(0))
   mkdirSync(join(root, 'cache', '.init-running'))
   writeFileSync(join(root, 'cache', 'stray.txt'), 'not a repository')
-  // An entry that disappears while it is measured no longer counts.
+  // A dangling symlink cannot be measured and does not count toward the cache.
   symlinkSync(join(root, 'gone'), join(root, 'cache', 'vanished'))
   await repositories.read(first.url, first.commit, 'README.md', 100, signal)
   expect(readdirSync(join(root, 'cache')).filter(name => name.startsWith('.init-'))).toEqual(['.init-running'])
@@ -361,4 +361,78 @@ it('fetches a cached default-branch commit again after eviction, and reports a c
   rmSync(join(root, 'cache', clone as string, 'objects', 'pack'), { recursive: true, force: true })
   rmSync(first.dir, { recursive: true, force: true })
   await expectRejection(repositories.read(first.url, undefined, 'README.md', 100, signal), { reason: 'denied' }, 'git fetch')
+})
+
+it('ignores a file-disappearance race during a size poll and enforces the completed fetch size', async () => {
+  const sourceDirectory = join(root, 'sources', 'size-poll-race')
+  mkdirSync(sourceDirectory, { recursive: true })
+  git(sourceDirectory, 'init', '--quiet', '--initial-branch=main')
+  const sourceConfig = join(sourceDirectory, '.git', 'config')
+  writeFileSync(sourceConfig, `${readFileSync(sourceConfig, 'utf8')}\n[uploadpack]\n  allowFilter = true\n  allowAnySHA1InWant = true\n`)
+  git(sourceDirectory, 'commit', '--quiet', '--allow-empty', '-m', 'init')
+  const sourceCommit = readFileSync(join(sourceDirectory, '.git', 'refs', 'heads', 'main'), 'utf8').trim()
+  const sourceUrl = pathToFileURL(sourceDirectory).href
+  const cacheDirectory = join(root, 'cache')
+  const cloneDirectory = join(cacheDirectory, cloneName(sourceUrl))
+  mkdirSync(cacheDirectory, { recursive: true })
+  git(root, 'init', '--quiet', '--bare', '--template=', cloneDirectory)
+  const cloneConfig = join(cloneDirectory, 'config')
+  writeFileSync(cloneConfig, `${readFileSync(cloneConfig, 'utf8')}\n[remote "origin"]\n  url = ${sourceUrl}\n  promisor = true\n  partialclonefilter = blob:none\n`)
+  const pollIntervalMs = 7_319
+  let polling = false
+  let injectedRace = false
+  let laterMeasurement = false
+  const nativeSetInterval = globalThis.setInterval
+
+  vi.resetModules()
+  vi.doMock('node:fs/promises', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('node:fs/promises')>()
+    return {
+      ...actual,
+      stat: async (path: Parameters<typeof actual.stat>[0]) => {
+        const relativePath = relative(cloneDirectory, path.toString())
+        const insideClone = relativePath !== '' && relativePath !== '..' && !relativePath.startsWith(`..${sep}`)
+        if (polling && insideClone) {
+          if (!injectedRace) {
+            injectedRace = true
+            throw Object.assign(new Error('Git removed a file during the size walk'), { code: 'ENOENT' })
+          }
+          laterMeasurement = true
+        }
+        return actual.stat(path)
+      },
+    }
+  })
+
+  const intervalSpy = vi.spyOn(globalThis, 'setInterval').mockImplementation((callback, timeout, ...args) => {
+    const handle = nativeSetInterval(() => undefined, timeout)
+    if (timeout === pollIntervalMs && !polling) {
+      polling = true
+      queueMicrotask(() => {
+        if (typeof callback === 'function') callback(...args)
+      })
+    }
+    return handle
+  })
+
+  try {
+    const { RepositoryCache: IsolatedRepositoryCache } = await import('../src/repository-cache.ts')
+    const repositories = new IsolatedRepositoryCache({
+      dir: cacheDirectory, maxRepositoryBytes: 1, maxCacheBytes: 100 * 1024 * 1024,
+      timeoutMs: 30_000, ttlMs: 60_000, transports: ['file'], lifetime: lifetime.signal, sizePollMs: pollIntervalMs,
+    })
+    caches.push(repositories)
+
+    await expect(repositories.read(sourceUrl, sourceCommit, 'README.md', 100, signal))
+      .rejects.toMatchObject({ reason: 'too-large' })
+    await repositories.settled()
+
+    expect(injectedRace).toBe(true)
+    expect(laterMeasurement).toBe(true)
+    expect(readdirSync(cacheDirectory)).toEqual([])
+  } finally {
+    intervalSpy.mockRestore()
+    vi.doUnmock('node:fs/promises')
+    vi.resetModules()
+  }
 })

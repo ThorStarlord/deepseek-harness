@@ -2661,26 +2661,32 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 ### `coordinate_repositories`
 
-跨恰好两个显式选择且已注册的本地 Git Workspace 执行一项只读分析。DSH 为每个仓库启动一个全新的只读子 Session，并分别返回发现结果、仓库身份、分支、已提交修订、暂存区、工作树、未跟踪和忽略状态、子 Session 与运行归属。工作者读取实时工作树；结果会报告分析期间源状态是否发生变化。读取仓库内容前，用户必须批准准确的仓库选择和任务。
+跨恰好两个显式选择且已注册的本地 Git Workspace 执行一项只读分析。DSH 为每个仓库启动一个全新的只读子 Session，并分别返回发现结果、仓库身份、分支、已提交修订、暂存区、工作树、未跟踪和忽略状态、子 Session 与运行归属。工作者读取实时工作树；结果会报告分析期间源状态是否发生变化。读取仓库内容前，用户必须批准准确的仓库选择和任务。 ??????? Git 2.31 ????????????????????????????DSH ???????????????????? Git ???????????????? clean/process filter ???????????? Git ??????????
 
 ```json
 {
-  "repositories": {
-    "type": "array",
-    "required": true,
-    "minItems": 2,
-    "maxItems": 2,
-    "items": {
-      "type": "string",
-      "description": "Absolute root path of one registered Workspace."
+  "type": "object",
+  "properties": {
+    "repositories": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "string",
+        "description": "Absolute root path of one registered Workspace."
+      },
+      "description": "Exactly two absolute registered Workspace roots, in result order."
     },
-    "description": "Exactly two absolute registered Workspace roots, in result order."
+    "task": {
+      "type": "string",
+      "description": "One analysis task to perform independently in each repository."
+    }
   },
-  "task": {
-    "type": "string",
-    "required": true,
-    "description": "One analysis task to perform independently in each repository."
-  }
+  "required": [
+    "repositories",
+    "task"
+  ],
+  "additionalProperties": false
 }
 ```
 
@@ -2692,11 +2698,17 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 ```json
 {
-  "path": {
-    "type": "string",
-    "required": true,
-    "description": "One repository-relative file path."
-  }
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "One repository-relative file path."
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "additionalProperties": false
 }
 ```
 
@@ -2707,7 +2719,11 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 列出此所选仓库中已跟踪且未被忽略的未跟踪路径；忽略文件会被排除。
 
 ```json
-{}
+{
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
 ```
 
 来源：[`packages/workspace/tool-multi-repository/src/index.ts`](../packages/workspace/tool-multi-repository/src/index.ts)
@@ -2718,19 +2734,28 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
 
 ```json
 {
-  "path": {
-    "type": "string",
-    "required": true,
-    "description": "One path relative to the selected repository root."
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "One path relative to the selected repository root."
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "1-based first line to return; defaults to 1."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 400,
+      "description": "Maximum lines to return; defaults to 400."
+    }
   },
-  "offset": {
-    "type": "number",
-    "description": "1-based first line to return; defaults to 1."
-  },
-  "limit": {
-    "type": "number",
-    "description": "Maximum lines to return; defaults to 400."
-  }
+  "required": [
+    "path"
+  ],
+  "additionalProperties": false
 }
 ```
 

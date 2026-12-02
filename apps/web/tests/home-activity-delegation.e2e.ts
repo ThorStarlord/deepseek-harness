@@ -37,6 +37,10 @@ const SELECTION_CLASSIFICATION_SCREENSHOT = join(SCREENSHOT_DIR, 'home-activity-
 const SELECTION_CLASSIFICATION_SCROLLED_SCREENSHOT = join(SCREENSHOT_DIR, 'home-activity-selection-classification-scrolled.png')
 const MODE = webSnapshotMode()
 const PROMPT = 'Reply with the single word LIGHTHOUSE and stop.'
+const ACTIVE_SHELL_MODULE = process.platform === 'win32'
+  ? '@deepseek-ai/dsh-tool-pwsh'
+  : '@deepseek-ai/dsh-tool-bash'
+const ACTIVE_SHELL_MODULE_TOKEN = '{{active-shell-module}}'
 
 describe('web e2e: Home Activity delegation', () => {
   let scaffold: WebScaffold
@@ -122,11 +126,13 @@ describe('web e2e: Home Activity delegation', () => {
       [parentSessionId, '{{parent-session-id}}'],
       [requestedChildSessionId, '{{child-session-id}}'],
       [activity.createdAt, '{{activity-created-at}}'],
+      [ACTIVE_SHELL_MODULE, ACTIVE_SHELL_MODULE_TOKEN],
     ] as const
     const pendingSnapshot = await captureStableAria(
       page, '[class*="centerCol"]', scaffold.workspaceCwd, { replacements },
     )
     await compareOrRefreshGolden(PENDING_EXPECTED, pendingSnapshot, MODE)
+    expect(pendingSnapshot).toContain(ACTIVE_SHELL_MODULE_TOKEN)
     expect(pendingSnapshot).toContain('Delegation state: admitted.')
     expect(pendingSnapshot).toContain('In scope 1: Inspect the release checklist.')
     expect(pendingSnapshot).toContain('Provider report: not recorded; opening the Activity does not wait for the child Session.')
@@ -174,6 +180,7 @@ describe('web e2e: Home Activity delegation', () => {
       page, '[class*="centerCol"]', scaffold.workspaceCwd, { replacements: reportReplacements },
     )
     await compareOrRefreshGolden(REPORTED_EXPECTED, reportedSnapshot, MODE)
+    expect(reportedSnapshot).toContain(ACTIVE_SHELL_MODULE_TOKEN)
     expect(reportedSnapshot).toContain('Delegation state: reported.')
     expect(reportedSnapshot).toContain('Provider report: received; DSH has not independently verified it.')
     expect(reportedSnapshot).toContain('Reported outcome: provider-reported completion; not independently verified.')
@@ -209,12 +216,14 @@ describe('web e2e: Home Activity delegation', () => {
     expect(continuationText).toContain('Selected in-scope statement 1: "Inspect the release checklist."')
     expect(continuationText).toContain('User-requested bounded next step: "Record the checklist verification step."')
     expect(continuationText).toContain('Activity scope does not restrict child tools or permissions; DSH active runtime policy controls access.')
+    expect(continuationText).toContain(ACTIVE_SHELL_MODULE)
     const continuationChildSessionId = /Child Session: (\S+)/u.exec(continuationText)?.[1]
     if (continuationChildSessionId === undefined) throw new Error('Rendered continuation admission omitted its DSH child Session identity.')
     const stableContinuationText = continuationText
       .replaceAll(activity.id, '{{activity-id}}')
       .replaceAll(parentSessionId, '{{parent-session-id}}')
       .replaceAll(continuationChildSessionId, '{{continuation-child-session-id}}')
+      .replaceAll(ACTIVE_SHELL_MODULE, ACTIVE_SHELL_MODULE_TOKEN)
     await compareOrRefreshGolden(CONTINUATION_ADMISSION_EXPECTED, stableContinuationText, MODE)
     await page.getByText(/This is a new explicit provider request, not a resume of prior execution\./u).last().click()
     await page.getByText(/Requested task: Continue the saved Activity objective/u).last().waitFor({ timeout: 10_000 })
