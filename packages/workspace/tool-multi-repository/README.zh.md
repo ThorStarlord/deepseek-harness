@@ -66,7 +66,7 @@ Web 应用配置已提供只读预设和此工具。其他组合必须提供等�
 
 父工具调用会先经过现有的一次性审批流程，然后才检查仓库。协调器验证两个 Workspace 的身份，并为每个根目录运行一个子 Session。每个子 Session 固定使用 DSH `read-only` 沙箱策略，只能使用 `repository_list_files`、`repository_read_file` 和 `read_staged_file`。它没有通用文件系统、shell、subprocess、写入、子代理委派或沙箱策略工具。
 
-仓库读取工具会针对子 Session 选定的根目录检查每个请求路径，排除忽略文件和敏感文件路径，并限制返回的文件内容大小。工作树读取会先检查解析后的目标路径，再检查请求路径是否被忽略，防止通过未忽略的别名读取被忽略文件。工具会排除所有路径层级中的 `.git` 元数据。忽略文件检查会将仓库根目录锚定的转义 pathspec 传给 `git check-ignore`，因为该命令不接受 Git 的 `--literal-pathspecs` 选项。执行工作树比较前，协调器要求 Git 为 2.31 或更高版本，以确保用于禁用 `core.fsmonitor` 和已配置 filter 的索引式环境覆盖生效。随后通过有界 Git 配置查询枚举仓库本地 clean/process filter driver，并在本次比较中禁用这些 helper，不修改仓库配置。若枚举不完整或版本较旧，比较会停止。
+仓库读取工具会针对子 Session 选定的根目录检查每个请求路径，排除忽略文件和敏感文件路径，并限制返回的文件内容大小。工作树读取会先检查解析后的目标路径，再检查请求路径是否被忽略，防止通过未忽略的别名读取被忽略文件。工具会排除所有路径层级中的 `.git` 元数据。忽略文件检查会在调用 `git check-ignore` 前，为每个仓库相对路径添加 Git 的 `:(top)` pathspec 标记，从而将检查锚定到仓库根目录并保留 POSIX 路径中的反斜杠。执行工作树比较前，协调器要求 Git 为 2.31 或更高版本，以确保用于禁用 `core.fsmonitor` 和已配置 filter 的索引式环境覆盖生效。随后通过有界 Git 配置查询枚举仓库本地 clean/process filter driver，并在本次比较中禁用这些 helper，不修改仓库配置。若枚举不完整或版本较旧，比较会停止。
 
 在 Windows 上，ACL 沙箱报告部分强制执行，其受限令牌无法读取普通用户拥有的仓库文件。因此，固定且由内部构造的 Git 只读命令会通过主机 subprocess 提供方运行；子 Session 仍没有 subprocess 工具，也不能提供调用命令。这些 Git 读取在 Windows 上没有进程级沙箱约束。工具级文件读取仍限制在选定 Workspace 内，但这不等于进程级读取隔离。
 

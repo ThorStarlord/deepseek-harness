@@ -72,6 +72,7 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
     expect(probeDecision.displayReason?.en).toContain(
       'Warning: With partial sandbox enforcement, DSH runs fixed Git reads',
     )
+
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     await page.setViewportSize({ width: 900, height: 700 })
@@ -80,7 +81,9 @@ it.skipIf(MODE === 'record')('shows partial-enforcement limits before a reposito
     }, String(sessionId))
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    await page.locator('[data-composer-input]').first().waitFor({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Choose workspace', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Coordinator fixture', exact: true }).click()
+    await page.locator('[data-composer-input][contenteditable="true"]').first().waitFor({ timeout: 30_000 })
 
     const selectedSessionId = await page.evaluate(() => {
       const saved = localStorage.getItem('dsh.sessions.current')
