@@ -617,8 +617,20 @@
       "@deepseek-ai/dsh-workflow-ptc": ["./packages/workflow/workflow-ptc/src"],
       "@deepseek-ai/dsh-working-directory": ["./packages/session/working-directory/src"],
       "@deepseek-ai/dsh-workspace": ["./packages/workspace/workspace/src"],
-      "@deepseek-ai/dsh-workspace-changes": ["./packages/deliverables/workspace-changes/src"]
+      "@deepseek-ai/dsh-workspace-changes": ["./packages/deliverables/workspace-changes/src"],
       // END generated package aliases
+    "@deepseek-ai/dsh-home-activity": ["./packages/home/activity/src/index.ts"],
+    "@deepseek-ai/dsh-home-activity/responsibilities": ["./packages/home/activity/src/responsibilities.ts"],
+    "@deepseek-ai/dsh-home-activity/delegations": ["./packages/home/activity/src/delegations.ts"],
+    "@deepseek-ai/dsh-home-activity/associations": ["./packages/home/activity/src/associations.ts"],
+    "@deepseek-ai/dsh-home-activity/artifacts": ["./packages/home/activity/src/artifacts.ts"],
+    "@deepseek-ai/dsh-home-activity/handoffs": ["./packages/home/activity/src/handoffs.ts"],
+    "@deepseek-ai/dsh-home-activity/reviews": ["./packages/home/activity/src/reviews.ts"],
+    "@deepseek-ai/dsh-home-activity/annotations": ["./packages/home/activity/src/annotations.ts"],
+    "@deepseek-ai/dsh-home-activity/strategic-episodes": ["./packages/home/activity/src/strategic-episodes.ts"],
+    "@deepseek-ai/dsh-home-activity/coordination": ["./packages/home/activity/src/coordination.ts"],
+    "@deepseek-ai/dsh-command-home-activity": ["./packages/interaction/command-home-activity/src/index.ts"],
+    "@deepseek-ai/dsh-client-ui-activity-coordination": ["./packages/client/ui-activity-coordination/src/index.ts"]
     }
   }
 }
