@@ -1,0 +1,97 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/client/ui-activity-coordination/README.md
+/:
+  en: 2d3af9cd82cd0ef7
+  zh: e435b6a0a3a2fa05
+/deepseek-ai-dsh-client-ui-activity-coordination:
+  en: 26a2d9d6f675f1db
+  zh: c5f0d8bb472df7f1
+/deepseek-ai-dsh-client-ui-activity-coordination/summary:
+  en: 080188cf2c92d45c
+  zh: 2d1cba347f125ee0
+/deepseek-ai-dsh-client-ui-activity-coordination/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: eb2f3b588406d2d1
+/deepseek-ai-dsh-client-ui-activity-coordination/use-this-package:
+  en: 83fb7a5592025f41
+  zh: 08988a42d9a3e7c6
+/deepseek-ai-dsh-client-ui-activity-coordination/understand-the-implementation:
+  en: 11e1e9dc551e25fd
+  zh: 0eb6cddc2be34f76
+/deepseek-ai-dsh-client-ui-activity-coordination/further-exploration:
+  en: 9caf1cecc04586c5
+  zh: 6d3503f0f37ce6f6
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/user-selected-activity-session-evidence:
+  en: 2cd3e9a360cbd4c7
+  zh: 5b2164187710bab5
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/user-selected-activity-session-evidence/what-the-model-sees:
+  en: 731c256c51936fa2
+  zh: 8b7ab68a6498cf90
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/user-selected-activity-session-evidence/token-effect:
+  en: 5d5d6dc99f30e82b
+  zh: 60b1f5306cd72a24
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/user-selected-activity-session-evidence/kv-cache-effect:
+  en: 2d3c29662d7e6812
+  zh: 2f98f1de96ca6ee8
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/structured-responsibility-proposal:
+  en: bde3b6fe9fa17d50
+  zh: e736aa180071aa23
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/structured-responsibility-proposal/what-the-model-sees:
+  en: 23502871720d1d0b
+  zh: 243b3ad426f709f5
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/structured-responsibility-proposal/token-effect:
+  en: 823b277c1bf06beb
+  zh: 0bc30bc1583944fa
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/structured-responsibility-proposal/kv-cache-effect:
+  en: bcaeb2e60a35b388
+  zh: 1780cf9a6e981852
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/confirmed-responsibility-prompt:
+  en: 670715797263954d
+  zh: 73de970cceeba834
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/confirmed-responsibility-prompt/what-the-model-sees:
+  en: c59f8b14fbf6835f
+  zh: 6b2d15540e7c9d58
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/confirmed-responsibility-prompt/token-effect:
+  en: ca112cda18683a6e
+  zh: 63f892387c389315
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/confirmed-responsibility-prompt/kv-cache-effect:
+  en: 77da7ddbc31e3ebf
+  zh: 5e05881deaacb7c9
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/explicit-saved-responsibility-reentry:
+  en: 7af707d77d6f460a
+  zh: 3a3d4caf27842e50
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/explicit-saved-responsibility-reentry/what-the-model-sees:
+  en: 5ecccae13e5e1252
+  zh: 8d1eb7f82d22a829
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/explicit-saved-responsibility-reentry/token-effect:
+  en: 8e0b84db1cbf81d5
+  zh: a576fce0bd8a3083
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/explicit-saved-responsibility-reentry/kv-cache-effect:
+  en: ebef7e8f064826f5
+  zh: ee9a5dc7766f19c4
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/target-reported-progress:
+  en: cb0c572f8791750e
+  zh: 70284ed04ca07158
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/target-reported-progress/what-the-model-sees:
+  en: dd209c45a7f42db7
+  zh: bb32538ff59ed09b
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/target-reported-progress/token-effect:
+  en: a901cc5592fde346
+  zh: 38e25c8654cecc45
+/deepseek-ai-dsh-client-ui-activity-coordination/model-experience/target-reported-progress/kv-cache-effect:
+  en: 3c04412eecfeda5d
+  zh: 9bd595949028c47e
+/deepseek-ai-dsh-client-ui-activity-coordination/known-limitations-and-deferred-work:
+  en: 626c8e481e4cdca5
+  zh: 172f80f74283ce03
+/deepseek-ai-dsh-client-ui-activity-coordination/known-limitations-and-deferred-work/completed-target-report:
+  en: 17c9c57bb09b6109
+  zh: 6ae680f526445cd0
+/deepseek-ai-dsh-client-ui-activity-coordination/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: bafc581f3949d943
