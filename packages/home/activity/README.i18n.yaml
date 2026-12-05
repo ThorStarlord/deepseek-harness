@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/home/activity/README.md
+/:
+  en: 14ab06a4a5fee0a7
+  zh: 72e795bc7246cd35
+/deepseek-ai-dsh-home-activity:
+  en: d403a2fefd04fdf0
+  zh: d68d83a738897230
+/deepseek-ai-dsh-home-activity/summary:
+  en: 21e5d2ba48ca857a
+  zh: b98be21ca72fa642
+/deepseek-ai-dsh-home-activity/table-of-contents:
+  en: 6edbc5682806a1ce
+  zh: 70a3e77593f90f35
+/deepseek-ai-dsh-home-activity/use-this-package:
+  en: 90b9d6075b748962
+  zh: c393ddc936c54e4c
+/deepseek-ai-dsh-home-activity/use-this-package/when-to-choose-it:
+  en: bc4f105074dd4c16
+  zh: 19552a0a9a11bcfb
+/deepseek-ai-dsh-home-activity/use-this-package/minimal-configuration:
+  en: 09d4b4655b15284c
+  zh: 2c881909fca83950
+/deepseek-ai-dsh-home-activity/superagent-v0-operational-handoff:
+  en: 257f783164453d26
+  zh: f04835e53d612286
+/deepseek-ai-dsh-home-activity/understand-the-implementation:
+  en: 6907fc6eac52e572
+  zh: 06662a0a3fdfed44
+/deepseek-ai-dsh-home-activity/further-exploration:
+  en: 7a2ae831d160dcca
+  zh: 9b0b02e6e3235e28
+/deepseek-ai-dsh-home-activity/model-experience:
+  en: 8cb302d01f7397f4
+  zh: cedd9fedb8890ef7
+/deepseek-ai-dsh-home-activity/model-experience/kv-cache-effect:
+  en: b3ae99bb21af25a9
+  zh: 4a1f81b07144ad67
+/deepseek-ai-dsh-home-activity/known-limitations-and-deferred-work:
+  en: e685dc6f1d3a8a83
+  zh: 20f3e1f24d795067
+/deepseek-ai-dsh-home-activity/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6
