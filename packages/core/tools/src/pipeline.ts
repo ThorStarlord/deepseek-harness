@@ -132,6 +132,7 @@ export class ToolExecutionPipeline {
       callId,
       rootCallId,
       name,
+      ...exec.sourceEventSeq === undefined ? {} : { sourceEventSeq: exec.sourceEventSeq },
       signal,
       ...agent !== undefined ? { agent } : {},
       ...exec.toolSet !== undefined ? { toolSet: exec.toolSet } : {},
@@ -427,7 +428,9 @@ export class ToolExecutionPipeline {
    * session to audit to and no UI to route to. Otherwise the outcome maps
    * one-to-one — `allowed-once` proceeds; the three non-grants deny with
    * distinct reasons so the model can tell a human "no" from an absent
-   * approval channel.
+   * approval channel. `rejected` is split by the session's effective policy:
+   * under `never` the seam rejected without prompting anyone, so attributing
+   * that denial to the owner would be a misreport.
    */
   private async serviceAsk(
     exec: ToolExecution,
@@ -457,7 +460,12 @@ export class ToolExecutionPipeline {
     switch (outcome) {
       case 'allowed-once': return { decision: { kind: 'allow' }, approvalCancelled: false }
       case 'rejected': return {
-        decision: { kind: 'deny', reason: `the user rejected tool "${exec.name}"` },
+        decision: {
+          kind: 'deny',
+          reason: approval.effectivePolicy(exec.agent.session) === 'never'
+            ? `approval policy "never" denied tool "${exec.name}" without prompting the owner`
+            : `the user rejected tool "${exec.name}"`,
+        },
         approvalCancelled: false,
       }
       case 'cancelled': return {

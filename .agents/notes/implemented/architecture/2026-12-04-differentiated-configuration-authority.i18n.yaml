@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-04-differentiated-configuration-authority.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-04-differentiated-configuration-authority.md
+/agent-note-differentiate-configuration-authority-from-execution-approval:
+  en: 67f5577ff7112cca
+  zh: 8a386d69d8da9779
+/agent-note-differentiate-configuration-authority-from-execution-approval/problem:
+  en: 1f29fb420d9e5b72
+  zh: aa53e5026163d4b2
+/agent-note-differentiate-configuration-authority-from-execution-approval/decision:
+  en: 523e5c27cf0d5d22
+  zh: dfe7ac16c1639ca7
+/agent-note-differentiate-configuration-authority-from-execution-approval/alternatives-considered:
+  en: 6a6fd3b29d95a758
+  zh: 8bcb7958a261c628
+/agent-note-differentiate-configuration-authority-from-execution-approval/consequences:
+  en: 7cf756abfa402a63
+  zh: a8b4c52343f531d7
+/agent-note-differentiate-configuration-authority-from-execution-approval/verification:
+  en: d1aba2a2f00f9cfe
+  zh: f546c5ea7a7cd60a

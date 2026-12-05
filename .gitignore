@@ -42,6 +42,8 @@ apps/web/dist/
 .dsh-report/
 .ui-review/
 .playwright-mcp/
+# Machine-local launch configuration for a designated development Host.
+.local/
 .orig
 .worktrees/
 worktrees/
