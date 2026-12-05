@@ -1,4 +1,4 @@
-﻿# The dsh-web-app bundle patch: the browser surface over the dsh-base layer.
+# The dsh-web-app bundle patch: the browser surface over the dsh-base layer.
 # Applied after dsh-base's insert; rows here override base rows by id, with
 # the profile's own cordis.patch.yml and any --patch overlays still to come.
 #
@@ -12,7 +12,7 @@
 # directly from `webStartup`.
 # `dsh --profile web --help` provides no `webStartup`, so no server binds.
 
-# â”€â”€ surface-specific values the base deliberately omits â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── surface-specific values the base deliberately omits ─────────────────────
 
 - id: system-prompt
   config:
@@ -29,7 +29,7 @@
     path: ':memory:'
     openAt: never
 
-# â”€â”€ web-only host rows, the transport layer, and the browser roster â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── web-only host rows, the transport layer, and the browser roster ─────────
 
 # `dsh.client` rows are the browser roster the modules node half scans into
 # window.__DSH_BOOT__; the modules row is simultaneously a host row.
@@ -213,7 +213,7 @@
     - id: web-startup
       name: '@deepseek-ai/dsh-web-app/startup'
 
-    # â”€â”€ layer 2: transport/service â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── layer 2: transport/service ──────────────────────────────────────────────
 
     # Plain route-registration carrier; host and port come from the app's
     # webStartup provider, with these deployment fallbacks. The dist is served
@@ -263,7 +263,7 @@
     - id: client-hmr
       name: '@deepseek-ai/dsh-client-hmr'
 
-    # â”€â”€ browser plugin roster (dsh.client rows; node halves are layer-2 hosts) â”€â”€
+    # ── browser plugin roster (dsh.client rows; node halves are layer-2 hosts) ──
 
     # Dual-face: the node half scans this tree, composes window.__DSH_BOOT__,
     # and serves /plugins/<id>/client.js; the browser half is the module table
@@ -520,7 +520,7 @@
     - id: ui-trajectory
       name: '@deepseek-ai/dsh-client-ui-trajectory'
 
-# â”€â”€ the agent plane moves behind agent presets â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# ── the agent plane moves behind agent presets ─────────────────────────────
 #
 # Every row below composes what ONE agent contributes to the host registries:
 # its tools, its prompt sections, its delegation backends. The base keeps them
@@ -533,7 +533,7 @@
 
 # `shell-env` STAYS in the host plane: `apps/cli/src/web.ts` injects it to
 # publish `DSH_WEB_URL`/`DSH_WEB_MODE`, and a host row that injects a service is
-# the criterion for host-plane ownership â€” injection resolves before any session
+# the criterion for host-plane ownership — injection resolves before any session
 # exists, so there is no agent to key by. Behind a preset realm those variables
 # would never reach the model's shell at all.
 
@@ -547,8 +547,8 @@
   disabled: true
 
 # The background-job REGISTRY stays on the host plane; only the model-facing
-# `job_*` controls move. Its producers â€” `tool-bash` here and `tool-terminal`
-# elsewhere â€” are preset rows that resolve it
+# `job_*` controls move. Its producers — `tool-bash` here and `tool-terminal`
+# elsewhere — are preset rows that resolve it
 # with `ctx.get`, and an entry-local realm around the registry is invisible to
 # every sibling row outside that realm, so `run_in_background` answered
 # "background jobs unavailable" while the controls sat in the catalog. That is
@@ -566,8 +566,8 @@
   disabled: true
 
 # The `skill` REGISTRY stays in the host plane. It is host+per-scope layered
-# (the tools-registry shape): deployment-level providers â€” repository plugins,
-# a host skill-filesystem row â€” register into its global layer, while a preset's
+# (the tools-registry shape): deployment-level providers — repository plugins,
+# a host skill-filesystem row — register into its global layer, while a preset's
 # `skill-filesystem` registers into that preset's layer, and each agent reads the
 # merged catalog its scope chain selects. Only the per-agent rows move behind
 # presets: the base host `skill-filesystem` row is disabled here (presets own local
