@@ -347,6 +347,24 @@ describe('ActivityResponsibilityDialog', () => {
     expect((truncated.getByText('A shortened recommendation.') as HTMLElement).tabIndex).toBe(0)
   })
 
+  it('imports only editable fields from a complete selected advisory block', () => {
+    const editProposalDraft = vi.fn()
+    const proposeResponsibility = vi.fn(async () => undefined)
+    const confirmAndDispatch = vi.fn(async () => undefined)
+    const sourceMessage = { id: brandString<MessageId>('source'), eventSeq: 3,
+      text: "```dsh-responsibility\n{\"task\":\"Inspect selected repository evidence.\",\"inScope\":[\"Read relevant source\"],\"outOfScope\":[\"No changes\"],\"expectedOutcome\":\"Report findings.\",\"prerequisites\":[],\"conflictingWork\":[]}\n```", truncated: false }
+    const current = render(<Dialog state={state({ selectedActivityId: activityId, activities: [catalogItem()],
+      sourceMessage, responsibilityPhase: 'draft' })} overrides={{ editProposalDraft, proposeResponsibility, confirmAndDispatch }} />)
+    fireEvent.click(current.getByRole('button', { name: en['responsibility.proposal.importDraft'] }))
+    expect(editProposalDraft).toHaveBeenCalledWith({ task: 'Inspect selected repository evidence.', inScopeText: 'Read relevant source',
+      outOfScopeText: 'No changes', expectedOutcome: 'Report findings.', prerequisitesText: '', conflictingWorkText: '' })
+    expect(proposeResponsibility).not.toHaveBeenCalled()
+    expect(confirmAndDispatch).not.toHaveBeenCalled()
+    current.rerender(<Dialog state={state({ selectedActivityId: activityId, activities: [catalogItem()],
+      sourceMessage: { ...sourceMessage, truncated: true }, responsibilityPhase: 'draft' })} />)
+    expect(current.queryByRole('button', { name: en['responsibility.proposal.importDraft'] })).toBeNull()
+  })
+
   it('validates every bounded draft field before enabling proposal save', () => {
     const baseDraft = { targetKey: candidateKey, task: 'Task', inScopeText: 'Inspect', outOfScopeText: '', expectedOutcome: 'Report', prerequisitesText: '', conflictingWorkText: '' }
     const invalidDrafts = [

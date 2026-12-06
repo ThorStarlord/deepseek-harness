@@ -406,6 +406,12 @@ export class ActivityCoordinationSurface {
     const target = current.candidates.find(candidate => candidate.key === current.responsibilityDraft.targetKey)
     const source = current.sourceMessage
     if (activity === undefined || target === undefined || source === null) return
+    const currentSource = this.options.sourceMessage(source.id)
+    if (currentSource === undefined || currentSource.eventSeq !== source.eventSeq
+      || currentSource.text !== source.text || currentSource.truncated !== source.truncated) {
+      this.state.set({ ...current, failure: 'source' })
+      return
+    }
     const item = current.activities.find(entry => entry.activity.id === activity.id)
     const coordinatorWorkspaceId = this.options.coordinatorWorkspaceId()
     const coordinatorWorkspace = coordinatorWorkspaceId === undefined
