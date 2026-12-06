@@ -3,7 +3,7 @@
  * @module @deepseek-ai/dsh-command-home-activity/strategic-command
  */
 
-import { isQueuedStrategicMessage, isRecord, releaseSettledRequest } from './strategic-lifecycle.ts'
+import { isQueuedStrategicMessage, isRecord, releaseSettledRequest, sweepExpiredRequests } from './strategic-lifecycle.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -293,7 +293,11 @@ export async function executeActivityStrategicAssessment(
   }
   const sessionId = String(invocation.agent.session.id)
   const pending = getActivityStrategicPendingRequests(ctx)
-  prunePending(pending, () => preparationSettledByContext.get(ctx)?.())
+  sweepExpiredRequests(
+    pending,
+    () => preparationSettledByContext.get(ctx)?.(),
+    (sessionId, request) => releaseSettledRequest(pending, sessionId, request, request.coordinatorCallIds.size > 0),
+  )
   const preparing = getPreparingAssessments(ctx)
   if (pending.has(sessionId) || preparing.has(sessionId)) {
     return { kind: 'error', text: 'This Session already has an unfinished Activity Strategic Brief request.' }
@@ -733,21 +737,6 @@ function authoritativeRepositoryObservations(
 
 function sameWorkspacePath(left: string, right: string): boolean {
   return normalizeWorkspacePath(left) === normalizeWorkspacePath(right)
-}
-
-function prunePending(pending: ActivityStrategicPendingRequests, onSettled: () => void): void {
-  const now = Date.now()
-  for (const [sessionId, request] of pending) {
-    if (request.expiresAt > now || request.saveStarted || request.saved) continue
-    if (request.claimedTurn !== undefined) {
-      request.cancelled = true
-      releaseSettledRequest(pending, sessionId, request, request.coordinatorCallIds.size > 0)
-      continue
-    }
-    request.removeMessage()
-    pending.delete(sessionId)
-  }
-  onSettled()
 }
 
 function isAssessmentMessage(message: UserMessage): boolean {

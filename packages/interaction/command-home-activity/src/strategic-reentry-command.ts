@@ -2,7 +2,7 @@
  * @module @deepseek-ai/dsh-command-home-activity/strategic-reentry-command
  */
 
-import { isQueuedStrategicMessage, isRecord, releaseSettledRequest } from './strategic-lifecycle.ts'
+import { isQueuedStrategicMessage, isRecord, releaseSettledRequest, sweepExpiredRequests } from './strategic-lifecycle.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -199,7 +199,7 @@ export function createActivityStrategicDeliberationController(ctx: Context): Del
       const source = ctx.homeActivityStrategicEpisodes.list(activityId).find(episode => episode.revision === revision)
       if (source === undefined) return { kind: 'error', text: `Activity ${activityId} has no saved strategic brief revision ${revision}.` }
       const sessionId = String(agent.session.id)
-      prune(pending, disposeDrainedRegistration)
+      sweepExpiredRequests(pending, disposeDrainedRegistration, () => {})
       if (hasPendingActivityStrategicAssessment(ctx, sessionId)) {
         return { kind: 'error', text: 'This Session already has an unfinished Activity Strategic Brief assessment.' }
       }
@@ -443,20 +443,6 @@ function createRecorder(
       }
     },
   }
-}
-
-function prune(pending: Map<string, PendingDeliberation>, onSettled: () => void): void {
-  const now = Date.now()
-  for (const [sessionId, request] of pending) {
-    if (request.expiresAt > now || request.saveStarted || request.saved) continue
-    if (request.claimedTurn !== undefined) {
-      request.cancelled = true
-      continue
-    }
-    request.removeMessage()
-    pending.delete(sessionId)
-  }
-  onSettled()
 }
 
 function isReentryMessage(message: UserMessage): boolean {

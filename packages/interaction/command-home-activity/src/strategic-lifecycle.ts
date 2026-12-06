@@ -42,3 +42,38 @@ export function isQueuedStrategicMessage(
     // The queued instruction is multi-line; validate only its request-id line.
     && requestId.test(block.text.slice(prefix.length).split('\n', 1).join('')))
 }
+
+/** Drop expired strategic requests that no turn or save still owns.
+ *
+ * A claimed request is canceled in place so its claiming turn keeps its guard;
+ * an unclaimed one is removed from the inbox because nothing will ever claim it.
+ * The caller decides when a canceled claimed request may also be released.
+ * @param pending - per-Session pending requests.
+ * @param onSettled - invoked after the sweep so drained registration can settle.
+ * @param settle - caller-owned release rule for a canceled claimed request.
+ */
+export function sweepExpiredRequests<K, R extends {
+  readonly expiresAt: number
+  readonly saveStarted: boolean
+  readonly saved: boolean
+  readonly claimedTurn?: number | undefined
+  cancelled: boolean
+  readonly removeMessage: () => void
+}>(
+  pending: Map<K, R>,
+  onSettled: () => void,
+  settle: (sessionId: K, request: R) => void,
+): void {
+  const now = Date.now()
+  for (const [sessionId, request] of pending) {
+    if (request.expiresAt > now || request.saveStarted || request.saved) continue
+    if (request.claimedTurn !== undefined) {
+      request.cancelled = true
+      settle(sessionId, request)
+      continue
+    }
+    request.removeMessage()
+    pending.delete(sessionId)
+  }
+  onSettled()
+}
