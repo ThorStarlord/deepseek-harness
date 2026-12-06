@@ -17,3 +17,28 @@ export function releaseSettledRequest<K, R extends { readonly turnEnded: boolean
 ): void {
   if (request.turnEnded && !request.saveStarted && !outstanding && pending.get(sessionId) === request) pending.delete(sessionId)
 }
+
+/** Whether one unknown value is a plain JSON object.
+ * @param value - candidate parsed JSON value.
+ * @returns true for a non-array object.
+ */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** Whether one queued message is this plugin's own strategic instruction.
+ * @param message - queued user message under inspection.
+ * @param prefix - instruction prefix that names the request.
+ * @param requestId - pattern matching the request-id line that follows the prefix.
+ * @returns true when the message carries the live request identity.
+ */
+export function isQueuedStrategicMessage(
+  message: { readonly content: readonly { readonly type: string; readonly text?: string }[] },
+  prefix: string,
+  requestId: RegExp,
+): boolean {
+  return message.content.some(block => block.type === 'text' && typeof block.text === 'string'
+    && block.text.startsWith(prefix)
+    // The queued instruction is multi-line; validate only its request-id line.
+    && requestId.test(block.text.slice(prefix.length).split('\n', 1).join('')))
+}

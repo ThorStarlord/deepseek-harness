@@ -2,7 +2,7 @@
  * @module @deepseek-ai/dsh-command-home-activity/strategic-reentry-command
  */
 
-import { releaseSettledRequest } from './strategic-lifecycle.ts'
+import { isQueuedStrategicMessage, isRecord, releaseSettledRequest } from './strategic-lifecycle.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -460,14 +460,7 @@ function prune(pending: Map<string, PendingDeliberation>, onSettled: () => void)
 }
 
 function isReentryMessage(message: UserMessage): boolean {
-  return message.content.some(block => block.type === 'text'
-    && block.text.startsWith(REENTRY_MESSAGE_PREFIX)
-    // The queued instruction is multi-line; validate only its request-id line.
-    && REENTRY_REQUEST_ID.test(block.text.slice(REENTRY_MESSAGE_PREFIX.length).split('\n', 1).join('')))
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+  return isQueuedStrategicMessage(message, REENTRY_MESSAGE_PREFIX, REENTRY_REQUEST_ID)
 }
 
 function parseRecorderArguments(value: unknown): { readonly requestId: string; readonly conclusionJson: string } {

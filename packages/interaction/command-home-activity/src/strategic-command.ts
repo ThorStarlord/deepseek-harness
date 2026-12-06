@@ -3,7 +3,7 @@
  * @module @deepseek-ai/dsh-command-home-activity/strategic-command
  */
 
-import { releaseSettledRequest } from './strategic-lifecycle.ts'
+import { isQueuedStrategicMessage, isRecord, releaseSettledRequest } from './strategic-lifecycle.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -692,10 +692,6 @@ function isNullableIsoTimestamp(value: unknown): value is string | null {
   return value === null || isIsoTimestamp(value)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function authoritativeRepositoryObservations(
   request: PendingAssessment,
 ): ActivityStrategicEpisode['repositories'] | undefined {
@@ -755,10 +751,7 @@ function prunePending(pending: ActivityStrategicPendingRequests, onSettled: () =
 }
 
 function isAssessmentMessage(message: UserMessage): boolean {
-  return message.content.some(block => block.type === 'text'
-    && block.text.startsWith(ASSESSMENT_MESSAGE_PREFIX)
-    // The queued instruction is multi-line; validate only its request-id line.
-    && ASSESSMENT_REQUEST_ID.test(block.text.slice(ASSESSMENT_MESSAGE_PREFIX.length).split('\n', 1).join('')))
+  return isQueuedStrategicMessage(message, ASSESSMENT_MESSAGE_PREFIX, ASSESSMENT_REQUEST_ID)
 }
 
 function createRecordTool(
