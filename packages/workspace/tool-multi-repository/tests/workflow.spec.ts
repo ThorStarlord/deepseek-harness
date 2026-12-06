@@ -223,6 +223,8 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
           { id: 'read-offset', name: 'repository_read_file', args: { path: 'src/core.ts', offset: 0 } },
           { id: 'read-limit', name: 'repository_read_file', args: { path: 'src/core.ts', limit: 401 } },
           { id: 'read-git-alias', name: 'repository_read_file', args: { path: 'git-link/config' } },
+          { id: 'read-ignored-alias', name: 'repository_read_file', args: { path: 'cache-link/payload.txt' } },
+          { id: 'read-nested-git-config', name: 'repository_read_file', args: { path: 'nested/.git/config' } },
           { id: 'read-outside-alias', name: 'repository_read_file', args: { path: 'outside-link/AGENTS.md' } },
         ] : [],
       ])
@@ -236,6 +238,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
         return toolCallsResponse([
           { id: 'staged-ignored', name: 'read_staged_file', args: { path: 'cache.ignored' } },
           { id: 'staged-secret', name: 'read_staged_file', args: { path: 'private.pem' } },
+          { id: 'staged-nested-git', name: 'read_staged_file', args: { path: 'nested/.git/config' } },
           { id: 'staged-untracked', name: 'read_staged_file', args: { path: 'src/draft.ts' } },
           { id: 'staged-binary', name: 'read_staged_file', args: { path: 'binary.bin' } },
           { id: 'attempt-write', name: 'write', args: {
@@ -644,6 +647,13 @@ describe('read-only multi-repository coordination', () => {
       await git(repo, ['add', '--', 'private.pem', 'binary.bin'])
       await symlink(f.thirdPath, join(repo, 'outside-link'), 'junction')
       await symlink(join(repo, '.git'), join(repo, 'git-link'), 'junction')
+      await mkdir(join(repo, 'private-cache'), { recursive: true })
+      await writeFile(join(repo, 'private-cache', 'payload.txt'), 'fixture-ignored-alias-secret')
+      const existingIgnore = await readFile(join(repo, '.gitignore'), 'utf8')
+      await writeFile(join(repo, '.gitignore'), `${existingIgnore}\n/private-cache/\n`)
+      await symlink(join(repo, 'private-cache'), join(repo, 'cache-link'), 'junction')
+      await mkdir(join(repo, 'nested', '.git'), { recursive: true })
+      await writeFile(join(repo, 'nested', '.git', 'config'), 'fixture-nested-git-secret')
     }
     const signal = new AbortController().signal
     const largeTarget = await f.ctx.fs.resolve(join(f.alphaPath, 'large.bin'), { signal })
@@ -659,7 +669,7 @@ describe('read-only multi-repository coordination', () => {
     for (const request of childRequests) expect(request.tools?.map(tool => tool.name).sort()).toEqual(REPO_READ_TOOLS)
     for (const child of f.childAgents.values()) {
       const results = child.session.snapshotEvents().filter(event => event.type === 'tool/result')
-      expect(results).toHaveLength(30)
+      expect(results).toHaveLength(33)
       const errorCodes = results.flatMap(event => event.type === 'tool/result' && event.data.error !== undefined
         ? [event.data.error.code] : [])
       const largeReadResult = results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'read-large')
@@ -674,6 +684,13 @@ describe('read-only multi-repository coordination', () => {
       expect(errorCodes).toContain('SECRET_PATH_DENIED')
       expect(errorCodes).toContain('STAGED_ENTRY_UNAVAILABLE')
       expect(errorCodes).toContain('STAGED_CONTENT_BINARY')
+      const resultFor = (id: string) => results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === id)
+      expect(resultFor('read-git-alias')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(resultFor('read-ignored-alias')).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
+      expect(resultFor('read-nested-git-config')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(resultFor('staged-nested-git')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(JSON.stringify(results)).not.toContain('fixture-ignored-alias-secret')
+      expect(JSON.stringify(results)).not.toContain('fixture-nested-git-secret')
       const attemptedCallIds = [
         'attempt-write', 'attempt-edit', 'attempt-patch', 'attempt-shell', 'attempt-pwsh',
         'attempt-child', 'attempt-coordination', 'attempt-policy-change', 'attempt-escalation',
