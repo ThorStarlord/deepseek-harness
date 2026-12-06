@@ -253,10 +253,15 @@ function createAgent(ctx: Context, id: ReturnType<typeof SessionId>, cwd?: strin
   return { agent, session, steeredMessages }
 }
 
-/** Give the queued reconsideration to a turn, as the real AgentLoop inbox claim does. */
-function claimSteered(ctx: Context, agent: Agent, messages: readonly UserMessage[], turn = 1): void {
+/** Give the queued strategic instruction to a turn, as the real AgentLoop inbox claim does. */
+function claimSteered(
+  ctx: Context,
+  agent: Agent,
+  messages: readonly UserMessage[],
+  turn = 1,
+): void {
   const message = messages.at(-1)
-  if (message === undefined) throw new Error('No steered reconsideration message was available to claim')
+  if (message === undefined) throw new Error('No steered strategic message was available to claim')
   agent.inbox.remove(message.id)
   ctx.emit('agent/inbox/claimed', { agent, message, turn })
 }
@@ -281,19 +286,6 @@ async function run(test: Awaited<ReturnType<typeof harness>>, suffix: string, ag
   )
   if (execution === undefined) throw new Error('/activity was not registered')
   return execution.result
-}
-
-/** Give the queued assessment to a turn, as the real AgentLoop inbox claim does. */
-function claimSteered(
-  ctx: Context,
-  agent: Agent,
-  messages: readonly UserMessage[],
-  turn = 1,
-): void {
-  const message = messages.at(-1)
-  if (message === undefined) throw new Error('No steered assessment message was available to claim')
-  agent.inbox.remove(message.id)
-  ctx.emit('agent/inbox/claimed', { agent, message, turn })
 }
 
 function appendSuccessfulCoordinatorResult(
@@ -3023,7 +3015,7 @@ it('treats coordinator roots case-sensitively outside win32', async () => {
 it('passes the Session working directory to Skill loading', async () => {
   const test = await harness()
   const created = createAgent(test.ctx, SessionId(`cwd-assessment-${randomUUID()}`), 'C:\\session-cwd')
-  const getSkill = vi.spyOn(created.skills, 'get')
+  const getSkill = vi.spyOn(test.skills, 'get')
   const activity = await test.ctx.homeActivities.create({
     name: 'Session cwd', objective: 'Load Skills relative to the Session working directory.',
     boundaries: { inScope: ['Read selected sources.'], outOfScope: ['Do not implement.'] },
@@ -3032,6 +3024,7 @@ it('passes the Session working directory to Skill loading', async () => {
   await expect(run(test, ` assess ${activity.id} ${selectedIds[0]} ${selectedIds[1]}`, created.agent))
     .resolves.toMatchObject({ kind: 'success' })
   expect(getSkill).toHaveBeenCalledWith('using-sensemaking', expect.objectContaining({ cwd: 'C:\\session-cwd' }))
+  expect(test.skillLookups.at(-1)?.cwd).toBe('C:\\session-cwd')
 })
 
 it('rejects assessment before setup when the active profile has no repository coordinator', async () => {
