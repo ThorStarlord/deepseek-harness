@@ -18,6 +18,9 @@ const contextOptions = {
   overlayPaths: [overlayPath],
   prepare(ctx: Context) {
     ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
+    // Annotation commands never reach the Session Controller; the headless profile composes no
+    // Web Remote stack, so a stub keeps the command plugin activatable for this coverage.
+    ctx.provide('sessionController', {} as never)
   },
 } as const
 

@@ -19,9 +19,14 @@ import { executeActivityDelegation, renderActivityDelegation } from './delegatio
 import { executeActivityContinuation } from './continuation-command.ts'
 import { renderActivityNextActions } from './next-actions.ts'
 import { executeAssociationCommand, renderActivityAssociations } from './association-command.ts'
+import { CONFIGURATION_USAGE, executeConfigurationCommand } from './configuration-command.ts'
 import { executeActivityHandoffCommand, renderActivityHandoffs } from './handoff-command.ts'
 import { executeActivityAnnotationCommand, renderActivityAnnotations } from './annotation-command.ts'
 import { executeActivityReviewCommand, renderActivityReview } from './review-command.ts'
+import { registerActivityResponsibilityStatusTool } from './responsibility-status.ts'
+import { registerActivityCoordinationSetupTool } from './coordination-setup.ts'
+import { registerActivityCoordinationTargetsTool } from './coordination-targets.ts'
+import { registerActivityObjectiveTools } from './objective-dispatch.ts'
 
 export const name = 'command-home-activity'
 export const inject = [
@@ -37,11 +42,14 @@ export const inject = [
   'homeActivityHandoffs',
   'homeActivityReviews',
   'homeActivityAnnotations',
+  'homeActivityResponsibilities',
   'workspaceRegistry',
   'sessionPersistence',
+  'sessionController',
+  'approval',
 ]
 
-const USAGE = 'Usage: /activity create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>'
+const USAGE = `Usage: /activity create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | ${CONFIGURATION_USAGE} | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>`
 const MAX_INPUT_BYTES = 16_384
 
 type ActivityCommand =
@@ -88,12 +96,16 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.commands.register({
     definitionId: CommandDefinitionId('@deepseek-ai/dsh-command-home-activity'),
     name: 'activity',
-    description: 'Create, list, reopen, associate, and explicitly assess saved Activities; record external handoffs, artifact pointers, coordination notes, and outcome reviews; explicitly delegate one DSH-native task or one-shot Codex or Claude Code task, or start a new provider request under the saved objective and a selected in-scope statement',
-    input: { hint: 'create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>' },
+    description: 'Create, list, reopen, associate, and explicitly assess saved Activities; apply one owner-reviewed coordination configuration proposal; record external handoffs, artifact pointers, coordination notes, and outcome reviews; explicitly delegate one DSH-native task or one-shot Codex or Claude Code task, or start a new provider request under the saved objective and a selected in-scope statement',
+    input: { hint: `create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | ${CONFIGURATION_USAGE} | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>` },
     recordInput: false,
     handler: invocation => execute(ctx, invocation),
   }))
   ctx.effect(() => registerActivityStrategicBriefTool(ctx), 'Activity Strategic Brief recorder')
+  ctx.effect(() => registerActivityResponsibilityStatusTool(ctx), 'Activity responsibility status reporter')
+  ctx.effect(() => registerActivityCoordinationSetupTool(ctx), 'Activity coordination setup')
+  ctx.effect(() => registerActivityCoordinationTargetsTool(ctx), 'Activity coordination target discovery')
+  ctx.effect(() => registerActivityObjectiveTools(ctx), 'Activity objective dispatch and result collection')
 }
 
 async function execute(ctx: Context, invocation: CommandInvocation): Promise<CommandResult> {
@@ -103,6 +115,8 @@ async function execute(ctx: Context, invocation: CommandInvocation): Promise<Com
   if (annotationResult !== undefined) return annotationResult
   const associationResult = await executeAssociationCommand(ctx, invocation)
   if (associationResult !== undefined) return associationResult
+  const configurationResult = await executeConfigurationCommand(ctx, invocation)
+  if (configurationResult !== undefined) return configurationResult
   const reviewResult = await executeActivityReviewCommand(ctx, invocation)
   if (reviewResult !== undefined) return reviewResult
   const command = parseCommand(invocation.rawInput)

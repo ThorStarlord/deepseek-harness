@@ -34,5 +34,14 @@
     - id: home-activity-annotations
       name: '@deepseek-ai/dsh-home-activity/annotations'
 
+    - id: home-activity-handoffs
+      name: '@deepseek-ai/dsh-home-activity/handoffs'
+
+    - id: home-activity-responsibilities
+      name: '@deepseek-ai/dsh-home-activity/responsibilities'
+
+    - id: home-activity-strategic-episodes
+      name: '@deepseek-ai/dsh-home-activity/strategic-episodes'
+
     - id: command-home-activity
       name: '@deepseek-ai/dsh-command-home-activity'

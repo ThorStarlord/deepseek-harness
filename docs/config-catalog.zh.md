@@ -4950,6 +4950,7 @@ export interface Config {
 | `@deepseek-ai/dsh-client-modules` | `loader` | [`packages/client/modules/src/index.ts`](../packages/client/modules/src/index.ts) |
 | `@deepseek-ai/dsh-client-resources` | — | [`packages/client/resources/src/index.ts`](../packages/client/resources/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-action-cards` | — | [`packages/experimental/client-ui-action-cards/src/index.ts`](../packages/experimental/client-ui-action-cards/src/index.ts) |
+| `@deepseek-ai/dsh-client-ui-activity-coordination` | — | [`packages/client/ui-activity-coordination/src/index.ts`](../packages/client/ui-activity-coordination/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-agent-preset` | — | [`packages/client/ui-agent-preset/src/index.ts`](../packages/client/ui-agent-preset/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-agent-team` | — | [`packages/client/ui-agent-team/src/index.ts`](../packages/client/ui-agent-team/src/index.ts) |
 | `@deepseek-ai/dsh-client-ui-approval` | — | [`packages/client/ui-approval/src/index.ts`](../packages/client/ui-approval/src/index.ts) |
@@ -5007,7 +5008,7 @@ export interface Config {
 | `@deepseek-ai/dsh-command-compact` | `commands` · `compaction` | [`packages/compaction/command-compact/src/index.ts`](../packages/compaction/command-compact/src/index.ts) |
 | `@deepseek-ai/dsh-command-feedback` | `commands` | [`packages/feedback/command-feedback/src/index.ts`](../packages/feedback/command-feedback/src/index.ts) |
 | `@deepseek-ai/dsh-command-goal` | `commands` · `goals` | [`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts) |
-| `@deepseek-ai/dsh-command-home-activity` | `commands` · `tools` · `agents` · `homeActivities` · `homeActivityStrategicEpisodes` · `homeActivityDelegations` · `subagents` · `homeActivityAssociations` · `homeActivityArtifacts` · `homeActivityHandoffs` · `homeActivityReviews` · `homeActivityAnnotations` · `workspaceRegistry` · `sessionPersistence` | [`packages/interaction/command-home-activity/src/index.ts`](../packages/interaction/command-home-activity/src/index.ts) |
+| `@deepseek-ai/dsh-command-home-activity` | `commands` · `tools` · `agents` · `homeActivities` · `homeActivityStrategicEpisodes` · `homeActivityDelegations` · `subagents` · `homeActivityAssociations` · `homeActivityArtifacts` · `homeActivityHandoffs` · `homeActivityReviews` · `homeActivityAnnotations` · `homeActivityResponsibilities` · `workspaceRegistry` · `sessionPersistence` · `sessionController` · `approval` | [`packages/interaction/command-home-activity/src/index.ts`](../packages/interaction/command-home-activity/src/index.ts) |
 | `@deepseek-ai/dsh-commands` | — | [`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts) |
 | `@deepseek-ai/dsh-compaction-image-offload` | `agents` · `sessions` | [`packages/compaction/compaction-image-offload/src/index.ts`](../packages/compaction/compaction-image-offload/src/index.ts) |
 | `@deepseek-ai/dsh-computer-use` | — | [`packages/computer-use/computer-use/src/index.ts`](../packages/computer-use/computer-use/src/index.ts) |
