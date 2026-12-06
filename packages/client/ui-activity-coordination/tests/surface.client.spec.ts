@@ -565,6 +565,10 @@ describe('Activity coordination discovery', () => {
       ['oversized prerequisite', { ...valid, proposal: { ...valid.proposal, prerequisites: ['x'.repeat(1_001)] } }, 'invalid'],
       ['too many conflicts', { ...valid, proposal: { ...valid.proposal, conflictingWork: Array.from({ length: 33 }, () => 'conflict') } }, 'invalid'],
       ['non-array conflicts', { ...valid, proposal: { ...valid.proposal, conflictingWork: 'none' } }, 'invalid'],
+      ['carriage-return task', { ...valid, proposal: { ...valid.proposal, task: 'Inspect one Session\rThen another' } }, 'invalid'],
+      ['hidden control task', { ...valid, proposal: { ...valid.proposal, task: 'Inspect one Session\u0007Then another' } }, 'invalid'],
+      ['DEL in in-scope item', { ...valid, proposal: { ...valid.proposal, inScope: ['Inspect one Session\u007F'] } }, 'invalid'],
+      ['control in expected outcome', { ...valid, proposal: { ...valid.proposal, expectedOutcome: 'One report\u0000' } }, 'invalid'],
     ]
     for (const [name, payload, reason] of rejectedPayloads) {
       const harness = surface({ sourceMessageText: structuredProposalMessage(payload) })
@@ -581,6 +585,10 @@ describe('Activity coordination discovery', () => {
 
     const unreadable: readonly [string, string, string][] = [
       ['a malformed body', structuredProposalMessage('{'), 'malformed'],
+      ['a repeated object key', structuredProposalMessage({
+        ...valid,
+        proposal: valid.proposal,
+      }).replace('"task":', `"task":${JSON.stringify(JSON.stringify(valid.proposal.task))},"task":`), 'malformed'],
       ['two complete blocks', structuredProposalMessage(valid) + '\n' + structuredProposalMessage(valid), 'duplicate'],
       ['an unterminated second block', structuredProposalMessage(valid) + '\n```dsh-activity-responsibility-proposal\n', 'duplicate'],
     ]
