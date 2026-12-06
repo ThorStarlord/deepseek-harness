@@ -3,6 +3,7 @@
  * @module @deepseek-ai/dsh-command-home-activity/strategic-command
  */
 
+import { releaseSettledRequest } from './strategic-lifecycle.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -111,7 +112,7 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
       request.turnEnded = true
       if (!request.saved && !request.saveStarted) request.cancelled = true
     }
-    if (request !== undefined) releaseSettledRequest(pending, sessionId, request)
+    if (request !== undefined) releaseSettledRequest(pending, sessionId, request, request.coordinatorCallIds.size > 0)
     disposeDrainedRegistration()
   })
   const removeStale = (agent: Agent): void => {
@@ -133,7 +134,7 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
     request.cancelled = true
     if (request.saveStarted) return
     if (request.claimedTurn !== undefined) {
-      releaseSettledRequest(pending, sessionId, request)
+      releaseSettledRequest(pending, sessionId, request, request.coordinatorCallIds.size > 0)
       return
     }
     request.removeMessage()
@@ -180,7 +181,7 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
     for (const [sessionId, request] of pending) {
       if (request.saveStarted) continue
       if (request.saved) {
-        releaseSettledRequest(pending, sessionId, request)
+        releaseSettledRequest(pending, sessionId, request, request.coordinatorCallIds.size > 0)
         continue
       }
       if (request.claimedTurn !== undefined) {
@@ -738,22 +739,13 @@ function sameWorkspacePath(left: string, right: string): boolean {
   return normalizeWorkspacePath(left) === normalizeWorkspacePath(right)
 }
 
-function releaseSettledRequest(
-  pending: ActivityStrategicPendingRequests,
-  sessionId: string,
-  request: PendingAssessment,
-): void {
-  if (request.turnEnded && !request.saveStarted && request.coordinatorCallIds.size === 0
-    && pending.get(sessionId) === request) pending.delete(sessionId)
-}
-
 function prunePending(pending: ActivityStrategicPendingRequests, onSettled: () => void): void {
   const now = Date.now()
   for (const [sessionId, request] of pending) {
     if (request.expiresAt > now || request.saveStarted || request.saved) continue
     if (request.claimedTurn !== undefined) {
       request.cancelled = true
-      releaseSettledRequest(pending, sessionId, request)
+      releaseSettledRequest(pending, sessionId, request, request.coordinatorCallIds.size > 0)
       continue
     }
     request.removeMessage()
@@ -873,13 +865,13 @@ function createRecordTool(
         const episode = await ctx.homeActivityStrategicEpisodes.record(report)
         request.saved = true
         request.saveStarted = false
-        releaseSettledRequest(pending, sessionId, request)
+        releaseSettledRequest(pending, sessionId, request, request.coordinatorCallIds.size > 0)
         onSettled()
         return { saved: true, episodeId: episode.id, revision: episode.revision, recordedAt: episode.recordedAt }
       } catch (error: unknown) {
         request.saveStarted = false
         request.cancelled = true
-        releaseSettledRequest(pending, sessionId, request)
+        releaseSettledRequest(pending, sessionId, request, request.coordinatorCallIds.size > 0)
         onSettled()
         if (error instanceof ActivityStrategicEpisodeError || error instanceof ActivityStrategicEpisodeStorageError
           || (error instanceof Error

@@ -2,6 +2,7 @@
  * @module @deepseek-ai/dsh-command-home-activity/strategic-reentry-command
  */
 
+import { releaseSettledRequest } from './strategic-lifecycle.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -442,14 +443,6 @@ function createRecorder(
       }
     },
   }
-}
-
-function releaseSettledRequest(
-  pending: Map<string, PendingDeliberation>,
-  sessionId: string,
-  request: PendingDeliberation,
-): void {
-  if (request.turnEnded && !request.saveStarted && pending.get(sessionId) === request) pending.delete(sessionId)
 }
 
 function prune(pending: Map<string, PendingDeliberation>, onSettled: () => void): void {
