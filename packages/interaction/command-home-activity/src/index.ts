@@ -57,6 +57,14 @@ export const inject = [
 const USAGE = `Usage: /activity create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | consider cancel | consider <activity-id> <brief-revision> <decision-question> | decisions <activity-id> | decision <activity-id> <decision-revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | ${CONFIGURATION_USAGE} | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>`
 const MAX_INPUT_BYTES = 16_384
 
+/** Mark an outcome that requests an owner decision rather than recording one.
+ * @param outcome - recorded advisory outcome of one strategic deliberation.
+ * @returns  requested for owner-reserved outcomes, otherwise an empty string.
+ */
+function requestedOutcome(outcome: string): string {
+  return outcome === 'owner-decision' || outcome === 'thesis-review' ? ' requested' : ''
+}
+
 type ActivityCommand =
   | { readonly kind: 'list' }
   | { readonly kind: 'create'; readonly input: string }
@@ -231,7 +239,7 @@ async function execute(
           ? `No saved strategic deliberations for Activity ${activity.id}. Use /activity consider ${activity.id} <brief-revision> <decision-question> to reconsider one historical brief.`
           : [
             `Strategic Deliberations for Activity ${activity.id} (advisory only):`,
-            ...deliberations.map(item => `Decision ${item.revision}: ${item.outcome}/${item.disposition}; source brief ${item.sourceEpisodeRevision} (${item.sourceEpisodeId}); ${item.proposedResponsibility ?? 'no responsibility selected'}; recorded ${item.recordedAt}.`),
+            ...deliberations.map(item => `Decision ${item.revision}: ${item.outcome}${requestedOutcome(item.outcome)}/${item.disposition}; source brief ${item.sourceEpisodeRevision} (${item.sourceEpisodeId}); ${item.proposedResponsibility ?? 'no responsibility selected'}; recorded ${item.recordedAt}.`),
             `Use /activity decision ${activity.id} <decision-revision> to inspect a saved deliberation.`,
           ].join('\n'),
       }
@@ -308,7 +316,7 @@ function renderDeliberationHistory(
   const latest = deliberations.reduce((_previous, current) => current)
   return [
     'Strategic Deliberations (agent-authored advisory; not owner decisions, verification, or acceptance):',
-    `Latest decision ${latest.revision}: ${latest.outcome}/${latest.disposition}; based on brief ${latest.sourceEpisodeRevision}; ${latest.proposedResponsibility ?? 'no responsibility selected'}.`,
+    `Latest decision ${latest.revision}: ${latest.outcome}${requestedOutcome(latest.outcome)}/${latest.disposition}; based on brief ${latest.sourceEpisodeRevision}; ${latest.proposedResponsibility ?? 'no responsibility selected'}.`,
     `${deliberations.length} deliberation revision${deliberations.length === 1 ? '' : 's'} saved. Use /activity decisions ${activityId} to list or /activity decision ${activityId} <revision> to inspect one.`,
   ]
 }
