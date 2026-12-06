@@ -31,6 +31,8 @@ kind: "package-reference"
 
 在后续协调 Session 中重新考虑任务时，展开已保存的责任历史并选择“将此责任添加到当前对话”。DSH 会将完整的只追加记录作为用户消息排队；记录超过消息限制时会拒绝添加，提交状态不确定时必须先检查当前对话。
 
+请协调者返回一个标记为 `dsh-responsibility` 的围栏代码块，其中的 JSON 对象恰好包含六个字段：`task` 和 `expectedOutcome` 为非空字符串；`inScope`、`outOfScope`、`prerequisites` 和 `conflictingWork` 为非空单行字符串数组（`inScope` 至少包含一项）。例如：`{"task":"Inspect selected repository evidence.","inScope":["Read relevant source"],"outOfScope":["No changes"],"expectedOutcome":"Report findings.","prerequisites":[],"conflictingWork":[]}`。从该已完成的助手消息打开**提出责任建议**，选择 Activity，再选择**使用建议字段（替换草稿）**，将六个字段复制到可编辑表单。不会推断所选目标。不完整、格式错误、含糊或过长的代码块仍允许手动编辑。重新检查来源消息、编辑字段、保存提案并单独确认发送；导入草稿不会保存或派发责任。
+
 <a id="understand-the-implementation"></a>
 ## 了解实现
 

@@ -31,6 +31,8 @@ The user selects an Activity and its associated Workspace/Session pairs, preview
 
 To reconsider a prior responsibility in another coordinator Session, expand its saved history and choose **Add this responsibility to this conversation**. DSH queues the complete append-only record as a user message; it refuses records over the message limit, and an uncertain submission requires checking the current conversation before trying again.
 
+Ask the coordinator to return one fenced code block tagged `dsh-responsibility` containing a JSON object with exactly six fields: `task` and `expectedOutcome` are nonempty strings; `inScope`, `outOfScope`, `prerequisites`, and `conflictingWork` are arrays of nonempty single-line strings (`inScope` must contain at least one item). For example: `{"task":"Inspect selected repository evidence.","inScope":["Read relevant source"],"outOfScope":["No changes"],"expectedOutcome":"Report findings.","prerequisites":[],"conflictingWork":[]}`. From that finalized assistant message, open **Propose responsibility**, choose the Activity, and select **Use suggested fields (replace draft)** to copy the six fields into the editable form. The selected target is never inferred. Incomplete, malformed, ambiguous, or oversized blocks leave manual editing available. Recheck the source message, edit the fields, save the proposal, and separately confirm delivery; importing the draft does not save or dispatch it.
+
 ## Understand the implementation
 
 <details>

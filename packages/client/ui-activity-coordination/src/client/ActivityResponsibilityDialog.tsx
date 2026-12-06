@@ -5,6 +5,7 @@ import type { ActivityCoordinationProps } from './slots.ts'
 import type { ActivityCoordinationState } from './surface.ts'
 import { ActivityResponsibilityHistory } from './ActivityResponsibilityHistory.tsx'
 import { ScrollableEvidence } from './ScrollableEvidence.tsx'
+import { structuredResponsibilityDraft } from './proposal-draft.ts'
 import css from './CoordinateDialog.module.css'
 
 /** Render one selected assistant recommendation as an editable proposal and exact confirmation.
@@ -21,6 +22,9 @@ export function ActivityResponsibilityDialog({
   const activity = state.activities.find(item => item.activity.id === state.selectedActivityId)
   const selectedTarget = state.candidates.find(candidate => candidate.key === state.responsibilityDraft.targetKey)
   const proposal = state.proposalFact?.proposal
+  const suggestedDraft = state.sourceMessage === null
+    ? undefined
+    : structuredResponsibilityDraft(state.sourceMessage.text, state.sourceMessage.truncated)
   const busy = state.phase === 'loading' || state.responsibilityPhase === 'saving' || state.responsibilityPhase === 'dispatching'
   const canSave = state.responsibilityPhase === 'draft'
     && state.sourceMessage !== null
@@ -134,6 +138,12 @@ export function ActivityResponsibilityDialog({
         {state.responsibilityPhase === 'draft' && (
           <section className={css.form} aria-label={t('responsibility.proposal.heading')}>
             <h3>{t('responsibility.proposal.heading')}</h3>
+            {suggestedDraft !== undefined && (
+              <Button variant="outline" disabled={busy || state.selectedActivityId === null}
+                onClick={() => { editProposalDraft(suggestedDraft) }}>
+                {t('responsibility.proposal.importDraft')}
+              </Button>
+            )}
             <label className={css.field}>
               <span>{t('responsibility.field.task')}</span>
               <input
