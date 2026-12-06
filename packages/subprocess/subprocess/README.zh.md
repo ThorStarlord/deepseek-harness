@@ -81,8 +81,6 @@ const output = handle.collected.stdout?.readFrom(0)
 
 readOnlyGitEnvironment(process.platform, filterDrivers) 返回新的 Git 专用环境，禁用系统和全局配置、hooks、fsmonitor、分页、提示以及继承的仓库选择变量。执行工作树比较前，调用方要求 Git 为 2.31 或更高版本，以确保 Git 应用禁用 core.fsmonitor 和已配置 filter 的索引式环境覆盖。随后调用方通过有界的只读 Git 配置查询枚举 filter driver 名称，并将其传入 filterDrivers；该环境会在本次比较中禁用每个 driver 的 clean 和 process helper，且不修改仓库配置。如果列表不完整或 Git 版本不受支持，调用方不得运行比较。查询与比较属于两个独立进程；枚举后新增的 filter 仍可能在比较期间运行，因此此 helper 不会隔离 Git 与并发的本地配置写入。此 helper 不限制命令参数，也不应用 sandbox；调用方仍需负责那些检查以及输出和进程生命周期策略。
 
-`readOnlyGitPathspec(path)` 会将使用斜杠分隔的仓库相对路径锚定到仓库根目录，并转义固定 Git 命令中的 pathspec 元字符。它不会验证路径包含性，也不能替代调用方的文件系统检查。
-
 子进程永远不会隐式继承 harness 的环境秘密：形似凭据的名称与环境中的 `DSH_*` 事实都会被清除，调用方显式的 `env` 在该清除之后合并。有意转发的凭据或当前的 `DSH_*` 部署事实仍会到达子进程；显式的 `undefined` 墓碑值则移除一个普通的环境项。
 
 ### 可能出错的地方

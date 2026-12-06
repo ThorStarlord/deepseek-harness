@@ -151,7 +151,6 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
     pending.delete(sessionId)
     disposeDrainedRegistration()
   })
-  for (const agent of ctx.agents.list()) removeStale(agent)
   const disposeCreated = ctx.on('agent/created', ({ agent }) => {
     removeStale(agent)
     return undefined
@@ -172,6 +171,7 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
     pending.clear()
   }
   preparationSettledByContext.set(ctx, disposeDrainedRegistration)
+  for (const agent of ctx.agents.list()) removeStale(agent)
   const dispose = (): void => {
     if (disposeRequested) return
     disposeRequested = true

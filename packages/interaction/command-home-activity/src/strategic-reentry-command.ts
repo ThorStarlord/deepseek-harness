@@ -94,6 +94,9 @@ export function createActivityStrategicDeliberationController(ctx: Context): Del
       }
       return 'This Activity Strategic Deliberation request expired. Inspect saved decisions before starting a new request.'
     }
+    if (request.claimedTurn === undefined) {
+      return 'This Activity Strategic Deliberation is queued but no model turn has claimed it; model tool calls are blocked until it is claimed or canceled.'
+    }
     return execution.name === RECORD_TOOL && !request.saveStarted ? undefined
       : 'Only the Activity Strategic Deliberation recorder is available during this explicit historical reconsideration; repository, provider, delegation, and other model tools are blocked.'
   }
@@ -110,6 +113,7 @@ export function createActivityStrategicDeliberationController(ctx: Context): Del
         when: ({ agent }) => {
           const request = pending.get(String(agent.session.id))
           return request !== undefined && request.agentId === String(agent.id)
+            && request.claimedTurn !== undefined
             && request.expiresAt > Date.now() && !request.cancelled && !request.saved && !request.saveStarted
         },
       })
@@ -134,9 +138,14 @@ export function createActivityStrategicDeliberationController(ctx: Context): Del
       const disposeDiscarded = ctx.on('agent/inbox/discarded', ({ agent, message }) => {
         const sessionId = String(agent.session.id)
         const request = pending.get(sessionId)
-        if (request?.messageId !== message.id) return
+        if (request === undefined || request.agentId !== String(agent.id) || request.messageId !== message.id) return
         request.cancelled = true
         if (request.saveStarted) return
+        if (request.claimedTurn !== undefined) {
+          releaseSettledRequest(pending, sessionId, request)
+          return
+        }
+        request.removeMessage()
         pending.delete(sessionId)
         disposeDrainedRegistration()
       })
@@ -382,6 +391,7 @@ function createRecorder(
       const sessionId = String(agent.session.id)
       const request = pending.get(sessionId)
       if (request === undefined || request.agentId !== String(agent.id) || request.requestId !== args.requestId
+        || request.claimedTurn === undefined
         || request.expiresAt <= Date.now() || request.cancelled || request.saved || request.saveStarted) {
         throw new Error('Activity Strategic Deliberation recording does not match a live explicit request')
       }

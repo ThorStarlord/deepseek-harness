@@ -127,12 +127,9 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 
 #### KV 缓存影响
 
-显式评估会把 Activity 目标、所选 Workspace 根目录和已加载的 Sensemaking Skill 正文加入当前 Session。现有协调器只有在针对确切任务和所选仓库另行获得一次性批准后，才会为每个仓库启动一个只读 DSH 子级 Session；这些 Session 可以检查仓库来源，但不能实现或修改任一仓库。评估本身不会启动实现、授予写入权限或更改活动 Agent 现有的工具和权限。实现委派仍是单独的 Activity 操作，并使用其自身的提供方授权。只有存在已准入或结果未确定的 Activity 责任分配时，实时根 DSH Session 才会看到目标状态工具。该工具会追加进展、等待、可供审查、受阻或失败等自我报告状态；它不能分派工作，也不能更改完成、验证或接受状态。协调某个已保存 Activity 的实时根 DSH Session 还会看到目标清单工具，但前提是该 Activity 同时关联了这个 Session 和它自己的某个 Workspace——仅关联 Session 不授予任何内容，这与协调写入路径一致。该工具只列出有界的 Activity 元数据和每个关联根 Session 的 Workspace 标题，仅当两个关联 Workspace 标题相同时才打印确切 Workspace 路径，省略所有 Activity、Workspace 和 Session 标识，不读取任何 Session 内容，且不能启动、恢复或向任何 Session 发送消息。
+显式评估会把 Activity 目标、所选 Workspace 根目录和已加载的 Sensemaking Skill 正文加入当前 Session。现有协调器只有在针对确切任务和所选仓库另行获得一次性批准后，才会为每个仓库启动一个只读 DSH 子级 Session；这些 Session 可以检查仓库来源，但不能实现或修改任一仓库。评估本身不会启动实现、授予写入权限或更改活动 Agent 现有的工具和权限。实现委派仍是单独的 Activity 操作，并使用其自身的提供方授权。只有存在已准入或结果未确定的 Activity 责任分配时，实时根 DSH Session 才会看到目标状态工具。该工具会追加进展、等待、可供审查、受阻或失败等自我报告状态；它不能分派工作，也不能更改完成、验证或接受状态。协调某个已保存 Activity 的实时根 DSH Session 还会看到目标清单工具，但前提是该 Activity 同时关联了这个 Session 和它自己的某个 Workspace——仅关联 Session 不授予任何内容，这与协调写入路径一致。该工具只列出有界的 Activity 元数据和每个关联根 Session 的 Workspace 标题，仅当两个关联 Workspace 标题相同时才打印确切 Workspace 路径，省略所有 Activity、Workspace 和 Session 标识，不读取任何 Session 内容，且不能启动、恢复或向任何 Session 发送消息。 重新审议会加入 Activity 意图、确切的历史简报记录、新问题和已加载的 Skill；它不会加载当前仓库数据。其请求守卫只允许结构化记录工具，并在认领该请求的轮次结束前拒绝所有仓库、提供方和委派工具。
 模型体验通过显式的 `/activity assess`、`/activity consider`、`/activity delegate` 或 `/activity continue` 命令间接产生。评估会在协调器获得单独批准后读取所选仓库。重议会用一份已保存的历史简报和已加载的 Sensemaking Skills 引导当前 Agent，追加独立建议决策，并在该请求期间阻止仓库读取和执行工具。委派会启动一次提供方执行，并分别记录请求、DSH 准入和提供方报告，不会暗示结果已验证或被用户接受。继续请求会根据已保存目标、选定的描述性范围语句和用户下一步创建新请求，不会恢复先前的提供方执行。
 
-#### KV 缓存影响
-
-显式评估会把 Activity 目标、所选 Workspace 根目录和已加载的 Sensemaking Skill 正文加入当前 Session。重议会加入 Activity 意图、确切的历史简报、新问题和已加载 Skill；不会加载当前仓库数据。请求级守卫只允许结构化记录工具，并拒绝所有仓库、提供方和委派工具，直到当前轮次结束。两种操作都不会授予写入权限或更改已配置权限。实现委派仍是单独的 Activity 操作，并使用其自身的提供方授权。
 
 ## 已知限制与后续工作
 <a id="known-limitations-and-deferred-work"></a>
@@ -142,7 +139,6 @@ Activity 范围说明描述请求的工作；它们不会更改提供方权限�
 - Web composer 与 SDK session.run() 是受支持的交互界面；没有独立 Activity 浏览器或原生 Desktop 命令。SDK profile 必须加载 Home Activity 插件。
 - 创建输入为 JSON 文本，且此命令不支持编辑或删除 Activity。`/activity continue` 会记录一项新的明确请求；选择描述性范围语句无法在语义上证明下一步符合该语句，也不会限制提供方权限。Codex 和 Claude Code 执行仍为一次性操作，Activity 无法恢复、检查或回滚它们。Session 目录只显示摘要元数据，不检查子级对话或证明提供方已准入。
 - 评估要求两个已注册 Workspace 和接收 Agent 的 DSH Skill registry 中可用的两个 Sensemaking Skills。记录器会将仓库 id、`HEAD` 修订、工作树状态和观察时间绑定到来源 Session 中匹配的成功协调器工具结果，但不会独立检查来源内容、引用或发现。来源不可用、存在未提交变更、观察期间变化或稳定性未知时，简报必须标为不完整。已保存简报由 Agent 撰写，不是独立验证或用户接受；重新打开 Activity 不会重新检查仓库修订，因此当前适用性可能不确定。评估会安装与排队指令及其认领轮次绑定的请求级工具守卫。直到简报保存或取消、该认领轮次结束、已获准的协调器调用返回且已开始的保存落定之前，它会阻止无关的模型工具调用。未认领指令会在取消、过期、命令卸载、Agent 释放或重启/孤立清理时移除，因此不会在没有守卫的情况下执行。守卫不会更改已配置的权限；经批准的仓库分析会为每个选定 Workspace 启动一个只读 DSH 子级 Session。
-- 评估要求两个已注册 Workspace 和接收 Agent 的 DSH Skill registry 中可用的两个 Sensemaking Skills。记录器会将仓库 id、`HEAD` 修订、工作树状态和观察时间绑定到来源 Session 中匹配的成功协调器工具结果，但不会独立检查来源内容、引用或发现。来源不可用、存在未提交变更、观察期间变化或稳定性未知时，简报必须标为不完整。已保存简报由 Agent 撰写，不是独立验证或用户接受；重新打开 Activity 不会重新检查仓库修订，因此当前适用性可能不确定。评估会安装请求级工具守卫，直到简报保存或取消且当前轮次结束前阻止无关的模型工具调用。守卫不会更改已配置的权限；经批准的仓库分析会为每个选定 Workspace 启动一个只读 DSH 子级 Session。
 - 战略重议要求两个 Sensemaking Skills 均可加载，但只使用已保存简报证据。其决定是 agent 撰写的建议记录，不是所有者决策、独立验证或用户接受；来源新鲜度仍未知。工具守卫会在重议期间阻止当前仓库读取和执行。持久化或已渲染交互测试不能证明实时战略有效性。
 - 审核证据及其报告结果由用户提供，DSH 不会检查。用户更改处置前，当前状态保持待处理；报告执行成功不会自动接受结果。
 - `/activity open` 会把已知的提供方停止原因显示为提供方报告的完成、失败、部分输出或拒绝；无法识别的原因仍显示为未知。可用时会显示报告来源和时间，以及不确定状态的来源类别和观察时间。DSH 不会检查已保存报告的新鲜度，因此报告可能已过时；打开 Activity 不会查询提供方后续状态，也不会重试工作。

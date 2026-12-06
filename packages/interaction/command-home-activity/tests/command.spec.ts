@@ -782,6 +782,7 @@ it('reconsiders one exact historical brief and recovers its attributed advisory 
   expect(text).toContain('Loaded Sensemaking Skill: strategic-repository-analysis')
   expect(text).toContain('Do not read repository source or Workspace content')
   expect(text).toContain('The loaded Skill files below are the only files read for this request')
+  claimSteered(test.ctx, test.agent, test.steeredMessages)
   expect(recorderWhen?.({ agent: test.agent } as never)).toBe(true)
   const otherAgentInSession = { ...test.agent, id: brandString('other-agent-in-reentry-session') } as Agent
   expect(recorderWhen?.({ agent: otherAgentInSession } as never)).toBe(false)
@@ -888,7 +889,6 @@ it('reconsiders one exact historical brief and recovers its attributed advisory 
     { requestId, conclusionJson },
     { agent: test.agent, callId: ToolCallId('saved-recorder-call'), signal: new AbortController().signal } as never,
   )).rejects.toThrow('does not match a live explicit request')
-  claimSteered(test.ctx, test.agent, test.steeredMessages)
   test.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   expect(guardDenial(test, 'shell', 'reentry-shell-after-turn-end')).toBeUndefined()
   await expect(recorder.execute(
@@ -976,7 +976,7 @@ it('keeps an unclaimed reconsideration guarded across an unrelated turn end', as
   expect(await run(test, ` consider ${activity.id} ${source.revision} Is this still warranted?`)).toMatchObject({ kind: 'success' })
   expect(test.agent.inbox.nextStep).toHaveLength(1)
   test.session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'user' } } })
-  expect(guardDenial(test, 'shell', 'unrelated-turn-end-guard')).toContain('Only the Activity Strategic Deliberation recorder')
+  expect(guardDenial(test, 'shell', 'unrelated-turn-end-guard')).toContain('no model turn has claimed it')
   expect(test.agent.inbox.nextStep).toHaveLength(1)
 
   claimSteered(test.ctx, test.agent, test.steeredMessages, 2)
@@ -1001,7 +1001,7 @@ it('removes an unclaimed expired request when another Session starts', async () 
     expect(guardDenial(test, 'shell', 'unclaimed-expiry-release', test.agent)).toBeUndefined()
     expect(test.agent.inbox.nextStep).toEqual([])
     expect(guardDenial(test, 'shell', 'unclaimed-expiry-new-session', test.secondaryAgent))
-      .toContain('Only the Activity Strategic Deliberation recorder')
+      .toContain('no model turn has claimed it')
     claimSteered(test.ctx, test.secondaryAgent, test.secondarySteeredMessages)
     test.secondarySession.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     expect(guardDenial(test, 'shell', 'unclaimed-expiry-finished', test.secondaryAgent)).toBeUndefined()
@@ -1024,7 +1024,7 @@ it('releases a reconsideration when its inbox message is discarded or its Agent 
     agent: test.agent,
     message: createUserMessage({ content: [{ type: 'text', text: 'An unrelated inbox message.' }], source: { kind: 'user' } }),
   })
-  expect(guardDenial(test, 'shell', 'unrelated-discard-guard')).toContain('Only the Activity Strategic Deliberation recorder')
+  expect(guardDenial(test, 'shell', 'unrelated-discard-guard')).toContain('no model turn has claimed it')
   test.agent.inbox.remove(discarded.id)
   test.ctx.emit('agent/inbox/discarded', { agent: test.agent, message: discarded })
   expect(guardDenial(test, 'shell', 'discarded-message-release')).toBeUndefined()
@@ -1033,7 +1033,7 @@ it('releases a reconsideration when its inbox message is discarded or its Agent 
   const disposed = test.steeredMessages.at(-1)
   if (disposed === undefined) throw new Error('The follow-up reconsideration did not queue a message')
   test.ctx.emit('agent/disposed', { agent: { ...test.agent, id: SessionId('other-agent') } })
-  expect(guardDenial(test, 'shell', 'other-agent-dispose-guard')).toContain('Only the Activity Strategic Deliberation recorder')
+  expect(guardDenial(test, 'shell', 'other-agent-dispose-guard')).toContain('no model turn has claimed it')
   test.ctx.emit('agent/disposed', { agent: test.agent })
   expect(guardDenial(test, 'shell', 'disposed-agent-release')).toBeUndefined()
 })
@@ -1193,6 +1193,7 @@ it('validates recorder identity and contains structured and unexpected persisten
   const requestId = /Request ID: ([0-9a-f-]{36})/u.exec(requestText)?.[1]
   const recorder = test.registeredTools.get('record_activity_strategic_deliberation')?.definition
   if (requestId === undefined || recorder?.execute === undefined) throw new Error('The explicit request did not register its recorder')
+  claimSteered(test.ctx, test.agent, test.steeredMessages)
   const executeRecorder = (arguments_: unknown, agent: Agent | null = test.agent) => recorder.execute?.(
     arguments_,
     { agent: agent === null ? undefined : agent, callId: ToolCallId('validated-recorder-call'), signal: new AbortController().signal } as never,
@@ -1223,13 +1224,13 @@ it('validates recorder identity and contains structured and unexpected persisten
     .mockRejectedValueOnce(new Error('Unexpected storage adapter failure.'))
   await expect(executeRecorder({ requestId, conclusionJson: validJson }))
     .rejects.toThrow('Known domain rejection. Inspect /activity decisions before retrying.')
-  claimSteered(test.ctx, test.agent, test.steeredMessages)
   test.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
   await run(test, ` consider ${activity.id} ${source.revision} Is a bounded next step still warranted?`)
   const nextText = test.steeredMessages.at(-1)?.content.filter(block => block.type === 'text').map(block => block.text).join('\n') ?? ''
   const nextRequestId = /Request ID: ([0-9a-f-]{36})/u.exec(nextText)?.[1]
   if (nextRequestId === undefined) throw new Error('The follow-up request did not retain its id')
+  claimSteered(test.ctx, test.agent, test.steeredMessages, 2)
   await expect(recorder.execute(
     { requestId: nextRequestId, conclusionJson: validDeliberationJson('Is a bounded next step still warranted?') },
     { agent: test.agent, callId: ToolCallId('unexpected-storage-failure'), signal: new AbortController().signal } as never,
@@ -1331,14 +1332,15 @@ it('keeps an expired deliberation guarded until its Session ends, including duri
     const first = await run(test, line, test.agent)
     expect(first.kind).toBe('success')
     const recorderWhen = test.registeredTools.get('record_activity_strategic_deliberation')?.options.when
-    expect(recorderWhen?.({ agent: test.agent } as never)).toBe(true)
     claimSteered(test.ctx, test.agent, test.steeredMessages)
+    expect(recorderWhen?.({ agent: test.agent } as never)).toBe(true)
     const startedAt = Date.now()
 
     vi.setSystemTime(startedAt + 45 * 60 * 1000 + 1)
     expect(guardDenial(test, 'shell', 'claimed-expiry-guard', test.agent)).toContain('request expired')
     expect(test.agent.inbox.nextStep).toEqual([])
     expect(await run(test, line, test.secondaryAgent)).toMatchObject({ kind: 'success' })
+    claimSteered(test.ctx, test.secondaryAgent, test.secondarySteeredMessages)
     expect(recorderWhen?.({ agent: test.agent } as never)).toBe(false)
     expect(recorderWhen?.({ agent: test.secondaryAgent } as never)).toBe(true)
 
@@ -1368,7 +1370,6 @@ it('keeps an expired deliberation guarded until its Session ends, including duri
     expect(guardDenial(test, 'shell', 'other-session-still-active', test.secondaryAgent))
       .toContain('Only the Activity Strategic Deliberation recorder')
 
-    claimSteered(test.ctx, test.secondaryAgent, test.secondarySteeredMessages)
     await test.commandFiber.dispose()
     expect(guardDenial(test, 'shell', 'unload-keeps-other-session-guarded', test.secondaryAgent))
       .toContain('canceled or could not be confirmed')
@@ -1397,6 +1398,7 @@ it('keeps an expired request guarded while its persistence write is unresolved',
     if (requestId === undefined) throw new Error('The request instruction did not retain its opaque id')
     const recorder = test.registeredTools.get('record_activity_strategic_deliberation')?.definition
     if (recorder?.execute === undefined) throw new Error('The deliberation recorder was not registered')
+    claimSteered(test.ctx, test.agent, test.steeredMessages)
     const conclusionJson = JSON.stringify({
       decisionQuestion: question,
       outcome: 'next-responsibility',
@@ -1434,6 +1436,7 @@ it('keeps an expired request guarded while its persistence write is unresolved',
     vi.setSystemTime(saveBeganAt + 45 * 60 * 1000 + 1)
     expect(await run(test, ` consider ${activity.id} ${source.revision} Is a new responsibility warranted?`, test.secondaryAgent))
       .toMatchObject({ kind: 'success' })
+    claimSteered(test.ctx, test.secondaryAgent, test.secondarySteeredMessages)
     for (const [name, callId] of [
       ['coordinate_repositories', 'saving-expired-repository-read'],
       ['shell', 'saving-expired-shell'],
@@ -1444,7 +1447,6 @@ it('keeps an expired request guarded while its persistence write is unresolved',
         .toEqual(expect.stringContaining('Only the Activity Strategic Deliberation recorder'))
     }
 
-    claimSteered(test.ctx, test.agent, test.steeredMessages)
     test.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     expect(guardDenial(test, 'shell', 'saving-ended-session-still-guarded', test.agent))
       .toContain('Only the Activity Strategic Deliberation recorder')
@@ -1456,7 +1458,6 @@ it('keeps an expired request guarded while its persistence write is unresolved',
     expect(guardDenial(test, 'shell', 'second-session-remains-isolated', test.secondaryAgent))
       .toContain('Only the Activity Strategic Deliberation recorder')
 
-    claimSteered(test.ctx, test.secondaryAgent, test.secondarySteeredMessages)
     test.secondarySession.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     expect(guardDenial(test, 'shell', 'second-session-released', test.secondaryAgent)).toBeUndefined()
   } finally {
@@ -1590,11 +1591,11 @@ it('keeps a saved deliberation terminal through cancel, expiry, and unload', asy
     vi.setSystemTime(savedAt + 45 * 60 * 1000 + 1)
     expect(await run(test, ` consider ${activity.id} ${source.revision} Is a new responsibility warranted?`, test.secondaryAgent))
       .toMatchObject({ kind: 'success' })
+    claimSteered(test.ctx, test.secondaryAgent, test.secondarySteeredMessages)
     expect(guardDenial(test, 'shell', 'saved-expiry-guard', test.agent)).toContain('is saved')
     expect(guardDenial(test, 'shell', 'new-session-guard-after-saved-expiry', test.secondaryAgent))
       .toContain('Only the Activity Strategic Deliberation recorder')
 
-    claimSteered(test.ctx, test.secondaryAgent, test.secondarySteeredMessages)
     await test.commandFiber.dispose()
     expect(guardDenial(test, 'shell', 'saved-unload-guard', test.agent)).toContain('is saved')
     expect(guardDenial(test, 'shell', 'unsaved-unload-guard', test.secondaryAgent))
@@ -1662,6 +1663,7 @@ it('leaves an uncertain persistence result for inspection and does not retry it'
   if (requestId === undefined) throw new Error('The explicit reconsideration did not retain its request id')
   const recorder = test.registeredTools.get('record_activity_strategic_deliberation')?.definition
   if (recorder?.execute === undefined) throw new Error('Activity Strategic Deliberation recorder was not registered')
+  claimSteered(test.ctx, test.agent, test.steeredMessages)
   const execution = { agent: test.agent, callId: ToolCallId('uncertain-persistence'), signal: new AbortController().signal } as never
   await expect(recorder.execute(null, execution)).rejects.toThrow('arguments must be an object')
   await expect(recorder.execute({ requestId, conclusionJson: [] }, execution)).rejects.toThrow('require only string')

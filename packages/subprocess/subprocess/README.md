@@ -81,8 +81,6 @@ A terminal request can opt into `shellActivity`. `inspectActivity()` combines su
 
 readOnlyGitEnvironment(process.platform, filterDrivers) returns a fresh Git-specific environment that suppresses system and global configuration, hooks, fsmonitor, paging, prompts, and inherited repository selectors. Before a working-tree comparison, callers require Git 2.31 or newer so Git honors the indexed environment overrides that disable core.fsmonitor and configured filters. They then enumerate filter driver names with a bounded read-only Git configuration query and pass them as filterDrivers; the environment disables each driver's clean and process helpers for the comparison without changing repository configuration. If the listing is incomplete or the Git version is unsupported, callers must not run the comparison. The query and comparison are separate processes; a filter added after enumeration may still run during comparison, so this helper does not isolate Git from concurrent repository configuration writers. It does not restrict command arguments or apply a sandbox; callers retain those checks and their output and lifecycle policies.
 
-`readOnlyGitPathspec(path)` anchors a repository-relative slash-separated path at the repository root and escapes Git pathspec metacharacters for fixed Git commands. It does not validate path containment or replace the caller's filesystem checks.
-
 Children never inherit the harness's ambient secrets: credential-shaped names and ambient `DSH_*` facts are scrubbed, and the caller's explicit `env` merges after that scrub. A deliberately forwarded credential or a current `DSH_*` deployment fact still reaches the child; an explicit `undefined` tombstone removes an ordinary ambient entry.
 
 ### What can go wrong
