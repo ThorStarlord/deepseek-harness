@@ -111,6 +111,13 @@ describe('Activity coordination plugin entrypoints', () => {
     ctx.provide('sessions', {
       binding: (id: SessionId) => entries.get(id),
       subagentAddress: (id: SessionId) => id === session('subagent') ? 'parent' : undefined,
+      list: {
+        getSnapshot: () => ({
+          byId: {
+            [coordinatingSessionId]: { cwd: 'C:\\projects\\coordinating' },
+          },
+        }),
+      },
     } as never)
     let command: RegisteredCommand | undefined
     ctx.provide('commandUi', {
