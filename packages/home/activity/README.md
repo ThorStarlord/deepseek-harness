@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Save named Activities with objectives and descriptive scope beyond their Sessions. The Web and SDK `/activity` command reopens them across Sessions and records selected Workspace and Session links, annotations, delegations, reports, handoffs, and reviews. An explicit `/activity assess` can save an advisory strategic brief for later Sessions. Creating or opening an Activity never starts work, activates a Goal, or grants permissions; external handoffs do not become native execution records.
+Save named Activities with objectives and descriptive scope beyond their Sessions. The Web and SDK `/activity` command reopens them across Sessions and records selected Workspace and Session links, annotations, delegations, reports, handoffs, reviews, and append-only responsibility facts. An explicit `/activity assess` can save an advisory strategic brief for later Sessions. Creating or opening an Activity never starts work, activates a Goal, or grants permissions; external handoffs do not become native execution records.
 
 ## Table of Contents
 
@@ -20,12 +20,14 @@ Save named Activities with objectives and descriptive scope beyond their Session
 - [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
 - [Dev Note](#dev-note)
 
+- [Superagent V0 operational handoff](#superagent-v0-operational-handoff)
+
 -----
 
 <a id="use-this-package"></a>
 ## Use this package
 
-The Web and SDK profiles mount this service with the JSON StorageDomain provider, association and annotation services, and the human `/activity` command. A composition that enables delegation also mounts the delegation service, subagent service, and a supported DSH-native provider.
+The Web and SDK profiles mount this service with the JSON StorageDomain provider, association and annotation services, and the human `/activity` command. A composition that records responsibility histories also mounts `@deepseek-ai/dsh-home-activity/responsibilities`. Authenticated coordination routes are a separate consumer and record the local owner identity for confirmations without persisting unrelated Peer metadata.
 
 ### When to choose it
 
@@ -48,11 +50,25 @@ The service declares no configuration fields. A custom composition supplies the 
 - name: '@deepseek-ai/dsh-home-activity/annotations'
 - name: '@deepseek-ai/dsh-home-activity/strategic-episodes'
 - name: '@deepseek-ai/dsh-home-activity/handoffs'
+- name: '@deepseek-ai/dsh-home-activity/responsibilities'
 ```
 
 The storage providers own their settings; see the [JSON backend](../../storage/storage-json/README.md) and [StorageDomain](../../storage/storage-domain/README.md) references.
 
+The optional Host `@deepseek-ai/dsh-home-activity/coordination` service exposes authenticated Client routes for bounded discovery and responsibility supervision. Proposal requests identify the coordinator's associated Workspace so the Gateway checks access before the Host reads the source Session; the Host then checks Workspace membership and the Session's repository path. Other reads and dispatches recheck Activity associations, root Session identity, matching repository paths, and current access. Responsibility histories are returned only when the caller can read the source coordinator Session, target Session, and Workspace; Activity links alone grant no access. Discovery is passive. Responsibility records do not authorize access, and only an authenticated owner confirmation can dispatch the saved proposal through the target Session's native prompt route. See the [coordination UI](../../client/ui-activity-coordination/README.md) for the user interaction and its evidence limits.
+
 A composition that enables delegation also mounts `@deepseek-ai/dsh-home-activity/delegations`, `@deepseek-ai/dsh-subagent`, and a provider supported by the command. The Web profile includes the `spawn` provider; `codex` and `claude-code` are available when their optional native providers are enabled.
+
+<a id="superagent-v0-operational-handoff"></a>
+## Superagent V0 operational handoff
+
+Use the supported Web launcher, pnpm run dev:web, from the repository root, then open /coordinate in a root coordinating Session. This is the generic supported launch, not the verified name of the historical demo profile. The current documentation does not record that pilot's exact profile name, runtime overlay, DSH home, or credential-source path; reuse the already configured authorized local DSH provider and never copy, print, or write credential values.
+
+For the Activity, use /activity open <activity-id> to inspect its identity, /activity workspaces and /activity sessions to inspect registered resources, then link the selected Workspace and existing root Sessions to the Activity. Confirm each target Session belongs to its selected Workspace. These links provide coordination context only; they grant no read or execution access. Authenticated coordination routes recheck user access and Activity, Workspace, and Session identity.
+
+In the coordinator Session, explicitly instruct it to coordinate the selected existing root Sessions rather than inspect their repositories itself or spawn replacement child agents. Use /coordinate to discover selected Sessions, review bounded recommendations, and confirm each exact responsibility through the authenticated interaction. Then explicitly reconcile the target and add its recoverable completed report to the coordinator conversation. No content is added when no completed report is available. A target report is a source-attributed self-report summary capped at 4,000 Unicode code points; it does not establish independent verification or user acceptance.
+
+Earlier evidence recorded with PRs #59 and #61 includes a genuine-model multi-repository pilot and a separate clean-build single-target round trip. Their source revisions differ; together they do not establish a fresh three-target pilot on the final clean build. Check the PR records for exact revisions and evidence before reusing them, and do not describe a candidate run as canonical integration.
 
 -----
 
@@ -69,6 +85,12 @@ User corrections use a separate version-1 `home_activity_annotations` domain. Ea
 Strategic briefs use a separate append-only version-1 `home_activity_strategic_episodes` domain. A record retains the Activity objective, originating DSH Session, explicit Workspace ids, agent-authored findings and alternatives, repository-relative source references, coordinator-reported Git revisions and observation times, whether tracked and unignored working files had staged, unstaged, or untracked changes, loaded Sensemaking Skill content digests, uncertainties, and a recommendation or explicit no-selection. The recorder binds repository identities and source metadata to matching successful coordinator tool-result metadata in the originating Session; it does not independently verify repository contents or the findings. A brief is incomplete if a selected Workspace was unavailable, had uncommitted source changes, changed during observation, or has unknown source stability. For a dirty Workspace, `HEAD` identifies only the committed base; staged and working-tree source contents are not snapshotted, so a cited path may refer to content that is not recoverable from the saved episode. A repeated recorder call with the same request id returns the existing episode; later assessments append a superseding episode and preserve earlier source history. Opening an Activity shows its latest brief; `/activity brief <activity-id> <revision>` opens an earlier one without checking current repositories or repeating an assessment.
 
 Selected Workspace and DSH Session references use the separate version-1 `home_activity_associations` domain. The associations are resolved against their owning registries when displayed; stale references remain explicit until removed. They do not change Workspace records, Session logs, or the Activity record.
+
+Cross-Session responsibility facts use the separate append-only version-1 `home_activity_responsibilities` domain. A stable responsibility identity retains its immutable proposal, exact user confirmation, prompt dispatch intent and route outcome, passive Session observations, concise final target reports with source event sequences, verification evidence, and user disposition. Each new fact links to its predecessor; the service derives no completion status from Session activity. Authenticated user decisions record the local owner identity; other Peer metadata is not persisted. The domain does not authorize Session access or perform dispatch.
+
+Target-authored interim progress uses a separate append-only version-1 `home_activity_responsibility_status_reports` domain. Each bounded report identifies its Activity, responsibility, target Session, dispatched prompt, and exact target `tool/call` event sequence. Reports are available only through the target-only command tool for an admitted or unresolved assignment; they do not change responsibility facts or imply completion, verification, or acceptance. The strict responsibility version-1 reader remains unchanged.
+
+After a new report is stored, the service emits a payload-free Remote notification naming its Activity, responsibility, report, coordinating Session, target Session, and Workspace. The forwarding policy requires access to every named resource. The Client then reads the existing responsibility ledger; report text is not broadcast and the event does not start a model turn. Notification delivery is best-effort: a listener failure does not undo the stored report, which remains available after an explicit history refresh or Activity reentry.
 
 User-supplied external handoffs use the separate version-1 `home_activity_handoffs` domain. Each record belongs to an existing Activity and stores a source label, optional user summary or source reference, user-supplied artifact references, and the DSH Session in which the record was added. Supplied text is trimmed, length-bounded, and single-line; control, format, line-separator, and paragraph-separator characters are rejected. Opening the Activity from another Session shows these references as external user input, not imported native execution history. The service does not import transcripts, synchronize external sessions, establish who performed the work, or claim verification or acceptance.
 
@@ -89,6 +111,13 @@ User-supplied external handoffs use the separate version-1 `home_activity_handof
 | [`src/strategic-episode-types.ts`](src/strategic-episode-types.ts) | Strategic episode and evidence-reference types |
 | [`src/strategic-episode-spec.ts`](src/strategic-episode-spec.ts) | Versioned strategic episode schema and domain |
 | [`src/strategic-episodes.ts`](src/strategic-episodes.ts) | Append-only Activity Strategic Brief persistence service |
+| [`src/responsibility-types.ts`](src/responsibility-types.ts) | Responsibility identities and immutable fact types |
+| [`src/responsibility-spec.ts`](src/responsibility-spec.ts) | Versioned append-only responsibility record schema and domain |
+| [`src/responsibility-status-spec.ts`](src/responsibility-status-spec.ts) | Separate versioned schema and domain for target-authored progress reports |
+| [`src/responsibilities.ts`](src/responsibilities.ts) | Responsibility persistence service |
+| [`src/activity-types.ts`](src/activity-types.ts) | Client-safe Activity identity and record types |
+| [`src/coordination-types.ts`](src/coordination-types.ts) | Client-safe cross-Session request and observation types |
+| [`src/coordination.ts`](src/coordination.ts) | Authenticated discovery, proposal, dispatch, and observation routes |
 | [`src/handoff-types.ts`](src/handoff-types.ts) | External handoff record types |
 | [`src/handoff-spec.ts`](src/handoff-spec.ts) | Versioned external handoff schema |
 | [`src/handoffs.ts`](src/handoffs.ts) | Separate external handoff StorageDomain service |
@@ -129,6 +158,8 @@ Activity scope remains descriptive, and delegation does not enforce it as an aut
 - Activity views classify only known provider stop reasons; unknown values remain unknown. They show the saved report source and time, and the uncertainty source category and observation time when available. DSH has no freshness check for a saved report, so it may be stale; opening an Activity does not query later provider state or retry work.
 - Artifact references are user-linked pointers. They do not copy or inspect output, prove its producer, verify contents, or trigger cross-Workspace writes, merges, or releases. A missing source revision remains unknown.
 - Review evidence and its reported result are user supplied. DSH preserves their source attribution but does not check the source, evidence, or outcome; the current disposition is separate from provider execution status.
+- Responsibility confirmation is a saved fact supplied by an authenticated local owner route; this service does not authenticate that caller or grant access to the target Session. Prompt admission means the Session accepted the input, not that it executed the task. Reports retain a bounded summary and source event references rather than a transcript. Verification evidence records its named source and reported result without checking that source; acceptance is a separate user decision.
+- Interim progress is a separate target self-report stored by exact Session call event. It is not a final outcome and may be inaccurate or outdated; no report status establishes completion, verification, or acceptance.
 - Strategic episodes are agent-authored reports, not independent verification or user acceptance. Assessment requires both Sensemaking Skills to be loadable and exactly two registered Workspaces because the existing coordinator supports two repositories. The recorder binds repository ids, `HEAD` revisions, observation times, and working-tree cleanliness metadata to a matching successful coordinator result in the originating Session, but does not independently verify source contents, citations, or findings. For dirty sources, `HEAD` is the committed base only and the episode does not preserve staged or working-tree file contents. Unavailable, dirty, changed, or stability-unknown sources require an incomplete brief. `/activity open` shows the latest brief and `/activity brief` retrieves an earlier saved revision; neither command checks current repositories.
 
 Annotation write errors do not confirm whether the revision was persisted. The JSON backend can fail after replacing its file, so close and reopen the backend and domain, then inspect the Activity before deciding whether to retry; the annotation service does not promise a durable rollback. See the [StorageDomain](../../storage/storage-domain/README.md) and [JSON backend](../../storage/storage-json/README.md) failure contracts.
