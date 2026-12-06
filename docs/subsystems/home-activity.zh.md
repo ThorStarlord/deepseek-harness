@@ -2,7 +2,7 @@
 
 [English](home-activity.md) | 中文
 
-Home Activity 是由用户发起并持久保存的事务，具有稳定身份、名称、目标、描述性范围和创建时间。它独立于任何 Session；创建或打开 Activity 不会启动目标。StorageDomain 记录将 Activity 与上下文关联、明确请求的委派事实、用户关联的输出指针、用户审核及证据、仅追加的用户备注历史和建议性战略记录分开保存。Web /activity 命令可创建、列出、打开、关联、备注、关联输出、记录审核、请求战略评估，并显式委派有界任务。
+Home Activity 是由用户发起并持久保存的事务，具有稳定身份、名称、目标、描述性范围和创建时间。它独立于任何 Session；创建或打开 Activity 不会启动目标。StorageDomain 记录将 Activity 与上下文关联、明确请求的委派事实、用户关联的输出指针、用户审核及证据、仅追加的用户备注历史、战略记录和战略重议分开保存。Web /activity 命令可创建、列出、打开、关联、备注、关联输出、记录审核、请求战略评估、重议已选历史简报，并显式委派有界任务。
 
 ## 已保存意图
 
@@ -53,6 +53,10 @@ Home Activity 是由用户发起并持久保存的事务，具有稳定身份、
 如果一项已准入或结果未确定的责任分配给确切的实时根 Session，目标 Session 可以通过条件模型工具追加临时进展。每份报告都存储在独立的版本 1 `home_activity_responsibility_status_reports` 域中，并引用目标 Session 日志中的工具调用事件。报告是目标自我归属的状态证据，不会更改责任事实，也不能证明完成、验证或用户接受。
 
 可选的 `ctx.homeActivityCoordination` Host 服务通过 Client 路由提供所有者授权的有界 Session 发现、提议记录、确认后的提示分发和被动协调。每次发现都会重新检查 Activity 关联、Workspace 成员关系、根 Session 身份、匹配的仓库路径及当前资源访问权限。只有调用者有权读取来源协调 Session、目标 Session 和 Workspace 时，服务才会返回责任历史；Activity 关联本身不会授予访问权。提议必须引用关联协调根 Session 中由模型撰写的事件。分发仅在经过身份验证的所有者确认完全相同的已保存提议后接受，并会重新检查目标身份与访问权限；目标 Session 保留自己的运行时、权限和写入者所有权。打开协调历史不会提示或恢复任何目标 Session。客户端工作流请参阅[协调 UI 包](../../packages/client/ui-activity-coordination/README.zh.md)。
+
+## 战略重议
+
+独立的版本 1 `home_activity_strategic_deliberations` 域会追加 agent 撰写的建议性重议记录，并关联到确切的战略 episode id 和修订版本。`/activity consider <activity-id> <brief-revision> <decision-question>` 会将 Activity 意图、所选 episode、历史来源观察、证据 id、发现、替代方案、不确定性和建议加载到当前 Session，并使用现有 Sensemaking Skills。请求级守卫只允许重议记录工具；它会阻止仓库读取、协调器调用、提供方和委派。重议记录会保存其来源 Session、Skill 摘要、问题、处置、结果、理由、既有证据和不确定性的处理，以及有界责任建议或不选择。它不会修改简报、Activity、来源仓库、权限或所有者决策记录。`/activity decisions` 列出修订，`/activity decision <activity-id> <decision-revision>` 重新打开其中一条，`/activity open` 显示最新决策摘要。重议只使用已保存的历史证据；它不会确认来源当前状态、独立验证、所有者批准、用户接受或执行授权。`/activity consider cancel` 会在模型轮次认领排队指令之前移除该指令并释放守卫；轮次认领后，取消会阻止记录但不停止该轮次；已保存的重议为终态，不可取消。卸载命令、释放 Agent 或重启后发现可识别的孤立排队指令时，也会移除未认领消息。认领后的守卫只有在认领该指令的轮次结束且已开始的保存完成之后才会释放；未认领请求在排队消息被移除时释放。未被任何轮次认领的过期指令会在守卫下次评估工具调用时，或在下一次 `/activity consider` 启动时移除。若存储写入状态不确定，应在重试前检查已保存决策。
 
 ## Cordis API
 
@@ -522,6 +526,32 @@ list(activityId: ActivityId): readonly ActivityReview[]
 ```
 
 Source: [`packages/home/activity/src/reviews.ts`](../../packages/home/activity/src/reviews.ts)
+
+<a id="ctxhomeactivitystrategicdeliberations--homeactivitystrategicdeliberationservice"></a>
+
+### `ctx.homeActivityStrategicDeliberations` — `HomeActivityStrategicDeliberationService`
+
+Stores append-only agent deliberations separately from Activity briefs and owner decisions.
+
+```ts cordis-catalog
+/** Append an advisory conclusion against one exact saved brief revision.
+ * @param request - Activity, source brief, Session, Skill, and conclusion data.
+ * @returns The saved deliberation, or the prior record for a repeated request id.
+ * @throws {ActivityStrategicDeliberationError} when identities, cited evidence, or conclusion data are invalid.
+ * @throws {ActivityStrategicDeliberationStorageError} when storage cannot confirm a read or write.
+ */
+record(request: RecordActivityStrategicDeliberationRequest): Promise<ActivityStrategicDeliberation>
+
+/** List advisory reconsiderations without inspecting repositories or starting execution.
+ * @param activityId - Stable Activity identity.
+ * @returns Detached records in append order.
+ * @throws {ActivityStrategicDeliberationError} when the Activity does not exist.
+ * @throws {ActivityStrategicDeliberationStorageError} when history cannot be read.
+ */
+list(activityId: ActivityId): readonly ActivityStrategicDeliberation[]
+```
+
+Source: [`packages/home/activity/src/strategic-deliberations.ts`](../../packages/home/activity/src/strategic-deliberations.ts)
 
 <a id="ctxhomeactivitystrategicepisodes--homeactivitystrategicepisodeservice"></a>
 

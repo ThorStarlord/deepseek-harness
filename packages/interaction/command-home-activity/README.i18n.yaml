@@ -10,13 +10,13 @@
   zh: b46ef2c005b78dfd
 /deepseek-ai-dsh-command-home-activity/summary:
   en: 51bd3dc921fe197e
-  zh: 5d3226a997437adb
+  zh: 0d26cf99e784c267
 /deepseek-ai-dsh-command-home-activity/table-of-contents:
   en: d152484eb41ac6b4
   zh: f57bb7dc06808f11
 /deepseek-ai-dsh-command-home-activity/use-this-package:
-  en: 240c105004c4f1dc
-  zh: 0f5dc346cc59abf6
+  en: 93123910c6523c4a
+  zh: 2d4576933facba0d
 /deepseek-ai-dsh-command-home-activity/use-this-package/when-to-choose-it:
   en: 4af7c2be6be83c87
   zh: f4da5a59a6fcdc87
@@ -24,11 +24,11 @@
   en: 8ce26440b34516f2
   zh: c10e868181996ac2
 /deepseek-ai-dsh-command-home-activity/use-this-package/command-reference:
-  en: e7b07d983232706d
-  zh: 6950868984d758a8
+  en: e2abda3798d7a598
+  zh: db5695bf54f52079
 /deepseek-ai-dsh-command-home-activity/understand-the-implementation:
-  en: 7d59da690b5ba95d
-  zh: fc00202001e981cd
+  en: 110aa3cc9ecd74a8
+  zh: 65edd4476af90791
 /deepseek-ai-dsh-command-home-activity/further-exploration:
   en: e89aa63964ea6671
   zh: a10f4ffc8ad5a604
@@ -36,11 +36,14 @@
   en: 50601c787d45ff91
   zh: 0d2246f5bd4e1e51
 /deepseek-ai-dsh-command-home-activity/model-experience/kv-cache-effect:
-  en: 3bfd8c3e55f08281
-  zh: 0cfc7093df82bc84
+  en: 2f167a0b28c28a7d
+  zh: cdf816785a69695a
+/deepseek-ai-dsh-command-home-activity/model-experience/kv-cache-effect~2:
+  en: 45bf249387b85ed0
+  zh: 9d44920bf16e6ab1
 /deepseek-ai-dsh-command-home-activity/known-limitations-and-deferred-work:
-  en: 17ff7c909f19fb35
-  zh: 4e3da359db2fd6aa
+  en: cab1f749eab2ca5e
+  zh: 912ba615cda02ffb
 /deepseek-ai-dsh-command-home-activity/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

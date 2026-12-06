@@ -46,6 +46,10 @@
       "types": "./lib/types/strategic-episodes.d.ts",
       "default": "./lib/types/strategic-episodes.js"
     },
+    "./strategic-deliberations": {
+      "types": "./lib/types/strategic-deliberations.d.ts",
+      "default": "./lib/types/strategic-deliberations.js"
+    },
     "./responsibilities": {
       "types": "./lib/types/responsibilities.d.ts",
       "default": "./lib/types/responsibilities.js"

@@ -428,6 +428,7 @@
       "@deepseek-ai/dsh-home-activity/handoffs": ["./packages/home/activity/src/handoffs.ts"],
       "@deepseek-ai/dsh-home-activity/reviews": ["./packages/home/activity/src/reviews.ts"],
       "@deepseek-ai/dsh-home-activity/annotations": ["./packages/home/activity/src/annotations.ts"],
+      "@deepseek-ai/dsh-home-activity/strategic-deliberations": ["./packages/home/activity/src/strategic-deliberations.ts"],
       "@deepseek-ai/dsh-client-ui-activity-coordination": ["./packages/client/ui-activity-coordination/src"],
       // BEGIN generated package aliases — pnpm run gen-tsconfig-paths
       "@deepseek-ai/dsh-acp": ["./packages/acp/acp/src"],

@@ -39,6 +39,7 @@ import HomeActivityArtifactService from '@deepseek-ai/dsh-home-activity/artifact
 import HomeActivityDelegations, { ActivityDelegationError } from '@deepseek-ai/dsh-home-activity/delegations'
 import HomeActivityReviewService from '@deepseek-ai/dsh-home-activity/reviews'
 import HomeActivityAnnotationService from '@deepseek-ai/dsh-home-activity/annotations'
+import HomeActivityStrategicDeliberationService from '@deepseek-ai/dsh-home-activity/strategic-deliberations'
 import type { ActivityDelegation, ActivityDelegationUncertainty } from '@deepseek-ai/dsh-home-activity/delegations'
 import * as commandHomeActivity from '../src/index.ts'
 import { executeActivityDelegation, renderActivityDelegation } from '../src/delegation-command.ts'
@@ -147,6 +148,7 @@ async function harness(adapter: DelegationAdapter, existingRoot?: string) {
   await ctx.plugin(HomeActivityStrategicEpisodeService)
   await ctx.plugin(HomeActivityHandoffService)
   await ctx.plugin(HomeActivityResponsibilities)
+  await ctx.plugin(HomeActivityStrategicDeliberationService)
   await ctx.plugin(HomeActivityDelegations)
   ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
   ctx.provide('approval', { request: async () => 'rejected' } as never)

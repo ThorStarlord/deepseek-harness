@@ -80,6 +80,9 @@
     - id: home-activity-strategic-episodes
       name: '@deepseek-ai/dsh-home-activity/strategic-episodes'
 
+    - id: home-activity-strategic-deliberations
+      name: '@deepseek-ai/dsh-home-activity/strategic-deliberations'
+
     - id: session-controller
       name: '@deepseek-ai/dsh-api-session-controller'
 

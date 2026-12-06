@@ -11,7 +11,6 @@ export {
 } from './bundles.ts'
 export { EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS } from './experimental-packages.ts'
 export { EXPERIMENTAL_BUNDLES, EXTENSION_BUNDLES, HIDDEN_BUNDLES, MORE_BUNDLES, PROTECTED_PLUGINS } from './plugin-manager.ts'
-export { EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS } from './experimental-packages.ts'
 
 /** Offline discovery metadata; installation state and the requested version belong to the running host. */
 export interface OfficialBundleCatalogEntry {
