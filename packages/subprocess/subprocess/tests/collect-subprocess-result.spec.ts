@@ -47,6 +47,21 @@ describe('collectSubprocessResult', () => {
     expect(events).toEqual(['exit', 'stdout', 'stderr'])
   })
 
+  it('omits a stream the spawn never collected', async () => {
+    const handle: SubprocessHandle = {
+      stdin: undefined,
+      stdout: undefined,
+      stderr: undefined,
+      control: undefined,
+      collected: { stdout: { readFrom: () => stdout } },
+      done: Promise.resolve(outcome),
+      terminate: vi.fn(),
+      waitForExit: vi.fn(async () => true),
+    }
+
+    await expect(collectSubprocessResult(handle)).resolves.toEqual({ outcome, stdout })
+  })
+
   it('propagates command and range failures without reading incomplete output', async () => {
     const commandFailure = new Error('command failed')
     const unusedReader = vi.fn((_fromByte: number) => stdout)
