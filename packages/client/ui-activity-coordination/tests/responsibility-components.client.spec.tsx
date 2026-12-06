@@ -389,6 +389,7 @@ describe('ActivityResponsibilityDialog', () => {
   it('shows all failure notices and busy, confirmation, dispatch, and uncertainty states', () => {
     const failures = [
       ['proposal', 'responsibility.error.proposal'], ['coordinator-unlinked', 'responsibility.error.coordinator'],
+      ['coordinator-workspace', 'responsibility.error.coordinator-workspace'],
       ['dispatch', 'responsibility.error.dispatch'], ['source', 'responsibility.error.source'],
       ['history', 'responsibility.error.history'], ['reconcile', 'responsibility.error.reconcile'],
     ] as const

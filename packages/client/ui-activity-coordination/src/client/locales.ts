@@ -29,7 +29,8 @@ const responsibilityFallback = {
   'responsibility.dispatching': 'Sending to the selected Session…',
   'responsibility.error.source': 'The source message is no longer available in this coordinator Session.',
   'responsibility.error.proposal': 'Could not save this advisory proposal. Check Activity history before retrying.',
-  'responsibility.error.coordinator': 'This coordinator Session is no longer linked to the selected Activity.',
+  'responsibility.error.coordinator': 'Could not confirm that this coordinator Session is linked to the selected Activity. Check its Activity association and access.',
+  'responsibility.error.coordinator-workspace': 'Could not confirm the coordinator Workspace for this Activity. Check that the Workspace is available and linked to the Activity and coordinator Session.',
   'responsibility.error.dispatch': 'Delivery could not be confirmed. Do not retry automatically; inspect saved responsibility history.',
   'responsibility.error.history': 'Could not load responsibility history.',
   'responsibility.error.reconcile': 'Could not refresh this responsibility.',
@@ -94,6 +95,8 @@ const responsibilityFallback = {
 /** Simplified Chinese dictionary and source key set. */
 export const zh = {
   ...responsibilityFallback,
+  'responsibility.error.coordinator': '无法确认此协调 Session 已关联到所选 Activity。请检查其 Activity 关联和访问权限',
+  'responsibility.error.coordinator-workspace': '无法确认此 Activity 的协调 Workspace。请检查该 Workspace 是否可用，并已关联到 Activity 和协调 Session',
   'responsibility.progress.heading': '目标进展报告',
   'responsibility.progress.notice': '这些是目标 Session 自行报告的更新，不代表任务完成、验证或用户接受。',
   'responsibility.progress.available': '有新的目标报告。请先检查，再将其添加到协调对话。',

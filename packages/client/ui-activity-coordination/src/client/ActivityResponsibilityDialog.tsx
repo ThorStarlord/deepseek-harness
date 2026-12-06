@@ -31,15 +31,17 @@ export function ActivityResponsibilityDialog({
     ? t('responsibility.error.proposal')
     : state.failure === 'coordinator-unlinked'
       ? t('responsibility.error.coordinator')
-      : state.failure === 'dispatch'
-        ? t('responsibility.error.dispatch')
-        : state.failure === 'source'
-          ? t('responsibility.error.source')
-          : state.failure === 'history'
-            ? t('responsibility.error.history')
-            : state.failure === 'reconcile'
-              ? t('responsibility.error.reconcile')
-              : ''
+      : state.failure === 'coordinator-workspace'
+        ? t('responsibility.error.coordinator-workspace')
+        : state.failure === 'dispatch'
+          ? t('responsibility.error.dispatch')
+          : state.failure === 'source'
+            ? t('responsibility.error.source')
+            : state.failure === 'history'
+              ? t('responsibility.error.history')
+              : state.failure === 'reconcile'
+                ? t('responsibility.error.reconcile')
+                : ''
 
   return (
     <Modal

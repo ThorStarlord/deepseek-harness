@@ -127,7 +127,7 @@ export interface ActivityCoordinationState {
   readonly dispatchResult: ActivityCoordinationDispatchResult | null
   readonly reconcileResults: readonly ActivityCoordinationReconcileResult[]
   readonly reconciling: readonly ActivityResponsibilityHistory['id'][]
-  readonly failure: 'load' | 'discover' | 'add' | 'source' | 'history' | 'proposal' | 'dispatch' | 'reconcile' | 'coordinator-unlinked' | null
+  readonly failure: 'load' | 'discover' | 'add' | 'source' | 'history' | 'proposal' | 'dispatch' | 'reconcile' | 'coordinator-unlinked' | 'coordinator-workspace' | null
 }
 
 /** Client-side prerequisites for one coordinator Session's Activity panel. */
@@ -411,11 +411,14 @@ export class ActivityCoordinationSurface {
     const coordinatorWorkspace = coordinatorWorkspaceId === undefined
       ? undefined
       : this.options.workspaces.getSnapshot().items.find(workspace => workspace.workspaceId === coordinatorWorkspaceId)
-    if (item === undefined || coordinatorWorkspaceId === undefined
-      || !item.associations.sessionIds.includes(this.options.coordinatorSessionId)
+    if (item === undefined || !item.associations.sessionIds.includes(this.options.coordinatorSessionId)) {
+      this.state.set({ ...current, failure: 'coordinator-unlinked' })
+      return
+    }
+    if (coordinatorWorkspaceId === undefined
       || !item.associations.workspaceIds.includes(coordinatorWorkspaceId)
       || !coordinatorWorkspace?.sessionIds.includes(this.options.coordinatorSessionId)) {
-      this.state.set({ ...current, failure: 'coordinator-unlinked' })
+      this.state.set({ ...current, failure: 'coordinator-workspace' })
       return
     }
     const proposal: ActivityResponsibilityProposal = {
