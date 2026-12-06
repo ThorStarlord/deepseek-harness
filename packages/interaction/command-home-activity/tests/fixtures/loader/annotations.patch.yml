@@ -31,11 +31,12 @@
     - id: home-activity-reviews
       name: '@deepseek-ai/dsh-home-activity/reviews'
 
+    - id: home-activity-handoffs
+      name: '@deepseek-ai/dsh-home-activity/handoffs'
+
     - id: home-activity-annotations
       name: '@deepseek-ai/dsh-home-activity/annotations'
 
-    - id: home-activity-handoffs
-      name: '@deepseek-ai/dsh-home-activity/handoffs'
 
     - id: home-activity-responsibilities
       name: '@deepseek-ai/dsh-home-activity/responsibilities'
