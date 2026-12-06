@@ -305,6 +305,7 @@ function createStagedReadTool(
       const root = exec.agent === undefined ? undefined : repositoryWorkerRoot(exec.agent, workerRoots)
       if (root === undefined) throw new MultiRepositoryError('staged file reads are available only to an active repository worker', 'REPOSITORY_WORKER_REQUIRED')
       const gitPath = normalizeRepositoryRelativePath(root, args.path)
+      if (isGitMetadataPath(gitPath)) throw new MultiRepositoryError('Git metadata is excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       if (isSensitivePath(gitPath)) throw new MultiRepositoryError('secret-like files are excluded from repository analysis', 'SECRET_PATH_DENIED')
       if (await isIgnoredPath(ctx, root, gitPath, exec.signal)) throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
       const entries = await runGit(ctx, root, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', gitPath], exec.signal)
@@ -395,15 +396,17 @@ function createWorkingTreeReadTool(
       if (isSensitivePath(requested) || isGitMetadataPath(requested)) {
         throw new MultiRepositoryError('secret files and Git metadata are excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       }
-      if (await isIgnoredPath(ctx, root, requested, exec.signal)) {
-        throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
-      }
       const target = await ctx.fs.resolve(requested, { cwd: root, signal: exec.signal })
       const rootTarget = await ctx.fs.resolve(root, { signal: exec.signal })
       if (!ctx.fs.contains(rootTarget, target)) throw new MultiRepositoryError('repository workers cannot read outside their selected Workspace', 'OUTSIDE_REPOSITORY')
-      const canonicalPath = relative(root, ctx.fs.processPath(target))
+      const canonicalPath = normalizeGitPath(relative(root, ctx.fs.processPath(target)))
       if (isSensitivePath(canonicalPath) || isGitMetadataPath(canonicalPath)) {
         throw new MultiRepositoryError('secret files and Git metadata are excluded from repository analysis', 'PROTECTED_PATH_DENIED')
+      }
+      for (const path of new Set([canonicalPath, requested])) {
+        if (await isIgnoredPath(ctx, root, path, exec.signal)) {
+          throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
+        }
       }
       const info = await ctx.fs.stat(target, exec.signal)
       if (info?.type !== 'file') throw new MultiRepositoryError('repository read requires one regular file', 'FILE_NOT_FOUND')
@@ -527,7 +530,8 @@ async function resolveRegisteredSelection(
   const workspace = await findRegisteredWorkspace(fs, registry.list(), root, signal)
   if (workspace === undefined) throw new MultiRepositoryError(`path is not a registered Workspace: ${JSON.stringify(requestedPath)}`, 'WORKSPACE_NOT_SELECTED')
   const hostPath = fs.processPathFromHostPath(workspace.path)
-  if (hostPath === undefined || !samePath(hostPath, root)) {
+  const hostTarget = hostPath === undefined ? undefined : await fs.resolve(hostPath, { signal })
+  if (hostTarget === undefined || !samePath(fs.processPath(hostTarget), root)) {
     throw new MultiRepositoryError('repository workers require a local filesystem shared with the subprocess provider', 'LOCAL_FILESYSTEM_REQUIRED')
   }
   const info = await fs.stat(target, signal)
@@ -642,18 +646,21 @@ function displayPaths(paths: readonly string[]): string[] {
 
 function isSensitivePath(path: string): boolean {
   const normalized = normalizeGitPath(path)
-  return normalized.split('/').some((segment) => {
+  const segments = normalized.split('/')
+  return segments.some((segment, index) => {
     const lowered = segment.toLowerCase()
     return lowered === '.env' || lowered.startsWith('.env.')
       || /\.(?:pem|key|p12|pfx)$/iu.test(lowered)
-      || /^credentials(?:\.|$)/iu.test(lowered)
-      || /^secrets?(?:\.|$)/iu.test(lowered)
-      || /^id_(?:rsa|ed25519)/iu.test(lowered)
+      || ['.git-credentials', '.netrc', '.npmrc', '.pypirc'].includes(lowered)
+      || (lowered === 'config.json' && segments[index - 1]?.toLowerCase() === '.docker')
+      || /^\.?credentials?(?:\.|$)/iu.test(lowered)
+      || /^\.?secrets?(?:\.|$)/iu.test(lowered)
+      || /^id_(?:rsa|ed25519|ecdsa|dsa)/iu.test(lowered)
   })
 }
 
 function isGitMetadataPath(path: string): boolean {
-  return normalizeGitPath(path).split('/')[0]?.toLowerCase() === '.git'
+  return normalizeGitPath(path).split('/').some(segment => segment.toLowerCase() === '.git')
 }
 
 function positiveLineNumber(value: number | undefined, fallback: number, name: string): number {
@@ -665,7 +672,7 @@ function positiveLineNumber(value: number | undefined, fallback: number, name: s
 }
 
 function normalizeGitPath(path: string): string {
-  return path.replaceAll('\\', '/').replace(/^\.\//u, '')
+  return path.split(sep).join('/').replace(/^\.\//u, '')
 }
 
 async function readRootInstructions(
@@ -895,8 +902,9 @@ async function isIgnoredPath(
   path: string,
   signal: AbortSignal,
 ): Promise<boolean> {
+  // check-ignore evaluates its parsed match as a path, so preserve literal pathname bytes.
   const result = await runGit(ctx, root,
-    ['check-ignore', '--no-index', '-q', '--', path], signal, { acceptedExitCodes: [0, 1] })
+    ['check-ignore', '--no-index', '-q', '--', `:(top)${path}`], signal, { acceptedExitCodes: [0, 1] })
   return result.exitCode === 0
 }
 
