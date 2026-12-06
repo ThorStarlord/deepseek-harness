@@ -2,7 +2,7 @@
  * @module @deepseek-ai/dsh-command-home-activity/strategic-reentry-command
  */
 
-import { isQueuedStrategicMessage, isRecord, releaseSettledRequest, sweepExpiredRequests } from './strategic-lifecycle.ts'
+import { isQueuedStrategicMessage, isRecord, releaseSettledRequest, removeOrphanedInstructions, sweepExpiredRequests } from './strategic-lifecycle.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -127,10 +127,7 @@ export function createActivityStrategicDeliberationController(ctx: Context): Del
         disposeDrainedRegistration()
       })
       const removeStale = (agent: Agent): void => {
-        if (pending.has(String(agent.session.id))) return
-        for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) {
-          if (isReentryMessage(message)) agent.inbox.remove(message.id)
-        }
+        removeOrphanedInstructions(agent, pending.has(String(agent.session.id)), isReentryMessage)
       }
       const disposeClaimed = ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
         const request = pending.get(String(agent.session.id))

@@ -3,7 +3,7 @@
  * @module @deepseek-ai/dsh-command-home-activity/strategic-command
  */
 
-import { isQueuedStrategicMessage, isRecord, releaseSettledRequest, sweepExpiredRequests } from './strategic-lifecycle.ts'
+import { isQueuedStrategicMessage, isRecord, releaseSettledRequest, removeOrphanedInstructions, sweepExpiredRequests } from './strategic-lifecycle.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -116,10 +116,7 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
     disposeDrainedRegistration()
   })
   const removeStale = (agent: Agent): void => {
-    if (pending.has(String(agent.session.id))) return
-    for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) {
-      if (isAssessmentMessage(message)) agent.inbox.remove(message.id)
-    }
+    removeOrphanedInstructions(agent, pending.has(String(agent.session.id)), isAssessmentMessage)
   }
   const disposeClaimed = ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
     const request = pending.get(String(agent.session.id))

@@ -9,6 +9,9 @@
  * @param request - the request being settled.
  * @param outstanding - whether another operation still owns the request, such as an approved coordinator call.
  */
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+
 export function releaseSettledRequest<K, R extends { readonly turnEnded: boolean; readonly saveStarted: boolean }>(
   pending: Map<K, R>,
   sessionId: K,
@@ -76,4 +79,23 @@ export function sweepExpiredRequests<K, R extends {
     pending.delete(sessionId)
   }
   onSettled()
+}
+
+/** Remove queued strategic instructions that no pending request owns.
+ *
+ * A reloaded or restarted Host can hold an instruction whose guard is gone, so the
+ * sweep runs at registration and on every Agent creation.
+ * @param agent - live Agent whose inbox is swept.
+ * @param hasRequest - whether this Session still owns a pending request.
+ * @param matches - recogniser for this capability's own queued instruction.
+ */
+export function removeOrphanedInstructions(
+  agent: Agent,
+  hasRequest: boolean,
+  matches: (message: UserMessage) => boolean,
+): void {
+  if (hasRequest) return
+  for (const message of [...agent.inbox.nextStep, ...agent.inbox.nextTurn]) {
+    if (matches(message)) agent.inbox.remove(message.id)
+  }
 }
