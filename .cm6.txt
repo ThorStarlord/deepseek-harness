@@ -1,0 +1,17 @@
+feat(activity): review the executed result and correct it through a derived responsibility
+
+Extends the causal two-repository scenario into a reviewed developmental
+workflow, on the same real Host Gateway and production tool paths.
+
+A plausible incomplete outcome is created: the consumer's runtime check was
+raised to three retries, but its published configuration still advertises two.
+A separate review Session reads both files with the real read tool and returns
+an attributed finding derived from what it saw. The coordinator's next
+recommendation is conditioned on that finding; the resulting corrective
+responsibility cites the finding as its prerequisite, is confirmed through the
+same authenticated dispatch path, and its target rewrites the published
+configuration. Independent verification: the consumer's functional check still
+passes and the shared contract still reads three.
+
+The dispatch helper now distinguishes a first dispatch from a repeat one on the
+same target, scoping its turn evidence to the events after the previous turn.
