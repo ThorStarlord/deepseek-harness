@@ -55,7 +55,7 @@ export class RestartableServer {
         resolve()
       })
     })
-    const timer = setTimeout(() => { ready.reject(new Error('Server readiness timed out\n' + this.logs())) }, 30_000)
+    const timer = setTimeout(() => { console.error('SERVER_LOGS', this.logs().slice(-3000)); ready.reject(new Error('Server readiness timed out')) }, 30_000)
     try { return await ready.promise }
     finally { clearTimeout(timer) }
   }
