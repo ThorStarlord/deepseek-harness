@@ -90,6 +90,24 @@ The owner selected this initial order. Each group names a user outcome and compl
 
 **Dependencies and meaningful completion:** Establish the user value and data/authority model for each optional capability separately. A Sensemaking adoption needs verified output quality, sources, and lifecycle behavior. A Dark Factory relationship needs a new explicit owner decision, a chosen A/B/C relationship, and defined typed authority and evidence exchange before implementation. Continued independence is a valid outcome.
 
+### Outcome-based development milestones
+
+The five priority groups above describe capability families. Sequence construction by complete user journeys rather than finishing each family in isolation. The proposed product is an extensible development workspace centered on durable Home Activities, where users direct repository development across Sessions and runtimes while retaining authority over protected transitions.
+
+**1. Integrated coordination.** Reconcile the cross-Session coordination and report relay candidates in PRs #59, #61, #70, #71, and #73; evaluate the overlapping assessment guard and read-only repository-inspection repairs in PRs #58, #66, and #65 before integration. Keep the runner adaptation in PR #68 distinct from product behavior. Completion means the supported application can send a confirmed bounded responsibility to each of two existing root Sessions, recover attributed reports into a coordinator, and recover history after restart without repeating dispatch. A report is not independent verification or acceptance.
+
+**2. Coherent Activity workspace.** Compose the existing Activity, Workspace, Session, and responsibility owners into a journey that eliminates manual transcription of proposals and reports. Keep the exact confirmation and authorization boundaries. Completion means the user can perform the coordination journey without copying task or report text between Sessions; repeated, uncertain, denied, and stale states remain distinguishable.
+
+**3. Strategic continuity.** Reconcile PR #57 with the selected assessment lifecycle repair. Deliberately recover an exact historical brief in a later Session, distinguish historical assertions from current observations, and propose a bounded next responsibility without implicitly starting execution. Completion means the user can resume strategic judgment across Sessions while retaining source identity, uncertainty, and the distinction between recommendation and authorization.
+
+**4. Reviewed development.** Compose the existing Skill registry, agent presets, subagents, and review workflow with the canonical Sensemaking Development Strategy Review Skill. Start with an existing read-only reviewer composition; retain findings, adjudication, corrections, and verification without recursive review or invented approval. Completion means a real development episode produces implementation, separate review where warranted, adjudicated findings, and verified corrections without the user manually arranging every intellectual operation.
+
+**5. Remote supervision.** Reuse the Web application and authenticated Gateway for a phone-sized supervision journey. Qualify secure transport, access boundaries, reconnection, and explicit action admission before exposing a host. Completion means a user can initiate a bounded responsibility on a phone, disconnect, reconnect, inspect its results, and make an authorized decision. Responsive replay alone does not establish remote connectivity or host security.
+
+**6. Adaptive developmental autonomy.** Extend continuation only within an explicitly bounded authority envelope. Prefer existing Goal, workflow, and delegation mechanisms; add runtime behavior only when a demonstrated limitation warrants it. Completion means a sustained real repository episode selects suitable methods and agents, recovers attributed evidence, corrects inadequate work, and stops at genuine authority or evidence boundaries without automatic protected transitions.
+
+These are revisable milestones, not blanket merge or release authorization. Keep candidate, integrated, observed, verified, and accepted outcomes distinct. Preserve Dark Factory independence and the single canonical Sensemaking Skill source. Compare against real user journeys before investing in new coordination infrastructure; a blocked qualification step does not justify bypassing security or halting independently warranted work.
+
 ### Architectural boundaries and unresolved choices
 
 Keep these distinctions explicit when selecting work:

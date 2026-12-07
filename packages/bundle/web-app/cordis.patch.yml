@@ -112,10 +112,48 @@
     - id: home-activity-strategic-episodes
       name: '@deepseek-ai/dsh-home-activity/strategic-episodes'
 
+    - id: home-activity-strategic-deliberations
+      name: '@deepseek-ai/dsh-home-activity/strategic-deliberations'
+
     - id: command-home-activity
       name: '@deepseek-ai/dsh-command-home-activity'
 
     # `/review` is a human command available to each Agent, independent of its preset.
+    # Persistent user-directed intent; creating or opening it does not start work.
+    - id: home-activity
+      name: '@deepseek-ai/dsh-home-activity'
+
+    - id: home-activity-responsibilities
+      name: '@deepseek-ai/dsh-home-activity/responsibilities'
+
+    - id: home-activity-delegations
+      name: '@deepseek-ai/dsh-home-activity/delegations'
+
+    # Activity-to-context references use separate Workspace and Session ids.
+    - id: home-activity-associations
+      name: '@deepseek-ai/dsh-home-activity/associations'
+
+    - id: home-activity-artifacts
+      name: '@deepseek-ai/dsh-home-activity/artifacts'
+
+    - id: home-activity-handoffs
+      name: '@deepseek-ai/dsh-home-activity/handoffs'
+    - id: home-activity-reviews
+      name: '@deepseek-ai/dsh-home-activity/reviews'
+
+    - id: home-activity-annotations
+      name: '@deepseek-ai/dsh-home-activity/annotations'
+
+    - id: home-activity-strategic-episodes
+      name: '@deepseek-ai/dsh-home-activity/strategic-episodes'
+
+    - id: command-home-activity
+      name: '@deepseek-ai/dsh-command-home-activity'
+
+    # Authenticated Activity-scoped discovery, confirmed delivery, and reconciliation.
+    - id: home-activity-coordination
+      name: '@deepseek-ai/dsh-home-activity/coordination'
+
     - id: command-code-review
       name: '@deepseek-ai/dsh-command-code-review'
       config:
@@ -455,6 +493,10 @@
     # The feedback surface: Like/Dislike in the assistant-message action
     # strip, the feedback dialog behind Dislike and /feedback with its
     # acknowledgement toast, over the messageFeedback and sessionFeedback Remotes.
+    # Activity-scoped read-only Session discovery and deliberate context sharing.
+    - id: ui-activity-coordination
+      name: '@deepseek-ai/dsh-client-ui-activity-coordination'
+
     - id: ui-message-feedback
       name: '@deepseek-ai/dsh-client-ui-message-feedback'
 

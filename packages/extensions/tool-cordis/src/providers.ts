@@ -65,10 +65,10 @@ export function hostInspectProviders(ctx: Context): HostCordisInspectProviderReg
     {
       manifest: {
         id: 'Tool',
-        description: 'Tools visible to the requesting Agent, including scoped and dynamic registrations.',
+        description: 'Tool schemas registered in the requesting Agent\'s scope, including scoped and dynamic registrations. This is the registry view, not a step admission: a registration\'s eligibility predicate is evaluated per step, so a listed schema can still be withheld from a particular step\'s declarations and dispatch.',
         methods: [{
           name: 'listTools',
-          description: 'Return every Tool schema currently callable by this Agent.',
+          description: 'Return every Tool schema registered in this Agent\'s scope. A returned schema is eligible for dispatch only when its registration predicate admitted it for the step; call the tool to learn the runtime outcome.',
           inputSchema: EMPTY_INPUT,
           outputSchema: ANY_OUTPUT,
         }],

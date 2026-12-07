@@ -264,10 +264,16 @@ export class ApprovalService extends Service {
    * The session's effective policy: its projected override, else the
    * configured default (the schema already defaulted an omitted policy to
    * `'ask'`; the `??` only narrows the optional-input TYPE).
+   *
+   * Consumer API. A caller that is about to ask, or that reports a denied ask,
+   * reads this to tell a policy denial apart from a human answer: `'never'`
+   * resolves every ask `'rejected'` before any answerer runs, so reporting that
+   * outcome as an owner decision misattributes it. The outcome union is
+   * deliberately unchanged; only the reason becomes knowable.
    * @param session - the exact accepted session whose policy applies.
    * @returns the policy every ask for this session resolves under right now.
    */
-  private effectivePolicy(session: Session): ApprovalPolicy {
+  effectivePolicy(session: Session): ApprovalPolicy {
     return this.overrideOf(session) ?? this.config.policy ?? 'ask'
   }
 
