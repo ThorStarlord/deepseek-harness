@@ -1,5 +1,14 @@
 // Keyless assembled-Web evidence for Activity-scoped discovery, confirmed delivery, and deliberate history reentry.
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { LlmAdapter, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { ActivityCoordinationDispatchResult, ActivityCoordinationReconcileResult } from '@deepseek-ai/dsh-home-activity/coordination-types'
+import type { ActivityResponsibilityProposedFact, ActivityResponsibilityStatusReport } from '@deepseek-ai/dsh-home-activity/responsibility-types'
+import type { SessionCreateValue, SessionPromptValue } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import {
-  launchWebScaffold, readPersistedEvents, seedSession, type WebScaffold,
+  launchWebScaffold, readPersistedEvents, seedSession, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
 
@@ -539,3 +548,308 @@ describe('web e2e: Activity cross-Session coordination', () => {
     expect(countDeliveryInputs(targetEventsAfterReentry[1] ?? [])).toBe(0)
   }, 120_000)
 })
+
+
+// Candidate: deterministic provider transport only. Every Activity admission,
+// Session event, file operation and target report must come from the shipped
+// Host composition. This is a Gateway/runtime test, not a browser UX claim.
+type DevelopmentStep = (options: GenerateOptions) => readonly StreamChunk[]
+
+class DevelopmentAdapter extends LlmAdapter {
+  readonly requests: GenerateOptions[] = []
+  readonly steps: DevelopmentStep[] = []
+
+  override providerRetryPolicy() {
+    return resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'Activity causal execution candidate')
+  }
+
+  override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+    return Promise.resolve([{ provider, id: 'fixture', name: 'Activity fixture' }])
+  }
+
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    return Promise.resolve({ provider, id: model, name: 'Activity fixture', contextWindow: 128_000 })
+  }
+
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    const step = this.steps.shift()
+    if (step === undefined) throw new Error('Unscripted Activity model request: ' + options.provider)
+    for (const chunk of step(options)) {
+      options.signal?.throwIfAborted()
+      yield chunk
+    }
+  }
+}
+
+function developmentText(text: string): readonly StreamChunk[] {
+  return [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text },
+    { type: 'block-end', index: 0, block: { type: 'text', text } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: text.length } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ]
+}
+
+function developmentCall(name: string, args: object): readonly StreamChunk[] {
+  const id = ToolCallId(randomUUID())
+  const argumentsJson = JSON.stringify(args)
+  return [
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: argumentsJson },
+    { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: argumentsJson } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ]
+}
+
+function developmentGit(cwd: string, ...args: string[]): string {
+  return execFileSync('git', [
+    '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', ...args,
+  ], { cwd, encoding: 'utf8' })
+}
+
+function consumerSource(expected: number): string {
+  return [
+    "import { readFileSync } from 'node:fs'",
+    "const limits = JSON.parse(readFileSync(new URL('../contract/limits.json', import.meta.url), 'utf8'))",
+    'const expectedRetries = ' + String(expected),
+    'if (limits.maxRetries !== expectedRetries) throw new Error("retry contract mismatch")',
+    'export const retries = limits.maxRetries',
+    '',
+  ].join('\n')
+}
+
+function deliveredInput(events: readonly SessionEvent[], requestId: string) {
+  return events.filter(event => event.type === 'user/message'
+    && event.data.source.kind === 'user' && event.data.source.rpcId === requestId)
+}
+
+function completedTurns(events: readonly SessionEvent[]): number {
+  return events.filter(event => event.type === 'turn/end').length
+}
+
+it('causally executes and recovers two dependent repository responsibilities through the real Host Gateway', async () => {
+  // Run only the keyless replay lane. These three isolated provider routes
+  // must be the sole model transports used; no provider credentials are needed.
+  expect(webSnapshotMode()).toBe('replay')
+  const scaffold = await launchWebScaffold({ compareReplaySession: false })
+  const ctx = scaffold.ctx
+  try {
+    const coordinatorPath = join(scaffold.workspaceCwd, 'coordinator')
+    const contractPath = join(scaffold.workspaceCwd, 'contract')
+    const consumerPath = join(scaffold.workspaceCwd, 'consumer')
+    await Promise.all([coordinatorPath, contractPath, consumerPath].map(path => mkdir(path)))
+    await writeFile(join(contractPath, 'limits.json'), '{\n  "maxRetries": 2\n}\n')
+    await writeFile(join(consumerPath, 'read-limits.mjs'), consumerSource(2))
+    for (const path of [contractPath, consumerPath]) {
+      developmentGit(path, 'init', '-q')
+      developmentGit(path, 'add', '.')
+      developmentGit(path, 'commit', '-q', '-m', 'fixture baseline')
+    }
+    const runConsumer = () => spawnSync(process.execPath, ['read-limits.mjs'], { cwd: consumerPath, encoding: 'utf8' })
+    expect(runConsumer().status).toBe(0)
+
+    const peer = new Peer(ctx, { principal: { kind: 'owner' } })
+    async function invoke<T>(namespace: string, method: string, request: object): Promise<T> {
+      return await ctx.typertGateway.invoke({ peer, namespace, method, args: { request } }) as T
+    }
+
+    const activity = await ctx.homeActivities.create({
+      name: 'Evolve shared retry contract',
+      objective: 'Raise maxRetries and repair the dependent consumer.',
+      boundaries: { inScope: ['Update the contract and consumer.'], outOfScope: ['Do not commit, publish or change permissions.'] },
+    })
+
+    async function newTarget(path: string, role: string) {
+      const workspace = await ctx.workspaceRegistry.create(path, role)
+      const provider = 'activity-causal-' + role
+      const adapter = new DevelopmentAdapter()
+      ctx.llm.registerAdapter([provider], adapter)
+      const { sessionId } = await invoke<SessionCreateValue>('session', 'create', { workspaceId: workspace.id })
+      await invoke('session', 'selectModel', { sessionId, provider, model: 'fixture' })
+      if (!workspace.sessionIds.includes(sessionId)) await workspace.attachSession(sessionId)
+      await ctx.homeActivityAssociations.linkWorkspace(activity.id, workspace.id)
+      await ctx.homeActivityAssociations.linkSession(activity.id, sessionId)
+      return { workspaceId: workspace.id, sessionId, provider, adapter }
+    }
+
+    const coordinator = await newTarget(coordinatorPath, 'coordinator')
+    const contract = await newTarget(contractPath, 'contract')
+    const consumer = await newTarget(consumerPath, 'consumer')
+    type Target = typeof contract
+
+    function currentEvents(target: Target): readonly SessionEvent[] {
+      const agent = ctx.agents.get(target.sessionId)
+      if (agent === undefined) throw new Error('Target Agent not available: ' + target.sessionId)
+      return agent.session.snapshotEvents()
+    }
+
+    async function completed(target: Target, before: number) {
+      await expect.poll(() => completedTurns(currentEvents(target)), { timeout: 30_000 }).toBe(before + 1)
+      const agent = ctx.agents.get(target.sessionId)
+      if (agent === undefined) throw new Error('Completed Agent unavailable')
+      await agent.whenIdle()
+      await ctx.sessions.flush(agent.session)
+      const events = await readPersistedEvents(scaffold, target.sessionId)
+      expect(events.filter(event => event.type === 'turn/end').at(-1)?.data).toMatchObject({ reason: { kind: 'completed' } })
+      return events
+    }
+
+    async function recommend(input: string, step: DevelopmentStep) {
+      const before = completedTurns(currentEvents(coordinator))
+      coordinator.adapter.steps.push(step)
+      const receipt = await invoke<SessionPromptValue>('session', 'prompt', {
+        sessionId: coordinator.sessionId, requestId: randomUUID(), mode: 'queue',
+        content: [{ type: 'text', text: input }],
+      })
+      expect(receipt.accepted).toBe(true)
+      const events = await completed(coordinator, before)
+      const source = events.findLast(event => event.type === 'assistant/message' && event.data.message.source.kind === 'model')
+      if (source?.type !== 'assistant/message') throw new Error('No actual coordinator model recommendation')
+      const task = source.data.message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+      expect(task.length).toBeGreaterThan(0)
+      return { task, seq: source.seq }
+    }
+
+    async function propose(target: Target, recommendation: { task: string; seq: number }, prerequisite?: string) {
+      return await invoke<ActivityResponsibilityProposedFact>('homeActivityCoordination', 'propose', {
+        activityId: activity.id, requestId: randomUUID(),
+        coordinatingSessionId: coordinator.sessionId, coordinatingWorkspaceId: coordinator.workspaceId,
+        sourceEventSeq: recommendation.seq,
+        target: { sessionId: target.sessionId, workspaceId: target.workspaceId },
+        task: recommendation.task,
+        inScope: [recommendation.task], outOfScope: ['Do not change unrelated files or permissions.'],
+        expectedOutcome: 'The requested repository change is made and reported.',
+        prerequisites: prerequisite === undefined ? [] : [prerequisite], conflictingWork: [],
+      })
+    }
+
+    async function dispatchAndRecover(target: Target, proposal: ActivityResponsibilityProposedFact,
+      file: string, content: string, summary: string): Promise<ActivityResponsibilityStatusReport> {
+      const before = completedTurns(currentEvents(target))
+      expect(before).toBe(0)
+      expect(target.adapter.requests).toHaveLength(0)
+      expect(currentEvents(target).filter(event => event.type === 'tool/call')).toEqual([])
+      expect(ctx.homeActivityResponsibilities.get(activity.id, proposal.responsibilityId)?.facts.map(fact => fact.kind)).toEqual(['proposed'])
+      target.adapter.steps.push(
+        (options) => {
+          expect(options.provider).toBe(target.provider)
+          expect(options.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining([
+            'read', 'write', 'report_activity_responsibility_status',
+          ]))
+          expect(JSON.stringify(options.messages)).toContain(proposal.proposal.task)
+          return developmentCall('read', { file_path: file })
+        },
+        () => developmentCall('write', { file_path: file, content }),
+        () => developmentCall('report_activity_responsibility_status', {
+          activityId: activity.id, responsibilityId: proposal.responsibilityId, status: 'ready', summary,
+        }),
+        () => developmentText(summary),
+      )
+      const request = {
+        activityId: activity.id, responsibilityId: proposal.responsibilityId,
+        proposalFactId: proposal.id, proposal: proposal.proposal, confirmationRequestId: randomUUID(),
+      }
+      // The ONLY target prompt must be the native prompt reached by this
+      // authenticated confirmation. No target followup or ledger-store calls.
+      const admitted = await invoke<ActivityCoordinationDispatchResult>('homeActivityCoordination', 'dispatchConfirmed', request)
+      expect(admitted).toMatchObject({ outcome: 'accepted', recorded: true })
+      expect(admitted.history.facts.map(fact => fact.kind)).toEqual([
+        'proposed', 'confirmed', 'dispatch-attempted', 'dispatch-settled',
+      ])
+      const events = await completed(target, before)
+      const inputs = deliveredInput(events, admitted.promptRequestId)
+      expect(inputs).toHaveLength(1)
+      const input = inputs[0]
+      if (input === undefined) throw new Error('Missing correlated delivery input')
+      const calls = events.filter(event => event.type === 'tool/call')
+      expect(calls.map(call => call.data.name)).toEqual(['read', 'write', 'report_activity_responsibility_status'])
+      for (const call of calls) {
+        expect(call.seq).toBeGreaterThan(input.seq)
+        const results = events.filter(event => event.type === 'tool/result' && event.data.message.callId === call.data.callId)
+        expect(results).toHaveLength(1)
+        expect(results[0]?.data.message.isError).toBe(false)
+        expect(results[0]?.seq).toBeGreaterThan(call.seq)
+      }
+      const statusCall = calls[2]
+      if (statusCall === undefined) throw new Error('No actual status-tool call')
+      const recovered = await invoke<ActivityCoordinationReconcileResult>('homeActivityCoordination', 'reconcileResponsibility', {
+        activityId: activity.id, responsibilityId: proposal.responsibilityId,
+        workspaceId: target.workspaceId, sessionId: target.sessionId,
+      })
+      expect(recovered.reportState).toBe('reported')
+      expect(recovered.report).toMatchObject({
+        targetSessionId: target.sessionId, promptRequestId: admitted.promptRequestId, summary,
+      })
+      expect(recovered.statusReports).toHaveLength(1)
+      const status = recovered.statusReports?.[0]
+      expect(status).toMatchObject({
+        targetSessionId: target.sessionId, promptRequestId: admitted.promptRequestId,
+        sourceEventSeq: statusCall.seq, source: 'target-session-status-tool', status: 'ready', summary,
+      })
+      if (status === undefined) throw new Error('No recovered status-tool report')
+      expect(target.adapter.steps).toHaveLength(0)
+      expect(target.adapter.requests).toHaveLength(4)
+
+      // Repeating the same confirmed request must not start another target turn.
+      const replay = await invoke<ActivityCoordinationDispatchResult>('homeActivityCoordination', 'dispatchConfirmed', request)
+      expect(replay).toMatchObject({ outcome: 'accepted', promptRequestId: admitted.promptRequestId })
+      expect(replay.history.facts.filter(fact => fact.kind === 'dispatch-attempted')).toHaveLength(1)
+      expect(deliveredInput(currentEvents(target), admitted.promptRequestId)).toHaveLength(1)
+      expect(completedTurns(currentEvents(target))).toBe(before + 1)
+      return status
+    }
+
+    const first = await recommend('Recommend the next contract change, raising maxRetries from 2 to 3.',
+      options => {
+        expect(JSON.stringify(options.messages)).toContain('raising maxRetries from 2 to 3')
+        return developmentText('Raise maxRetries to 3 in limits.json.')
+      })
+    const firstProposal = await propose(contract, first)
+    expect(developmentGit(contractPath, 'diff')).toBe('')
+    expect(developmentGit(consumerPath, 'diff')).toBe('')
+    const firstReport = await dispatchAndRecover(contract, firstProposal, 'limits.json',
+      '{\n  "maxRetries": 3\n}\n', 'Contract changed: maxRetries=3.')
+    expect(JSON.parse(await readFile(join(contractPath, 'limits.json'), 'utf8'))).toEqual({ maxRetries: 3 })
+    const firstDiff = developmentGit(contractPath, 'diff', '--unified=0')
+    expect(firstDiff).toContain('+  "maxRetries": 3')
+    expect(developmentGit(consumerPath, 'diff')).toBe('')
+    const broken = runConsumer()
+    expect(broken.status).not.toBe(0)
+    expect(broken.stderr).toContain('retry contract mismatch')
+    expect(consumer.adapter.requests).toHaveLength(0)
+
+    // The recovered target report is deliberately shared with the coordinator.
+    // The deterministic second recommendation depends on that actual input,
+    // not on a pre-written second proposal or a fabricated target report.
+    const second = await recommend('Review recovered target report ' + firstReport.id + ': ' + firstReport.summary,
+      options => {
+        const messages = JSON.stringify(options.messages)
+        expect(messages).toContain(firstReport.id)
+        expect(messages).toContain(firstReport.summary)
+        const observed = /maxRetries=(\d+)/u.exec(firstReport.summary)?.[1]
+        if (observed === undefined) throw new Error('Recovered report did not identify the new contract value')
+        return developmentText('Update read-limits.mjs to expect maxRetries=' + observed + '.')
+      })
+    const expected = Number(/maxRetries=(\d+)/u.exec(second.task)?.[1])
+    expect(expected).toBe(3)
+    const secondProposal = await propose(consumer, second, 'Recovered contract report ' + firstReport.id + ': ' + firstReport.summary)
+    expect(secondProposal.source.eventSeq).toBe(second.seq)
+    expect(secondProposal.proposal.prerequisites[0]).toContain(firstReport.id)
+    expect(developmentGit(consumerPath, 'diff')).toBe('')
+    await dispatchAndRecover(consumer, secondProposal, 'read-limits.mjs', consumerSource(expected),
+      'Consumer repaired: expectedRetries=' + String(expected) + '.')
+    expect(developmentGit(contractPath, 'diff', '--unified=0')).toBe(firstDiff)
+    expect(developmentGit(consumerPath, 'diff', '--unified=0')).toContain('+const expectedRetries = 3')
+    expect(await readFile(join(consumerPath, 'read-limits.mjs'), 'utf8')).toBe(consumerSource(3))
+    expect(runConsumer().status).toBe(0)
+    expect(coordinator.adapter.steps).toHaveLength(0)
+    expect(coordinator.adapter.requests).toHaveLength(2)
+    expect(currentEvents(coordinator).filter(event => event.type === 'tool/call')).toEqual([])
+  } finally {
+    await scaffold.close()
+  }
+}, 180_000)
