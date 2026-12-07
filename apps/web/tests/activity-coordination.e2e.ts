@@ -620,6 +620,39 @@ function consumerSource(expected: number): string {
   ].join('\n')
 }
 
+function consumerPackage(maxRetries: number): string {
+  return [
+    '{',
+    '  "name": "consumer",',
+    '  "dsh": {',
+    '    "limits": {',
+    '      "maxRetries": ' + String(maxRetries),
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n')
+}
+
+function verifyPublishedSource(): string {
+  return [
+    "import { readFileSync } from 'node:fs'",
+    "const limits = JSON.parse(readFileSync(new URL('../contract/limits.json', import.meta.url), 'utf8'))",
+    "const published = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))",
+    'if (published.dsh.limits.maxRetries !== limits.maxRetries) {',
+    '  throw new Error("published configuration inconsistent: advertised " + published.dsh.limits.maxRetries + ", contract " + limits.maxRetries)',
+    '}',
+    '',
+  ].join('\n')
+}
+
+/** The last captured number for one pattern: the current turn's tool output, not an earlier replay. */
+function lastCapturedNumber(pattern: RegExp, text: string): number {
+  const matches = [...text.matchAll(new RegExp(pattern.source, 'gu'))]
+  const last = matches.at(-1)?.[1]
+  return last === undefined ? Number.NaN : Number(last)
+}
+
 function deliveredInput(events: readonly SessionEvent[], requestId: string) {
   return events.filter((event): event is Extract<SessionEvent, { type: 'user/message' }> => event.type === 'user/message'
     && event.data.source.kind === 'user' && 'rpcId' in event.data.source && String(event.data.source.rpcId) === requestId)
@@ -643,13 +676,20 @@ it('causally executes and recovers two dependent repository responsibilities thr
     await Promise.all([coordinatorPath, contractPath, consumerPath].map(path => mkdir(path)))
     await writeFile(join(contractPath, 'limits.json'), '{\n  "maxRetries": 2\n}\n')
     await writeFile(join(consumerPath, 'read-limits.mjs'), consumerSource(2))
+    // The consumer baseline ships its published configuration and a checker that
+    // compares it with the shared contract, so an implementation that updates only
+    // the runtime check leaves a real, detectable inconsistency behind.
+    await writeFile(join(consumerPath, 'package.json'), consumerPackage(2))
+    await writeFile(join(consumerPath, 'verify-published.mjs'), verifyPublishedSource())
     for (const path of [contractPath, consumerPath]) {
       developmentGit(path, 'init', '-q')
       developmentGit(path, 'add', '.')
       developmentGit(path, 'commit', '-q', '-m', 'fixture baseline')
     }
     const runConsumer = () => spawnSync(process.execPath, ['read-limits.mjs'], { cwd: consumerPath, encoding: 'utf8' })
+    const runVerifier = () => spawnSync(process.execPath, ['verify-published.mjs'], { cwd: consumerPath, encoding: 'utf8' })
     expect(runConsumer().status).toBe(0)
+    expect(runVerifier().status).toBe(0)
 
     const peer = new Peer(ctx, { principal: { kind: 'owner' } })
     async function invoke<T>(namespace: string, method: string, request: object): Promise<T> {
@@ -725,6 +765,63 @@ it('causally executes and recovers two dependent repository responsibilities thr
         expectedOutcome: 'The requested repository change is made and reported.',
         prerequisites: prerequisite === undefined ? [] : [prerequisite], conflictingWork: [],
       })
+    }
+
+    /** Dispatch one consumer edit through the confirmed path, after prior work in that Session. */
+    async function dispatchEdit(target: Target, proposal: ActivityResponsibilityProposedFact,
+      file: string, content: string, summary: string): Promise<ActivityResponsibilityStatusReport> {
+      return await dispatchAndRecover(target, proposal, file, content, summary, { priorWork: true })
+    }
+
+    /** Dispatch a review responsibility whose finding is derived from the reads it performs. */
+    async function dispatchReview(target: Target, proposal: ActivityResponsibilityProposedFact,
+      files: readonly string[],
+      derive: (messages: unknown) => string): Promise<ActivityResponsibilityStatusReport> {
+      const before = completedTurns(currentEvents(target))
+      const priorRequests = target.adapter.requests.length
+      const priorUserInputs = currentEvents(target).filter(event => event.type === 'user/message' && event.data.source.kind === 'user').length
+      const lastSeqBefore = currentEvents(target).at(-1)?.seq ?? 0
+      expect(ctx.homeActivityResponsibilities.get(activity.id, proposal.responsibilityId)?.facts.map(fact => fact.kind)).toEqual(['proposed'])
+      for (const file of files) {
+        target.adapter.steps.push(() => developmentCall('read', { file_path: file }))
+      }
+      let reported = ''
+      target.adapter.steps.push((options) => {
+        const summary = derive(options.messages)
+        reported = summary
+        return developmentCall('report_activity_responsibility_status', {
+          activityId: activity.id, responsibilityId: proposal.responsibilityId, status: 'ready', summary,
+        })
+      })
+      target.adapter.steps.push(() => developmentText(reported))
+      const request = {
+        activityId: activity.id, responsibilityId: proposal.responsibilityId,
+        proposalFactId: proposal.id, proposal: proposal.proposal, confirmationRequestId: randomUUID(),
+      }
+      const admitted = await invoke<ActivityCoordinationDispatchResult>('homeActivityCoordination', 'dispatchConfirmed', request)
+      expect(admitted).toMatchObject({ outcome: 'accepted', recorded: true })
+      const events = await completed(target, before)
+      expect(deliveredInput(events, admitted.promptRequestId)).toHaveLength(1)
+      expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user'))
+        .toHaveLength(priorUserInputs + 1)
+      const calls = events.filter(event => event.type === 'tool/call' && event.seq > lastSeqBefore)
+      expect(calls.map(call => call.data.name))
+        .toEqual([...files.map(() => 'read'), 'report_activity_responsibility_status'])
+      for (const call of calls) {
+        const results = events.filter((event): event is Extract<SessionEvent, { type: 'tool/result' }> =>
+          event.type === 'tool/result' && event.data.message.toolCallId === call.data.callId)
+        expect(results).toHaveLength(1)
+        expect(results[0]?.data.message.isError).toBe(false)
+      }
+      expect(target.adapter.requests).toHaveLength(priorRequests + files.length + 2)
+      const recovered = await invoke<ActivityCoordinationReconcileResult>('homeActivityCoordination', 'reconcileResponsibility', {
+        activityId: activity.id, responsibilityId: proposal.responsibilityId,
+        workspaceId: target.workspaceId, sessionId: target.sessionId,
+      })
+      expect(recovered.reportState).toBe('reported')
+      const report = recovered.statusReports?.[0]
+      if (report === undefined) throw new Error('No recovered review report')
+      return report
     }
 
     async function dispatchAndRecover(target: Target, proposal: ActivityResponsibilityProposedFact,
@@ -873,23 +970,13 @@ it('causally executes and recovers two dependent repository responsibilities thr
     expect(coordinator.adapter.requests).toHaveLength(2)
     expect(currentEvents(coordinator).filter(event => event.type === 'tool/call')).toEqual([])
 
-    // Plausible incomplete outcome: the runtime check now requires three retries,
-    // but the consumer's published configuration still advertises the old limit.
-    await writeFile(join(consumerPath, 'package.json'), [
-      '{',
-      '  "name": "consumer",',
-      '  "dsh": {',
-      '    "limits": {',
-      '      "maxRetries": 2',
-      '    }',
-      '  }',
-      '}',
-      '',
-    ].join('\n'))
-    developmentGit(consumerPath, 'add', '.')
-    developmentGit(consumerPath, 'commit', '-q', '-m', 'published configuration')
+    // The second responsibility updated only the runtime check, so the consumer's
+    // published configuration is now genuinely inconsistent with the contract.
+    expect(runVerifier().status).not.toBe(0)
+    expect(runVerifier().stderr).toContain('published configuration inconsistent')
 
-    // A separate review Session inspects the implemented result with real tools.
+    // A separate review Session inspects the returned implementation with real tools
+    // in the same Workspace as the consumer it reviews.
     const reviewProvider = 'activity-causal-review'
     const reviewAdapter = new DevelopmentAdapter()
     ctx.llm.registerAdapter([reviewProvider], reviewAdapter)
@@ -901,73 +988,82 @@ it('causally executes and recovers two dependent repository responsibilities thr
       workspaceId: consumer.workspaceId, sessionId: reviewSessionId, provider: reviewProvider,
       adapter: reviewAdapter, cwd: consumerPath,
     }
-    async function promptSession(target: Target, request: string): Promise<void> {
-      const before = completedTurns(currentEvents(target))
-      const receipt = await invoke<SessionPromptValue>('session', 'prompt', {
-        sessionId: target.sessionId, requestId: randomUUID(), mode: 'queue',
-        content: [{ type: 'text', text: request }],
-      })
-      expect(receipt.accepted).toBe(true)
-      await completed(target, before)
-    }
-
-    const reviewFinding = 'Finding: consumer/package.json still advertises dsh.limits.maxRetries = 2 while read-limits.mjs requires 3. '
-      + 'The runtime compatibility check passes, but the published configuration is stale.'
-    const reviewBefore = completedTurns(currentEvents(review))
-    expect(reviewBefore).toBe(0)
-    reviewAdapter.steps.push(
+    // The coordinator assigns an independent review responsibility over the
+    // returned implementation, through the same Activity mechanism as any other.
+    const reviewTask = await recommend(
+      'The consumer implementation responsibility is complete. Recommend one independent review responsibility over the returned implementation.',
       (options) => {
         expect(JSON.stringify(options.messages)).toContain('independent review')
-        expect(options.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining(['read']))
-        return developmentCall('read', { file_path: 'read-limits.mjs' })
-      },
-      () => developmentCall('read', { file_path: 'package.json' }),
-      (options) => {
-        const seen = JSON.stringify(options.messages)
-        // The finding is derived from what the real reads returned.
-        expect(seen).toContain('expectedRetries = 3')
-        expect(seen).toContain('maxRetries')
-        return developmentText(reviewFinding)
-      },
-    )
-    await promptSession(review, 'Perform an independent review of the implemented retry-limit change in this repository and report one finding.')
-    const reviewEvents = currentEvents(review)
-    expect(reviewEvents.filter(event => event.type === 'tool/call').map(event => event.data.name)).toEqual(['read', 'read'])
-    for (const event of reviewEvents.filter(event => event.type === 'tool/result')) {
-      expect(event.data.message.isError).toBe(false)
-    }
-    const reviewReply = reviewEvents.findLast(event => event.type === 'assistant/message')
-    if (reviewReply?.type !== 'assistant/message') throw new Error('The review Session produced no finding')
-    expect(JSON.stringify(reviewReply.data.message.content)).toContain('still advertises')
-    expect(reviewAdapter.requests).toHaveLength(3)
-
-    // The coordinator derives a corrective responsibility from the returned finding.
-    const correction = await recommend('An independent review returned: ' + reviewFinding,
-      (options) => {
-        expect(JSON.stringify(options.messages)).toContain('still advertises')
-        return developmentText('Update consumer/package.json so dsh.limits.maxRetries matches the shared contract.')
+        return developmentText('Independently review the consumer implementation and report whether its published configuration matches the shared contract.')
       })
-    const correctionProposal = await propose(consumer, correction, 'Independent review finding: ' + reviewFinding)
-    expect(JSON.stringify(correctionProposal.proposal.prerequisites)).toContain('still advertises')
-    const correctedPackage = [
-      '{',
-      '  "name": "consumer",',
-      '  "dsh": {',
-      '    "limits": {',
-      '      "maxRetries": 3',
-      '    }',
-      '  }',
-      '}',
-      '',
-    ].join('\n')
-    await dispatchAndRecover(consumer, correctionProposal, 'package.json', correctedPackage,
-      'Corrected published configuration: maxRetries=3.', { priorWork: true })
+    const reviewProposal = await propose(review, reviewTask)
+    const reviewReport = await dispatchReview(review, reviewProposal,
+      ['read-limits.mjs', 'package.json'],
+      (messages) => {
+        // The finding is derived from what the reads actually returned.
+        const seen = JSON.stringify(messages)
+        const runtime = lastCapturedNumber(/expectedRetries = (\d+)/u, seen)
+        const published = lastCapturedNumber(/\\"maxRetries\\":\s*(\d+)/u, seen)
+        if (!Number.isFinite(runtime) || !Number.isFinite(published)) {
+          throw new Error('The review could not observe both values from the returned file contents.')
+        }
+        return runtime === published
+          ? 'Review: consumer implementation is consistent; runtime expects ' + String(runtime) + ' and the published configuration advertises ' + String(published) + '.'
+          : 'Finding: the published configuration advertises maxRetries=' + String(published)
+            + ' while the runtime check requires ' + String(runtime) + '. The published configuration is stale.'
+      })
+    expect(reviewReport.summary).toContain('published configuration advertises')
+
+    // The recovered review report, with its identity, reaches the coordinator
+    // conversation as attributed evidence rather than as a test constant.
+    expect(reviewReport.id).toBeDefined()
+    const correction = await recommend('Recovered review report ' + reviewReport.id + ': ' + reviewReport.summary,
+      (options) => {
+        const messages = JSON.stringify(options.messages)
+        expect(messages).toContain(reviewReport.id as unknown as string)
+        expect(messages).toContain(reviewReport.summary)
+        const required = /requires (\d+)/u.exec(reviewReport.summary)?.[1]
+        if (required === undefined) throw new Error('The recovered review report did not identify the required value')
+        return developmentText('Update the consumer published configuration to maxRetries=' + required + '.')
+      })
+    const requiredValue = Number(/maxRetries=(\d+)/u.exec(correction.task)?.[1])
+    expect(requiredValue).toBe(3)
+    const correctionProposal = await propose(consumer, correction, 'Recovered review report ' + reviewReport.id + ': ' + reviewReport.summary)
+    expect(JSON.stringify(correctionProposal.proposal.prerequisites)).toContain(reviewReport.summary)
+    const correctionReport = await dispatchEdit(consumer, correctionProposal, 'package.json', consumerPackage(requiredValue),
+      'Published configuration corrected to match the contract.')
+    expect(correctionReport.summary).toContain('corrected')
+
+    // Independent functional verification of the corrected repository pair.
     expect(JSON.parse(await readFile(join(consumerPath, 'package.json'), 'utf8')))
       .toEqual({ name: 'consumer', dsh: { limits: { maxRetries: 3 } } })
     expect(developmentGit(consumerPath, 'diff', '--unified=0')).toContain('+      "maxRetries": 3')
-    // Independent functional verification of the corrected repository pair.
     expect(runConsumer().status).toBe(0)
+    expect(runVerifier().status).toBe(0)
     expect(JSON.parse(await readFile(join(contractPath, 'limits.json'), 'utf8'))).toEqual({ maxRetries: 3 })
+
+    // Changed evidence: a consistent configuration must not produce a corrective finding.
+    const consistentTask = await recommend('The consumer has been corrected. Recommend whether another review is warranted.',
+      (options) => {
+        expect(JSON.stringify(options.messages)).toContain('corrected')
+        return developmentText('Re-review the consumer implementation after the correction.')
+      })
+    const reReviewProposal = await propose(review, consistentTask)
+    const reReviewReport = await dispatchReview(review, reReviewProposal, ['read-limits.mjs', 'package.json'],
+      (messages) => {
+        const seen = JSON.stringify(messages)
+        const runtime = lastCapturedNumber(/expectedRetries = (\d+)/u, seen)
+        const published = lastCapturedNumber(/\\"maxRetries\\":\s*(\d+)/u, seen)
+        if (runtime !== published) throw new Error('The corrected implementation must be consistent')
+        return 'Review: consumer implementation is consistent; runtime expects ' + String(runtime)
+          + ' and the published configuration advertises ' + String(published) + '.'
+      })
+    expect(reReviewReport.summary).toContain('is consistent')
+    expect(reReviewReport.summary).not.toContain('stale')
+    // No corrective responsibility follows a consistent review.
+    expect(ctx.homeActivityResponsibilities.list(activity.id).filter(history =>
+      history.facts.some(fact => fact.kind === 'proposed' && fact.proposal.task.startsWith('Update the consumer published configuration')))).toHaveLength(1)
+
   } finally {
     await scaffold.close()
   }
