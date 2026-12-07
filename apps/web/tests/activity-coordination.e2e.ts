@@ -774,7 +774,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
       for (const call of calls) {
         expect(call.seq).toBeGreaterThan(input.seq)
         const results = events.filter((event): event is Extract<SessionEvent, { type: 'tool/result' }> =>
-          event.type === 'tool/result' && event.data.message.callId === call.data.callId)
+          event.type === 'tool/result' && event.data.message.toolCallId === call.data.callId)
         expect(results).toHaveLength(1)
         const result = results[0]
         if (result === undefined) throw new Error('Missing result for ' + call.data.name)
@@ -821,7 +821,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
     }
 
     const first = await recommend('Recommend the next contract change, raising maxRetries from 2 to 3.',
-      options => {
+      (options) => {
         expect(JSON.stringify(options.messages)).toContain('raising maxRetries from 2 to 3')
         return developmentText('Raise maxRetries to 3 in limits.json.')
       })
@@ -843,7 +843,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
     // The deterministic second recommendation depends on that actual input,
     // not on a pre-written second proposal or a fabricated target report.
     const second = await recommend('Review recovered target report ' + firstReport.id + ': ' + firstReport.summary,
-      options => {
+      (options) => {
         const messages = JSON.stringify(options.messages)
         expect(messages).toContain(firstReport.id)
         expect(messages).toContain(firstReport.summary)
