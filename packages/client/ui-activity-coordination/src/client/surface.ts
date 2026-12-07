@@ -151,6 +151,8 @@ export interface ActivityCoordinationState {
   readonly sourceMessage: ActivityCoordinationSourceMessage | null
   readonly responsibilityPhase: 'idle' | 'draft' | 'saving' | 'confirm' | 'dispatching' | 'dispatched' | 'uncertain'
   readonly responsibilityDraft: ActivityResponsibilityDraft
+  /** Whether the user chose the drafted target; a model-authored hint alone never satisfies saving. */
+  readonly targetConfirmed: boolean
   /** How the current draft was obtained, so a failed import is never mistaken for an empty form. */
   readonly proposalImport: ActivityProposalImport
   readonly proposalRequestId: ActivityResponsibilityRequestId | null
@@ -189,8 +191,10 @@ const PROPOSAL_GUIDANCE = 'If this evidence supports a useful bounded responsibi
 const PROPOSAL_RECORD_TYPE = 'activity-responsibility-proposal'
 const REPORT_HANDLING = 'Answer the current human request first and in the form it asked for. Present the target Session\'s actual result, attributed to that Session, and compare or synthesize results only when asked. Admission, lifecycle, event sequences and verification status are secondary: mention them only when they change what the human should believe or do. A target report is self-reported evidence, not verification or user acceptance, and nothing here authorizes further work, re-dispatch or new targets.'
 const PROPOSAL_FIELDS = ['task', 'inScope', 'outOfScope', 'expectedOutcome', 'prerequisites', 'conflictingWork'] as const
-/** C0 controls and DEL; a model-authored field must stay one visible line. */
-const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F]/u
+/** Invisible or direction-changing characters a model-authored field must not hide.
+ * ZWJ and ZWNJ stay allowed because they are ordinary orthography in several scripts.
+ */
+const CONTROL_CHARACTERS = /[\u0000-\u001F\u007F-\u009F\u061C\u200B\u200E\u200F\u2028\u2029\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/u
 const NO_PROPOSAL_IMPORT: ActivityProposalImport = { status: 'none' }
 
 interface SelectedHistoryEvidence {
@@ -230,6 +234,7 @@ const INITIAL: ActivityCoordinationState = {
   sourceMessage: null,
   responsibilityPhase: 'idle',
   responsibilityDraft: EMPTY_PROPOSAL_DRAFT,
+  targetConfirmed: false,
   proposalImport: NO_PROPOSAL_IMPORT,
   proposalRequestId: null,
   proposalFact: null,
@@ -390,6 +395,7 @@ export class ActivityCoordinationSurface {
         ...this.state.getSnapshot().responsibilityDraft,
         targetKey: resolved?.targetKey ?? null,
       },
+      targetConfirmed: false,
       proposalImport: imported.targetHint !== undefined && resolved === undefined
         ? { ...imported, targetUnresolved: true }
         : imported,
@@ -445,6 +451,7 @@ export class ActivityCoordinationSurface {
       historyLoading: true,
       responsibilityPhase: current.mode === 'responsibility' && current.sourceMessage !== null ? 'draft' : 'idle',
       responsibilityDraft: { ...current.responsibilityDraft, targetKey: null },
+      targetConfirmed: false,
       proposalRequestId: null,
       proposalFact: null,
       dispatchResult: null,
@@ -488,6 +495,7 @@ export class ActivityCoordinationSurface {
     this.state.set({
       ...current,
       responsibilityDraft: { ...current.responsibilityDraft, targetKey },
+      targetConfirmed: true,
       proposalRequestId: null,
       failure: null,
     })
@@ -534,6 +542,7 @@ export class ActivityCoordinationSurface {
   async proposeResponsibility(): Promise<void> {
     const current = this.state.getSnapshot()
     if (!current.open || current.mode !== 'responsibility' || current.responsibilityPhase !== 'draft') return
+    if (!current.targetConfirmed) return
     const activity = current.activities.find(entry => entry.activity.id === current.selectedActivityId)?.activity
     const target = current.candidates.find(candidate => candidate.key === current.responsibilityDraft.targetKey)
     const source = current.sourceMessage
@@ -1541,15 +1550,22 @@ function hasDuplicateJsonKeys(body: string): boolean {
     if (character === '"') {
       let cursor = index + 1
       let literal = ''
+      let unterminated = false
       while (cursor < body.length && body[cursor] !== '"') {
         if (body[cursor] === '\\') {
-          literal += body.slice(cursor, cursor + 2)
-          cursor += 2
+          const escape = decodeJsonEscape(body, cursor)
+          if (escape === undefined) {
+            unterminated = true
+            break
+          }
+          literal += escape.decoded
+          cursor = escape.next
           continue
         }
         literal += body[cursor]
         cursor += 1
       }
+      if (unterminated || cursor >= body.length) break
       let after = cursor + 1
       while (after < body.length && /\s/u.test(body[after] as string)) after += 1
       const scope = scopes.at(-1)
@@ -1566,6 +1582,23 @@ function hasDuplicateJsonKeys(body: string): boolean {
     index += 1
   }
   return false
+}
+
+/** Decode one JSON string escape so two spellings of one key compare equal.
+ * @param body - raw JSON text being scanned.
+ * @param start - index of the backslash that begins the escape.
+ * @returns the decoded text and the index after the escape, or undefined when the escape is not valid JSON.
+ */
+function decodeJsonEscape(body: string, start: number): { readonly decoded: string; readonly next: number } | undefined {
+  const marker = body[start + 1]
+  if (marker === undefined) return undefined
+  const simple: Record<string, string> = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' }
+  const direct = simple[marker]
+  if (direct !== undefined) return { decoded: direct, next: start + 2 }
+  if (marker !== 'u') return undefined
+  const hex = body.slice(start + 2, start + 6)
+  if (!/^[0-9a-fA-F]{4}$/u.test(hex)) return undefined
+  return { decoded: String.fromCharCode(Number.parseInt(hex, 16)), next: start + 6 }
 }
 
 /** Accept one single-line Workspace title or path as a target hint, or nothing.
@@ -1635,7 +1668,7 @@ function resolveProposalTarget(
 function boundedProposalText(value: unknown, maximum: number): string | undefined {
   if (typeof value !== 'string') return undefined
   const text = value.trim()
-  return text.length > 0 && text.length <= maximum && !CONTROL_CHARACTERS.test(text) ? text : undefined
+  return text.length > 0 && text.length <= maximum && !CONTROL_CHARACTERS.test(value) ? text : undefined
 }
 
 function proposalLines(value: unknown, allowEmpty: boolean): string[] | undefined {
@@ -1646,7 +1679,7 @@ function proposalLines(value: unknown, allowEmpty: boolean): string[] | undefine
   for (const entry of entries) {
     if (typeof entry !== 'string') return undefined
     const line = entry.trim()
-    if (line.length === 0 || line.length > MAX_PROPOSAL_FIELD_LENGTH || CONTROL_CHARACTERS.test(line)) return undefined
+    if (line.length === 0 || line.length > MAX_PROPOSAL_FIELD_LENGTH || CONTROL_CHARACTERS.test(entry)) return undefined
     output.push(line)
   }
   return output

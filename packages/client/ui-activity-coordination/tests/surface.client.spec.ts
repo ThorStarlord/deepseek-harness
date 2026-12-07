@@ -458,6 +458,21 @@ describe('Activity coordination discovery', () => {
     expect(harness.subject.state.getSnapshot().dispatchResult?.outcome).toBe('accepted')
   })
 
+  it('imports escaped quotes and a key repeated in a distinct object scope', async () => {
+    const valid = validStructuredProposal()
+    const text = structuredProposalMessage({
+      ...valid,
+      task: 'outer scope note',
+      proposal: { ...valid.proposal, task: 'Inspect the "quoted" Session' },
+    })
+    const harness = surface({ sourceMessageText: text })
+    expect(harness.subject.proposalStatus(messageId)).toBe('imported')
+    await harness.subject.openProposalFromMessage(messageId)
+    const state = harness.subject.state.getSnapshot()
+    expect(state.proposalImport.status).toBe('imported')
+    expect(state.responsibilityDraft.task).toBe('Inspect the "quoted" Session')
+  })
+
   it('prefills a structured model proposal while keeping target selection, save, and dispatch explicit', async () => {
     const harness = surface({ sourceMessageText: structuredProposalMessage(validStructuredProposal()) })
     await harness.subject.openProposalFromMessage(messageId)
@@ -472,9 +487,11 @@ describe('Activity coordination discovery', () => {
     })
     expect(harness.remote.propose).not.toHaveBeenCalled()
     expect(harness.remote.dispatchConfirmed).not.toHaveBeenCalled()
+    expect(harness.subject.state.getSnapshot().targetConfirmed).toBe(false)
 
     harness.subject.selectActivity(activity.id)
     expect(harness.subject.state.getSnapshot().responsibilityDraft.targetKey).toBeNull()
+    expect(harness.subject.state.getSnapshot().targetConfirmed).toBe(false)
     expect(harness.subject.state.getSnapshot().responsibilityDraft.task).toBe('Inspect the selected Session and report a bounded next step.')
     await harness.subject.proposeResponsibility()
     expect(harness.remote.propose).not.toHaveBeenCalled()
@@ -482,6 +499,7 @@ describe('Activity coordination discovery', () => {
     const candidate = harness.subject.state.getSnapshot().candidates[0]
     if (candidate === undefined) throw new Error('the test Activity must have a linked target')
     harness.subject.selectProposalTarget(candidate.key)
+    expect(harness.subject.state.getSnapshot().targetConfirmed).toBe(true)
     await harness.subject.proposeResponsibility()
     expect(harness.remote.propose).toHaveBeenCalledWith(expect.objectContaining({
       target: candidate.target,
@@ -569,6 +587,10 @@ describe('Activity coordination discovery', () => {
       ['hidden control task', { ...valid, proposal: { ...valid.proposal, task: 'Inspect one Session\u0007Then another' } }, 'invalid'],
       ['DEL in in-scope item', { ...valid, proposal: { ...valid.proposal, inScope: ['Inspect one Session\u007F'] } }, 'invalid'],
       ['control in expected outcome', { ...valid, proposal: { ...valid.proposal, expectedOutcome: 'One report\u0000' } }, 'invalid'],
+      ['right-to-left override in task', { ...valid, proposal: { ...valid.proposal, task: 'Inspect\u202Eone Session' } }, 'invalid'],
+      ['line separator in task', { ...valid, proposal: { ...valid.proposal, task: 'Inspect one Session\u2028Then another' } }, 'invalid'],
+      ['zero-width space in prerequisites', { ...valid, proposal: { ...valid.proposal, prerequisites: ['needs\u200Baccess'] } }, 'invalid'],
+      ['byte-order mark in expected outcome', { ...valid, proposal: { ...valid.proposal, expectedOutcome: '\uFEFFOne report' } }, 'invalid'],
     ]
     for (const [name, payload, reason] of rejectedPayloads) {
       const harness = surface({ sourceMessageText: structuredProposalMessage(payload) })
@@ -589,6 +611,12 @@ describe('Activity coordination discovery', () => {
         ...valid,
         proposal: valid.proposal,
       }).replace('"task":', `"task":${JSON.stringify(JSON.stringify(valid.proposal.task))},"task":`), 'malformed'],
+      ['a Unicode-escaped repeated key', structuredProposalMessage({
+        ...valid,
+        proposal: valid.proposal,
+      }).replace('"task":', `"t\\u0061sk":${JSON.stringify(valid.proposal.task)},"task":`), 'malformed'],
+      ['an escaped repeated key in a nested object', structuredProposalMessage(valid)
+        .replace('"proposal":{', `"proposal":{"ta\\u0073k":${JSON.stringify(valid.proposal.task)},`), 'malformed'],
       ['two complete blocks', structuredProposalMessage(valid) + '\n' + structuredProposalMessage(valid), 'duplicate'],
       ['an unterminated second block', structuredProposalMessage(valid) + '\n```dsh-activity-responsibility-proposal\n', 'duplicate'],
     ]
