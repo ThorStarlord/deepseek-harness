@@ -287,4 +287,49 @@ describe('web e2e: structured responsibility journey through the assembled produ
       expect(result.data.message.isError).toBe(false)
     }
   }, 240_000)
+
+  it('rejects a malformed recommendation and keeps the manual path available', async () => {
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-structured-proposal-rejected'))
+    // The previous journey leaves its confirmation open; close it before the next one.
+    await page.keyboard.press('Escape')
+    await page.getByRole('dialog', { name: 'Create from this recommendation' }).waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => undefined)
+    const ctx = scaffold.ctx
+    const peer = new Peer(ctx, { principal: { kind: 'owner' } })
+    const promptCoordinator = async (text: string): Promise<void> => {
+      await ctx.typertGateway.invoke({
+        peer, namespace: 'session', method: 'prompt',
+        args: {
+          request: {
+            sessionId: coordinator.sessionId, requestId: randomUUID(), mode: 'queue',
+            content: [{ type: 'text', text }],
+          },
+        },
+      } as never)
+    }
+
+    coordinatorAdapter.steps.push(() => textChunks(structuredMessage({
+      recordType: 'activity-responsibility-proposal',
+      schemaVersion: 1,
+      proposal: { task: 'incomplete' },
+    })))
+    await promptCoordinator('Recommend the next bounded responsibility.')
+    const rejected = page.getByRole('button', { name: 'Proposal could not be read — open manually', exact: true }).last()
+    await rejected.waitFor({ timeout: 30_000 })
+    await rejected.click({ force: true, timeout: 10_000 })
+
+    const dialog = page.getByRole('dialog', { name: 'Create from this recommendation' })
+    await dialog.waitFor({ timeout: 10_000 })
+    // A rejected block yields an empty, editable form rather than partial content.
+    expect(await dialog.getByLabel('Task').inputValue()).toBe('')
+    expect(await dialog.getByLabel('Expected outcome').inputValue()).toBe('')
+    const notice = await dialog.getByRole('alert').allTextContents()
+    expect(notice.join(' ')).toContain('could not be imported')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+    // A plain-text recommendation keeps the ordinary manual proposal action.
+    coordinatorAdapter.steps.push(() => textChunks('No structured proposal accompanies this recommendation.'))
+    await promptCoordinator('Recommend the next bounded responsibility in prose.')
+    await page.getByRole('button', { name: 'Propose responsibility', exact: true }).last()
+      .waitFor({ timeout: 30_000 })
+  }, 240_000)
 })
