@@ -78,12 +78,14 @@ function workspaceId(): WorkspaceId {
   return randomUUID() as WorkspaceId
 }
 
-describe('cross-repository development through confirmed responsibilities and real tool execution', () => {
+// Component integration only: the direct Agent followup below deliberately precedes the ledger exercise.
+// This is not confirmation-driven dispatch or target-report tool evidence.
+describe('native repository tool execution and separately exercised responsibility ledger', () => {
   afterAll(async () => {
     await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
   })
 
-  it('raises a repository contract value through a confirmed responsibility and reports the result', async () => {
+  it('raises a repository contract value through a direct Agent turn and separately exercises the responsibility ledger', async () => {
     const repos = await repositories()
     const ctx = await harness()
     const adapter = new MockAdapter([
@@ -134,7 +136,8 @@ describe('cross-repository development through confirmed responsibilities and re
     expect(await git(repos.contract, ['diff', '--unified=0'])).toContain('+  "maxRetries": 3')
     expect(await git(repos.consumer, ['diff'])).toBe('')
 
-    // A responsibility record cites the real write call, and its report carries that provenance.
+    // Separately exercise ledger persistence with a reference to an existing real write event.
+    // Do not interpret this retrospective record as authorization, dispatch, or target-tool reporting.
     const writeCall = calls[1]
     if (writeCall?.type !== 'tool/call') throw new Error('the target Session did not log its write call')
     const proposal = await ctx.homeActivityResponsibilities.createProposal({
@@ -150,7 +153,7 @@ describe('cross-repository development through confirmed responsibilities and re
       prerequisites: [],
       conflictingWork: [],
     })
-    // The authenticated confirmation binds the exact immutable proposal.
+    // Exercise the store-level confirmation binding, not the authenticated Gateway route.
     await ctx.homeActivityResponsibilities.confirm({
       activityId: activity.id,
       responsibilityId: proposal.responsibilityId,
@@ -159,7 +162,7 @@ describe('cross-repository development through confirmed responsibilities and re
       proposal: proposal.proposal,
       principal: { kind: 'owner' },
     })
-    // Dispatch is recorded as an attempt followed by its settlement, exactly once.
+    // Exercise attempt/settlement persistence only; this does not deliver any prompt.
     const promptRequestId = requestId()
     await ctx.homeActivityResponsibilities.beginDispatch({
       activityId: activity.id,
