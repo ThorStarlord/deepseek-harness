@@ -3,20 +3,18 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
-import { LlmAdapter, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, ToolCallId, createAssistantMessage, createToolResultMessage, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ActivityCoordinationDispatchResult, ActivityCoordinationReconcileResult } from '@deepseek-ai/dsh-home-activity/coordination-types'
 import type { ActivityResponsibilityProposedFact, ActivityResponsibilityStatusReport } from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type { SessionCreateValue, SessionPromptValue } from '@deepseek-ai/dsh-api-session-controller/types'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { ToolCallId, createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import {
   launchWebScaffold, readPersistedEvents, seedSession, webSnapshotMode, type WebScaffold,
@@ -623,8 +621,8 @@ function consumerSource(expected: number): string {
 }
 
 function deliveredInput(events: readonly SessionEvent[], requestId: string) {
-  return events.filter(event => event.type === 'user/message'
-    && event.data.source.kind === 'user' && event.data.source.rpcId === requestId)
+  return events.filter((event): event is Extract<SessionEvent, { type: 'user/message' }> => event.type === 'user/message'
+    && event.data.source.kind === 'user' && 'rpcId' in event.data.source && String(event.data.source.rpcId) === requestId)
 }
 
 function completedTurns(events: readonly SessionEvent[]): number {
@@ -635,6 +633,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
   // Run only the keyless replay lane. These three isolated provider routes
   // must be the sole model transports used; no provider credentials are needed.
   expect(webSnapshotMode()).toBe('replay')
+  expect(process.env.DSH_PERMISSION_MODE ?? 'workspace-write').toBe('workspace-write')
   const scaffold = await launchWebScaffold({ compareReplaySession: false })
   const ctx = scaffold.ctx
   try {
@@ -673,7 +672,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
       if (!workspace.sessionIds.includes(sessionId)) await workspace.attachSession(sessionId)
       await ctx.homeActivityAssociations.linkWorkspace(activity.id, workspace.id)
       await ctx.homeActivityAssociations.linkSession(activity.id, sessionId)
-      return { workspaceId: workspace.id, sessionId, provider, adapter }
+      return { workspaceId: workspace.id, sessionId, provider, adapter, cwd: workspace.path }
     }
 
     const coordinator = await newTarget(coordinatorPath, 'coordinator')
@@ -684,6 +683,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
     function currentEvents(target: Target): readonly SessionEvent[] {
       const agent = ctx.agents.get(target.sessionId)
       if (agent === undefined) throw new Error('Target Agent not available: ' + target.sessionId)
+      expect(agent.session.header.cwd).toBe(target.cwd)
       return agent.session.snapshotEvents()
     }
 
@@ -740,7 +740,10 @@ it('causally executes and recovers two dependent repository responsibilities thr
           expect(options.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining([
             'read', 'write', 'report_activity_responsibility_status',
           ]))
-          expect(JSON.stringify(options.messages)).toContain(proposal.proposal.task)
+          const delivered = JSON.stringify(options.messages)
+          expect(delivered).toContain(proposal.proposal.task)
+          expect(delivered).toContain(proposal.responsibilityId)
+          expect(delivered).toContain(activity.id)
           return developmentCall('read', { file_path: file })
         },
         () => developmentCall('write', { file_path: file, content }),
@@ -763,16 +766,20 @@ it('causally executes and recovers two dependent repository responsibilities thr
       const events = await completed(target, before)
       const inputs = deliveredInput(events, admitted.promptRequestId)
       expect(inputs).toHaveLength(1)
+      expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(1)
       const input = inputs[0]
       if (input === undefined) throw new Error('Missing correlated delivery input')
       const calls = events.filter(event => event.type === 'tool/call')
       expect(calls.map(call => call.data.name)).toEqual(['read', 'write', 'report_activity_responsibility_status'])
       for (const call of calls) {
         expect(call.seq).toBeGreaterThan(input.seq)
-        const results = events.filter(event => event.type === 'tool/result' && event.data.message.callId === call.data.callId)
+        const results = events.filter((event): event is Extract<SessionEvent, { type: 'tool/result' }> =>
+          event.type === 'tool/result' && event.data.message.callId === call.data.callId)
         expect(results).toHaveLength(1)
-        expect(results[0]?.data.message.isError).toBe(false)
-        expect(results[0]?.seq).toBeGreaterThan(call.seq)
+        const result = results[0]
+        if (result === undefined) throw new Error('Missing result for ' + call.data.name)
+        expect(result.data.message.isError).toBe(false)
+        expect(result.seq).toBeGreaterThan(call.seq)
       }
       const statusCall = calls[2]
       if (statusCall === undefined) throw new Error('No actual status-tool call')
@@ -781,8 +788,12 @@ it('causally executes and recovers two dependent repository responsibilities thr
         workspaceId: target.workspaceId, sessionId: target.sessionId,
       })
       expect(recovered.reportState).toBe('reported')
+      const finalAssistant = events.findLast(event => event.type === 'assistant/message')
+      const turnEnd = events.findLast(event => event.type === 'turn/end')
+      if (finalAssistant === undefined || turnEnd === undefined) throw new Error('Missing completed target turn evidence')
       expect(recovered.report).toMatchObject({
         targetSessionId: target.sessionId, promptRequestId: admitted.promptRequestId, summary,
+        sourceEventSeqs: [input.seq, finalAssistant.seq, turnEnd.seq],
       })
       expect(recovered.statusReports).toHaveLength(1)
       const status = recovered.statusReports?.[0]
@@ -798,8 +809,14 @@ it('causally executes and recovers two dependent repository responsibilities thr
       const replay = await invoke<ActivityCoordinationDispatchResult>('homeActivityCoordination', 'dispatchConfirmed', request)
       expect(replay).toMatchObject({ outcome: 'accepted', promptRequestId: admitted.promptRequestId })
       expect(replay.history.facts.filter(fact => fact.kind === 'dispatch-attempted')).toHaveLength(1)
-      expect(deliveredInput(currentEvents(target), admitted.promptRequestId)).toHaveLength(1)
-      expect(completedTurns(currentEvents(target))).toBe(before + 1)
+      const targetAgent = ctx.agents.get(target.sessionId)
+      if (targetAgent === undefined) throw new Error('Target disappeared during repeat confirmation')
+      await targetAgent.whenIdle()
+      await ctx.sessions.flush(targetAgent.session)
+      const afterReplay = await readPersistedEvents(scaffold, target.sessionId)
+      expect(deliveredInput(afterReplay, admitted.promptRequestId)).toHaveLength(1)
+      expect(completedTurns(afterReplay)).toBe(before + 1)
+      expect(target.adapter.requests).toHaveLength(4)
       return status
     }
 
@@ -830,7 +847,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
         const messages = JSON.stringify(options.messages)
         expect(messages).toContain(firstReport.id)
         expect(messages).toContain(firstReport.summary)
-        const observed = /maxRetries=(\d+)/u.exec(firstReport.summary)?.[1]
+        const observed = /Contract changed: maxRetries=(\d+)/u.exec(messages)?.[1]
         if (observed === undefined) throw new Error('Recovered report did not identify the new contract value')
         return developmentText('Update read-limits.mjs to expect maxRetries=' + observed + '.')
       })
