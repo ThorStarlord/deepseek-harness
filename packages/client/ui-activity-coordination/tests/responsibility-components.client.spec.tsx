@@ -381,7 +381,7 @@ describe('ActivityResponsibilityDialog', () => {
       activities: [catalogItem()],
       candidates: [candidate()],
       sourceMessage: { id: brandString<MessageId>('source'), eventSeq: 3, text: 'Recommendation.', truncated: false },
-      responsibilityPhase: 'draft', responsibilityDraft: { ...baseDraft, task: '  Task  ', inScopeText: ' Inspect \n\nRead evidence' },
+      responsibilityPhase: 'draft', targetConfirmed: true, responsibilityDraft: { ...baseDraft, task: '  Task  ', inScopeText: ' Inspect \n\nRead evidence' },
     })} />)
     expect((current.getByRole('button', { name: en['responsibility.proposal.save'] }) as HTMLButtonElement).disabled).toBe(false)
   })
@@ -423,6 +423,30 @@ describe('ActivityResponsibilityDialog', () => {
     expect(current.getByRole('alert').textContent).toBe(en['responsibility.outcome.history-unconfirmed'])
   })
 
+  it('shows a suggested target without selecting it and keeps saving unavailable', () => {
+    const selectProposalTarget = vi.fn()
+    const proposeResponsibility = vi.fn(async () => undefined)
+    const current = render(<Dialog state={state({
+      selectedActivityId: activityId,
+      activities: [catalogItem()],
+      candidates: [candidate()],
+      sourceMessage: { id: brandString<MessageId>('source'), eventSeq: 3, text: 'Recommendation.', truncated: false },
+      responsibilityPhase: 'draft',
+      targetConfirmed: false,
+      responsibilityDraft: { targetKey: null, task: 'Task', inScopeText: 'Inspect', outOfScopeText: '', expectedOutcome: 'Report', prerequisitesText: '', conflictingWorkText: '' },
+      proposalImport: { status: 'imported', targetHint: 'Skills' },
+    })} overrides={{ selectProposalTarget, proposeResponsibility }} />)
+
+    expect(current.getByText(en['responsibility.target.suggested'].replace('{target}', 'Skills'))).toBeTruthy()
+    const radios = current.getAllByRole('radio') as HTMLInputElement[]
+    expect(radios.every(radio => !radio.checked)).toBe(true)
+    expect((current.getByRole('button', { name: en['responsibility.proposal.save'] }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(current.getByRole('radio', { name: /Harness/ }))
+    expect(selectProposalTarget).toHaveBeenCalledWith(candidateKey)
+    expect(proposeResponsibility).not.toHaveBeenCalled()
+  })
+
   it('requires a selected target, calls only the chosen proposal action, and binds confirmation to the saved proposal', () => {
     const dismiss = vi.fn()
     const selectActivity = vi.fn()
@@ -462,7 +486,7 @@ describe('ActivityResponsibilityDialog', () => {
       activities: [catalogItem()],
       candidates: [candidate()],
       sourceMessage: { id: brandString<MessageId>('source'), eventSeq: 3, text: 'Recommendation.', truncated: false },
-      responsibilityPhase: 'draft',
+      responsibilityPhase: 'draft', targetConfirmed: true,
       responsibilityDraft: { targetKey: candidateKey, task: 'Task', inScopeText: 'Inspect', outOfScopeText: '', expectedOutcome: 'Report', prerequisitesText: '', conflictingWorkText: '' },
     })} overrides={{ selectProposalTarget, editProposalDraft, proposeResponsibility, confirmAndDispatch }} />)
     fireEvent.click(current.getByRole('button', { name: en['responsibility.proposal.save'] }))

@@ -640,14 +640,26 @@ describe('Activity coordination discovery', () => {
     expect(missing.subject.state.getSnapshot().responsibilityDraft.task).toBe('')
   })
 
-  it('selects the target a model-named Workspace identifies and refuses an ambiguous name', async () => {
+  it('suggests the target a model-named Workspace identifies without selecting it', async () => {
     const resolved = surface({ sourceMessageText: structuredProposalMessage({ ...validStructuredProposal(), target: 'Skills' }) })
     await resolved.subject.openProposalFromMessage(messageId)
     const resolvedState = resolved.subject.state.getSnapshot()
     expect(resolvedState.selectedActivityId).toBe(activity.id)
-    const selected = resolvedState.candidates.find(candidate => candidate.key === resolvedState.responsibilityDraft.targetKey)
-    expect(selected?.target.sessionId).toBe(sessionC)
     expect(resolvedState.proposalImport).toEqual({ status: 'imported', targetHint: 'Skills', draft: expect.any(Object) })
+    // A model-authored recommendation is displayed, never selected: the user's own choice
+    // is what establishes intent, and saving stays unavailable until then.
+    expect(resolvedState.responsibilityDraft.targetKey).toBeNull()
+    expect(resolvedState.targetConfirmed).toBe(false)
+    await resolved.subject.proposeResponsibility()
+    expect(resolved.remote.propose).not.toHaveBeenCalled()
+
+    const suggested = resolvedState.candidates.find(candidate => candidate.target.sessionId === sessionC)
+    if (suggested === undefined) throw new Error('the resolvable Workspace must offer its Session as a candidate')
+    resolved.subject.selectProposalTarget(suggested.key)
+    expect(resolved.subject.state.getSnapshot().targetConfirmed).toBe(true)
+    expect(resolved.subject.state.getSnapshot().responsibilityDraft.targetKey).toBe(suggested.key)
+    await resolved.subject.proposeResponsibility()
+    expect(resolved.remote.propose).toHaveBeenCalledTimes(1)
 
     // Two linked Sessions share the Harness Workspace: a Workspace-level name must not pick one.
     const ambiguous = surface({ sourceMessageText: structuredProposalMessage({ ...validStructuredProposal(), target: 'Harness' }) })

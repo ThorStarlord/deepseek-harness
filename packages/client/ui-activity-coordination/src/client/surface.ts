@@ -393,7 +393,9 @@ export class ActivityCoordinationSurface {
       historyLoading: true,
       responsibilityDraft: {
         ...this.state.getSnapshot().responsibilityDraft,
-        targetKey: resolved?.targetKey ?? null,
+        // A model-authored recommendation is displayed, never selected: the radio stays
+        // empty so the ordinary target choice is what establishes user intent.
+        targetKey: null,
       },
       targetConfirmed: false,
       proposalImport: imported.targetHint !== undefined && resolved === undefined

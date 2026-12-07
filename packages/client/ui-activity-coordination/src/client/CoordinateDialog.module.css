@@ -176,6 +176,11 @@
 }
 
 .status,
+.suggestion {
+  color: var(--dsw-alias-label-tertiary);
+  margin: 0 0 8px;
+}
+
 .empty,
 .trust {
   color: var(--dsw-alias-label-tertiary);

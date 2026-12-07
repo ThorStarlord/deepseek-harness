@@ -28,6 +28,7 @@ export function ActivityResponsibilityDialog({
     && state.sourceMessage !== null
     && activity !== undefined
     && selectedTarget !== undefined
+    && state.targetConfirmed
     && state.coordinatorLinked
     && contradiction === undefined
     && validDraft(state)
@@ -115,6 +116,9 @@ export function ActivityResponsibilityDialog({
         {state.selectedActivityId !== null && state.responsibilityPhase === 'draft' && (
           <fieldset className={css.targets} disabled={busy}>
             <legend>{t('responsibility.target.label')}</legend>
+            {state.proposalImport.targetHint !== undefined && state.responsibilityDraft.targetKey === null && (
+              <p className={css.suggestion}>{t('responsibility.target.suggested', { target: state.proposalImport.targetHint })}</p>
+            )}
             {state.candidates.length === 0 ? (
               <p className={css.empty}>{t('targets.empty')}</p>
             ) : (
