@@ -1611,7 +1611,8 @@ function decodeJsonEscape(body: string, start: number): { readonly decoded: stri
  */
 function boundedTargetHint(value: string): string | undefined {
   const hint = value.trim()
-  return hint.length > 0 && hint.length <= 260 && !CONTROL_CHARACTERS.test(hint) ? hint : undefined
+  // Validate the raw member: trimming must not hide a prohibited character.
+  return hint.length > 0 && hint.length <= 260 && !CONTROL_CHARACTERS.test(value) ? hint : undefined
 }
 
 /** Return the first item recorded in both scope lists under normalization, if any.
