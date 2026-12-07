@@ -423,6 +423,34 @@ describe('ActivityResponsibilityDialog', () => {
     expect(current.getByRole('alert').textContent).toBe(en['responsibility.outcome.history-unconfirmed'])
   })
 
+  it('keeps saving unavailable for a resolved target the user has not confirmed', () => {
+    const proposeResponsibility = vi.fn(async () => undefined)
+    const current = render(<Dialog state={state({
+      selectedActivityId: activityId,
+      activities: [catalogItem()],
+      candidates: [candidate()],
+      sourceMessage: { id: brandString<MessageId>('source'), eventSeq: 3, text: 'Recommendation.', truncated: false },
+      responsibilityPhase: 'draft',
+      // The only state that distinguishes the confirmation guard: a resolvable target
+      // without the user's acknowledgement.
+      targetConfirmed: false,
+      responsibilityDraft: { targetKey: candidateKey, task: 'Task', inScopeText: 'Inspect', outOfScopeText: '', expectedOutcome: 'Report', prerequisitesText: '', conflictingWorkText: '' },
+    })} overrides={{ proposeResponsibility }} />)
+    expect((current.getByRole('button', { name: en['responsibility.proposal.save'] }) as HTMLButtonElement).disabled).toBe(true)
+
+    current.rerender(<Dialog state={state({
+      selectedActivityId: activityId,
+      activities: [catalogItem()],
+      candidates: [candidate()],
+      sourceMessage: { id: brandString<MessageId>('source'), eventSeq: 3, text: 'Recommendation.', truncated: false },
+      responsibilityPhase: 'draft',
+      targetConfirmed: true,
+      responsibilityDraft: { targetKey: candidateKey, task: 'Task', inScopeText: 'Inspect', outOfScopeText: '', expectedOutcome: 'Report', prerequisitesText: '', conflictingWorkText: '' },
+    })} overrides={{ proposeResponsibility }} />)
+    expect((current.getByRole('button', { name: en['responsibility.proposal.save'] }) as HTMLButtonElement).disabled).toBe(false)
+    expect(proposeResponsibility).not.toHaveBeenCalled()
+  })
+
   it('shows a suggested target without selecting it and keeps saving unavailable', () => {
     const selectProposalTarget = vi.fn()
     const proposeResponsibility = vi.fn(async () => undefined)

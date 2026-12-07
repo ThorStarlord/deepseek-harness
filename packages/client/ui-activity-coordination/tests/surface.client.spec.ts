@@ -658,6 +658,11 @@ describe('Activity coordination discovery', () => {
     resolved.subject.selectProposalTarget(suggested.key)
     expect(resolved.subject.state.getSnapshot().targetConfirmed).toBe(true)
     expect(resolved.subject.state.getSnapshot().responsibilityDraft.targetKey).toBe(suggested.key)
+    // A different Activity makes a hint resolved against the previous links stale.
+    resolved.subject.selectActivity(activity.id)
+    expect(resolved.subject.state.getSnapshot().proposalImport).toEqual({ status: 'none' })
+    expect(resolved.subject.state.getSnapshot().targetConfirmed).toBe(false)
+    resolved.subject.selectProposalTarget(suggested.key)
     await resolved.subject.proposeResponsibility()
     expect(resolved.remote.propose).toHaveBeenCalledTimes(1)
 

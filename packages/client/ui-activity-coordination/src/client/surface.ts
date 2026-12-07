@@ -355,7 +355,7 @@ export class ActivityCoordinationSurface {
     }
   }
 
-  /** Select the Activity and target a model proposal asked for, before the user reviews the fields. */
+  /** Select the Activity a model proposal names and show its target as a suggestion only. */
   private selectImportedContext(
     activities: readonly ActivityCoordinationCatalogItem[],
     workspaceItems: readonly WorkspaceView[],
@@ -454,6 +454,8 @@ export class ActivityCoordinationSurface {
       responsibilityPhase: current.mode === 'responsibility' && current.sourceMessage !== null ? 'draft' : 'idle',
       responsibilityDraft: { ...current.responsibilityDraft, targetKey: null },
       targetConfirmed: false,
+      // A hint resolved against the previous Activity's links is stale here.
+      proposalImport: NO_PROPOSAL_IMPORT,
       proposalRequestId: null,
       proposalFact: null,
       dispatchResult: null,
