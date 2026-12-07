@@ -134,6 +134,7 @@ describe('CoordinateDialog', () => {
       selectedActivityId: brandString<ActivityId>('activity-1'),
       sourceMessage: { id: brandString<MessageId>('assistant-message'), eventSeq: 91, text: 'Inspect the active work and report what should happen next.', truncated: false },
       responsibilityPhase: 'confirm',
+      targetConfirmed: true,
       responsibilityDraft: {
         targetKey: candidate.key,
         task: 'Inspect the target Session and return a concise attributed report.',
@@ -376,6 +377,7 @@ function state(overrides: Partial<ActivityCoordinationState> = {}): ActivityCoor
     historyLoading: false,
     sourceMessage: null,
     responsibilityPhase: 'idle',
+    targetConfirmed: false,
     responsibilityDraft: {
       targetKey: null, task: '', inScopeText: '', outOfScopeText: '', expectedOutcome: '', prerequisitesText: '', conflictingWorkText: '',
     },

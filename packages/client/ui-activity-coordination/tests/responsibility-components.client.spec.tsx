@@ -551,6 +551,7 @@ function state(overrides: Partial<ActivityCoordinationState> = {}): ActivityCoor
     selectedKeys: [], snapshots: [], histories: [], statusReports: [], availableReportIds: [],
     historyShares: [], statusReportShares: [], historyLoading: false, sourceMessage: null,
     responsibilityPhase: 'idle',
+    targetConfirmed: false,
     responsibilityDraft: { targetKey: null, task: '', inScopeText: '', outOfScopeText: '', expectedOutcome: '', prerequisitesText: '', conflictingWorkText: '' },
     proposalImport: { status: 'none' },
     proposalRequestId: null, proposalFact: null, dispatchResult: null, reconcileResults: [], reconciling: [], failure: null,
