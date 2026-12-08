@@ -763,7 +763,10 @@ describe('read-only multi-repository coordination', () => {
       `${index}\n`,
     )))
     await expect(authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'inspect bounded repository state'))
-      .rejects.toMatchObject({ code: 'GIT_STATE_TOO_LARGE' })
+      .rejects.toMatchObject({
+        code: 'GIT_STATE_TOO_LARGE',
+        message: expect.stringContaining('Alpha repository'),
+      })
     expect(f.starts).toEqual([])
   }, 30_000)
 
