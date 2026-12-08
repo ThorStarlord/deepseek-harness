@@ -134,6 +134,7 @@ export function ActivityResponsibilityDialog({
                     />
                     <span className={css.targetCopy}>
                       <span className={css.workspace}>{candidate.workspace.title}</span>
+                      <span className={css.sessionId}>{candidate.workspace.path}</span>
                       <span className={css.sessionId}>{candidate.target.workspaceId}</span>
                       <span className={css.sessionId}>{candidate.target.sessionId}</span>
                     </span>

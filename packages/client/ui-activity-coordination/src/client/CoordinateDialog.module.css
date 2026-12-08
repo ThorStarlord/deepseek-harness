@@ -389,8 +389,8 @@
   min-width: 0;
   flex-direction: column;
   gap: 8px;
-  max-height: 32dvh;
-  overflow: auto;
+  /* Let the modal content own vertical scrolling; nested history scrollers can
+     make report actions difficult to reach, particularly on touch screens. */
   padding: 2px;
 }
 
@@ -417,6 +417,15 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.historySummary {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
 }
 
 .historyBody {
@@ -484,10 +493,6 @@
 
   .previewList {
     max-height: 28dvh;
-  }
-
-  .historyList {
-    max-height: 30dvh;
   }
 
   .proposalDetails {

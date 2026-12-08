@@ -254,6 +254,8 @@ export class ActivityCoordinationSurface {
   private request: AbortController | undefined
   private readonly operations = new Set<AbortController>()
   private disposed = false
+  // A prior explicit choice is a navigation preference, never an access grant.
+  private lastContextActivityId: ActivityId | null = null
 
   /**
    * @param options - authenticated read and coordinator submission faces.
@@ -348,7 +350,15 @@ export class ActivityCoordinationSurface {
         phase: 'ready',
         activities: activityResult.value,
       })
-      if (mode === 'responsibility') this.selectImportedContext(activityResult.value, workspaceSnapshot.items)
+      if (mode === 'responsibility') {
+        this.selectImportedContext(activityResult.value, workspaceSnapshot.items)
+      } else if (this.lastContextActivityId !== null) {
+        const remembered = activityResult.value.find(item => item.activity.id === this.lastContextActivityId)
+        // Re-read the visible catalog and current coordinator links before restoring the selection.
+        // This only loads authorized history, not target snapshots or a coordinator prompt.
+        if (remembered !== undefined && this.isCoordinatorLinked(remembered)) this.selectActivity(remembered.activity.id)
+        else this.lastContextActivityId = null
+      }
     } catch (_error: unknown) {
       if (!this.isCurrent(generation, request)) return
       this.state.set({ ...this.state.getSnapshot(), phase: 'ready', failure: 'load' })
@@ -431,6 +441,10 @@ export class ActivityCoordinationSurface {
       || current.statusReportShares.some(item => item.status === 'sending')) return
     const item = current.activities.find(entry => entry.activity.id === activityId)
     if (item === undefined) return
+    // Reselecting the same Activity must not discard an imported or edited proposal,
+    // its user-selected target, or a pending request identity. History has its own refresh action.
+    if (current.mode === 'responsibility' && current.selectedActivityId === item.activity.id) return
+    if (current.mode === 'context') this.lastContextActivityId = item.activity.id
     const workspaceSnapshot = this.options.workspaces.getSnapshot()
     const candidates = workspaceSnapshot.phase === 'ready' && workspaceSnapshot.state !== 'error'
       ? candidatesFor(item, workspaceSnapshot.items, this.options.coordinatorSessionId)

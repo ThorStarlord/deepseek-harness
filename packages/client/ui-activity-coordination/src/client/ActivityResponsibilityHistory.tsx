@@ -45,49 +45,57 @@ export function ActivityResponsibilityHistory({
     <section className={css.history} aria-label={t('responsibility.history.heading')}>
       <h3>{t('responsibility.history.heading')}</h3>
       <div className={css.historyList}>
-        {state.histories.map(history => (
-          <details key={history.id} className={css.historyItem}>
-            <summary>
-              <span>{history.proposal.proposal.task}</span>
-              <span className={css.sessionId}>{history.id}</span>
-            </summary>
-            <div className={css.historyBody}>
-              <p>{t('responsibility.history.target', {
-                workspace: history.proposal.proposal.target.workspaceId,
-                session: history.proposal.proposal.target.sessionId,
-              })}</p>
-              <p className={css.identity}>{t('responsibility.history.activity', { id: history.activityId })}</p>
-              <ol className={css.facts}>
-                {history.facts.map(fact => <HistoryFact key={fact.id} fact={fact} t={t} />)}
-              </ol>
-              <TargetStatusReports
-                reports={state.statusReports.filter(report => report.responsibilityId === history.id)}
-                state={state}
-                addToConversation={addReportToConversation}
-                t={t}
-              />
-              <ResponsibilityShareAction history={history} state={state} t={t} addToConversation={addToConversation} />
-              {history.facts.some(fact => fact.kind === 'dispatch-attempted') && (
-                <>
-                  <Button
-                    variant="outline"
-                    disabled={state.reconciling.includes(history.id)}
-                    onClick={() => { void reconcile(history.id) }}
-                  >
-                    {state.reconciling.includes(history.id) ? t('responsibility.reconcile.loading') : t('responsibility.reconcile.button')}
-                  </Button>
-                  <CompletedReportRelayAction
-                    history={history}
-                    state={state}
-                    t={t}
-                    reconcileAndAddCompletedReport={reconcileAndAddCompletedReport}
-                  />
-                </>
-              )}
-              <ReconcileStatus history={history} state={state} t={t} />
-            </div>
-          </details>
-        ))}
+        {state.histories.map(history => {
+          const reports = state.statusReports.filter(report => report.responsibilityId === history.id)
+          return (
+            <details key={history.id} className={css.historyItem}>
+              <summary>
+                <span className={css.historySummary}>
+                  <span>{history.proposal.proposal.task}</span>
+                  {reports.length > 0 && (
+                    <span className={css.status}>{t('responsibility.progress.heading')} · {reports.length}</span>
+                  )}
+                </span>
+                <span className={css.sessionId}>{history.id}</span>
+              </summary>
+              <div className={css.historyBody}>
+                <p>{t('responsibility.history.target', {
+                  workspace: history.proposal.proposal.target.workspaceId,
+                  session: history.proposal.proposal.target.sessionId,
+                })}</p>
+                <p className={css.identity}>{t('responsibility.history.activity', { id: history.activityId })}</p>
+                <ol className={css.facts}>
+                  {history.facts.map(fact => <HistoryFact key={fact.id} fact={fact} t={t} />)}
+                </ol>
+                <TargetStatusReports
+                  reports={reports}
+                  state={state}
+                  addToConversation={addReportToConversation}
+                  t={t}
+                />
+                <ResponsibilityShareAction history={history} state={state} t={t} addToConversation={addToConversation} />
+                {history.facts.some(fact => fact.kind === 'dispatch-attempted') && (
+                  <>
+                    <Button
+                      variant="outline"
+                      disabled={state.reconciling.includes(history.id)}
+                      onClick={() => { void reconcile(history.id) }}
+                    >
+                      {state.reconciling.includes(history.id) ? t('responsibility.reconcile.loading') : t('responsibility.reconcile.button')}
+                    </Button>
+                    <CompletedReportRelayAction
+                      history={history}
+                      state={state}
+                      t={t}
+                      reconcileAndAddCompletedReport={reconcileAndAddCompletedReport}
+                    />
+                  </>
+                )}
+                <ReconcileStatus history={history} state={state} t={t} />
+              </div>
+            </details>
+          )
+        })}
       </div>
     </section>
   )

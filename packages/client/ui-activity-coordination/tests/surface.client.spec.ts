@@ -87,6 +87,33 @@ describe('Activity coordination discovery', () => {
       .toEqual([sessionA, sessionB])
   })
 
+  it('reopens a previously selected linked Activity without selecting targets or submitting evidence, and forgets unavailable scope', async () => {
+    const harness = surface()
+    await harness.subject.open()
+    expect(harness.subject.state.getSnapshot().selectedActivityId).toBeNull()
+    harness.subject.selectActivity(activity.id)
+    const candidate = harness.subject.state.getSnapshot().candidates[0]
+    if (candidate === undefined) throw new Error('The Activity must have a linked target')
+    harness.subject.toggleTarget(candidate.key, true)
+    harness.subject.dismiss()
+    await harness.subject.open()
+    expect(harness.subject.state.getSnapshot()).toMatchObject({
+      selectedActivityId: activity.id, selectedKeys: [], snapshots: [], targetConfirmed: false,
+    })
+    expect(harness.remote.discover).not.toHaveBeenCalled()
+    expect(harness.session.prompt).not.toHaveBeenCalled()
+    expect(harness.remote.dispatchConfirmed).not.toHaveBeenCalled()
+    harness.subject.dismiss()
+    const reads = harness.remote.responsibilities.mock.calls.length
+    harness.remote.activities.mockResolvedValueOnce({ ok: true, value: [] })
+    await harness.subject.open()
+    expect(harness.subject.state.getSnapshot().selectedActivityId).toBeNull()
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(reads)
+    harness.subject.dismiss()
+    await harness.subject.open()
+    expect(harness.subject.state.getSnapshot().selectedActivityId).toBeNull()
+  })
+
   it('does not contact selected Sessions or the model until the user previews and explicitly adds context', async () => {
     const harness = surface()
     await harness.subject.open()
@@ -658,11 +685,15 @@ describe('Activity coordination discovery', () => {
     resolved.subject.selectProposalTarget(suggested.key)
     expect(resolved.subject.state.getSnapshot().targetConfirmed).toBe(true)
     expect(resolved.subject.state.getSnapshot().responsibilityDraft.targetKey).toBe(suggested.key)
-    // A different Activity makes a hint resolved against the previous links stale.
+    // A redundant selection of the same Activity must preserve the reviewed draft.
+    resolved.subject.editProposalDraft({ task: 'Edited bounded task' })
+    const beforeReselect = resolved.subject.state.getSnapshot()
+    const reads = resolved.remote.responsibilities.mock.calls.length
     resolved.subject.selectActivity(activity.id)
-    expect(resolved.subject.state.getSnapshot().proposalImport).toEqual({ status: 'none' })
-    expect(resolved.subject.state.getSnapshot().targetConfirmed).toBe(false)
-    resolved.subject.selectProposalTarget(suggested.key)
+    expect(resolved.subject.state.getSnapshot()).toBe(beforeReselect)
+    expect(resolved.remote.responsibilities).toHaveBeenCalledTimes(reads)
+    expect(resolved.subject.state.getSnapshot().targetConfirmed).toBe(true)
+    expect(resolved.subject.state.getSnapshot().responsibilityDraft.task).toBe('Edited bounded task')
     await resolved.subject.proposeResponsibility()
     expect(resolved.remote.propose).toHaveBeenCalledTimes(1)
 
@@ -687,6 +718,33 @@ describe('Activity coordination discovery', () => {
     await ignoredIdentity.subject.openProposalFromMessage(messageId)
     expect(ignoredIdentity.subject.state.getSnapshot().proposalImport).toEqual({ status: 'imported', draft: expect.any(Object) })
     expect(ignoredIdentity.subject.state.getSnapshot().responsibilityDraft.targetKey).toBeNull()
+  })
+
+  it('clears the old target hint and explicit target choice when the Activity actually changes', async () => {
+    const secondActivity: Activity = { ...activity, id: brandString<ActivityId>('another-activity') }
+    const second: ActivityCoordinationCatalogItem = {
+      activity: secondActivity,
+      associations: { workspaceIds: [workspaceA.workspaceId], sessionIds: [sessionA, coordinatorSessionId] },
+    }
+    const harness = surface({
+      activities: [catalogItem, second],
+      sourceMessageText: structuredProposalMessage({ ...validStructuredProposal(), target: 'Skills' }),
+    })
+    await harness.subject.openProposalFromMessage(messageId)
+    const state = harness.subject.state.getSnapshot()
+    expect(state.selectedActivityId).toBe(activity.id)
+    const target = state.candidates.find(candidate => candidate.target.sessionId === sessionC)
+    if (target === undefined) throw new Error('The first Activity must contain the suggested Session')
+    harness.subject.selectProposalTarget(target.key)
+    harness.subject.selectActivity(secondActivity.id)
+    expect(harness.subject.state.getSnapshot()).toMatchObject({
+      selectedActivityId: secondActivity.id,
+      proposalImport: { status: 'none' },
+      targetConfirmed: false,
+      responsibilityDraft: { targetKey: null, task: validStructuredProposal().proposal.task },
+    })
+    await harness.subject.proposeResponsibility()
+    expect(harness.remote.propose).not.toHaveBeenCalled()
   })
 
   it('refuses to save a draft whose source message moved, changed, or disappeared', async () => {
@@ -1948,7 +2006,8 @@ describe('Activity coordination discovery', () => {
 
     harness.subject.dismiss()
     await harness.subject.open()
-    harness.subject.selectActivity(activity.id)
+    expect(harness.subject.state.getSnapshot().selectedActivityId).toBe(activity.id)
+    expect(harness.remote.discover).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(harness.subject.state.getSnapshot().statusReportShares).toEqual([
       { responsibilityId, reportId: report.id, status: 'queued' },
     ]))

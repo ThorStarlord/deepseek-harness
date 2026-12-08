@@ -140,6 +140,7 @@ export function CoordinateDialog({
                       />
                       <span className={css.targetCopy}>
                         <span className={css.workspace}>{candidate.workspace.title}</span>
+                        <span className={css.sessionId}>{candidate.workspace.path}</span>
                         <span className={css.sessionId}>{candidate.workspace.workspaceId}</span>
                         <span className={css.sessionId}>{candidate.target.sessionId}</span>
                       </span>

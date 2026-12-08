@@ -17,6 +17,7 @@ import { apply, inject } from '../src/client/index.ts'
 import { apply as nodeApply } from '../src/index.ts'
 import { CoordinateResponsibilityAction } from '../src/client/CoordinateResponsibilityAction.tsx'
 import { CoordinateDialog } from '../src/client/CoordinateDialog.tsx'
+import { CoordinateEntryAction, type ActivityCoordinationEntryInjected } from '../src/client/CoordinateEntryAction.tsx'
 import { en } from '../src/client/locales.ts'
 
 afterEach(() => vi.restoreAllMocks())
@@ -132,6 +133,7 @@ describe('Activity coordination plugin entrypoints', () => {
       name: 'root',
       children: {
         'conversation.input.overlay': { kind: 'list', scope: 'session' },
+        'conversation.session.header.actions': { kind: 'list', scope: 'session' },
         'conversation.chat.assistant-actions': { kind: 'list', scope: 'session' },
       },
     } as never, () => null)
@@ -145,6 +147,7 @@ describe('Activity coordination plugin entrypoints', () => {
 
     const actionEntry = requiredEntry(ctx.slots.entries('conversation.chat.assistant-actions'), CoordinateResponsibilityAction)
     const dialogEntry = requiredEntry(ctx.slots.entries('conversation.input.overlay'), CoordinateDialog)
+    const headerEntry = requiredEntry(ctx.slots.entries('conversation.session.header.actions'), CoordinateEntryAction)
     expect(actionEntry?.options).toMatchObject({ id: 'activity-coordination-proposal', order: 8 })
     expect(dialogEntry?.options).toMatchObject({ id: 'activity-coordination', order: 1 })
     const action = injectedValue(actionEntry, session('root-a'), isActionInjected)
@@ -176,6 +179,16 @@ describe('Activity coordination plugin entrypoints', () => {
       expect(entry.hooks.coordination.getSnapshot().sourceMessage).toBeNull()
     }
 
+    const headerAction = injectedValue(headerEntry, session('root-entry'), isEntryInjected)
+    expect(headerAction.available).toBe(true)
+    expect(injectedValue(headerEntry, session('subagent'), isEntryInjected).available).toBe(false)
+    headerAction.openCoordination()
+    const headerDialog = injectedValue(dialogEntry, session('root-entry'), isCoordinationInjected)
+    await vi.waitFor(() => expect(headerDialog.hooks.coordination.getSnapshot().phase).toBe('ready'))
+    expect(headerDialog.hooks.coordination.getSnapshot().mode).toBe('context')
+    expect(activityRemote.discover).not.toHaveBeenCalled()
+    expect(activityRemote.dispatchConfirmed).not.toHaveBeenCalled()
+
     command?.ui.run({ sessionId: session('root-command') } as never)
     const commandDialog = injectedValue(dialogEntry, session('root-command'), isCoordinationInjected)
     await vi.waitFor(() => expect(commandDialog.hooks.coordination.getSnapshot().phase).toBe('ready'))
@@ -198,6 +211,7 @@ describe('Activity coordination plugin entrypoints', () => {
     commandDialog.dismiss()
     await fiber.dispose()
     expect(ctx.slots.entries('conversation.input.overlay')).toHaveLength(0)
+    expect(ctx.slots.entries('conversation.session.header.actions')).toHaveLength(0)
     expect(ctx.slots.entries('conversation.chat.assistant-actions')).toHaveLength(0)
     expect(calls).toContain('disposed:coordinate')
     await ctx.fiber.dispose()
@@ -220,6 +234,12 @@ function injectedValue<T extends object>(
   const value: unknown = Reflect.apply(injectEntry, undefined, [sessionId])
   if (!isValue(value)) throw new Error('The Activity coordination slot returned an invalid injected value.')
   return value
+}
+
+function isEntryInjected(value: unknown): value is ActivityCoordinationEntryInjected {
+  return typeof value === 'object' && value !== null
+    && 'available' in value && typeof value.available === 'boolean'
+    && 'openCoordination' in value && typeof value.openCoordination === 'function'
 }
 
 function isActionInjected(value: unknown): value is ActivityCoordinationActionInjected {

@@ -17,6 +17,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import { CoordinateDialog } from './CoordinateDialog.tsx'
+import { CoordinateEntryAction, type ActivityCoordinationEntryInjected } from './CoordinateEntryAction.tsx'
 import type { ActivityCoordinationActionInjected, ActivityCoordinationInjected } from './slots.ts'
 import { CoordinateResponsibilityAction } from './CoordinateResponsibilityAction.tsx'
 import { ActivityCoordinationSurface } from './surface.ts'
@@ -109,6 +110,17 @@ export function apply(ctx: ClientContext): void {
       }
     },
   }, CoordinateDialog))
+
+  ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+    name: 'conversation.session.header.actions',
+    id: 'activity-coordination-entry',
+    order: 25,
+    locale: NS,
+    inject: (sessionId): ActivityCoordinationEntryInjected => ({
+      available: ctx.sessions.subagentAddress(sessionId) === undefined,
+      openCoordination: () => { void surfaceFor(sessionId).open() },
+    }),
+  }, CoordinateEntryAction))
 
   ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
     name: 'conversation.chat.assistant-actions',

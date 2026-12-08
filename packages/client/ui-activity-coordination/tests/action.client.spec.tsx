@@ -8,6 +8,7 @@ import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ActivityCoordinationActionProps } from '../src/client/slots.ts'
 import { CoordinateResponsibilityAction } from '../src/client/CoordinateResponsibilityAction.tsx'
+import { CoordinateEntryAction } from '../src/client/CoordinateEntryAction.tsx'
 import { en } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -46,6 +47,17 @@ const standardProps = {
   useContextMenu: unused,
   usePanelInfo: unused,
 } satisfies Omit<ActivityCoordinationActionProps, 'available' | 'messageId' | 'openProposal' | 'proposalStatus' | 't'>
+
+describe('CoordinateEntryAction', () => {
+  it('offers a labelled entry only in an eligible root Session', () => {
+    const openCoordination = vi.fn()
+    const ui = render(<CoordinateEntryAction available={false} openCoordination={openCoordination} t={t} />)
+    expect(ui.container.firstChild).toBeNull()
+    ui.rerender(<CoordinateEntryAction available openCoordination={openCoordination} t={t} />)
+    fireEvent.click(ui.getByRole('button', { name: en['command.label'] }))
+    expect(openCoordination).toHaveBeenCalledOnce()
+  })
+})
 
 describe('CoordinateResponsibilityAction', () => {
   it('omits the action for a non-root Session', () => {
