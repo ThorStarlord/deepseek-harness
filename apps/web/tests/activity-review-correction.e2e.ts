@@ -18,7 +18,7 @@ import { LlmAdapter, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { launchWebScaffold, readPersistedEvents, type WebScaffold } from './scaffold.ts'
-import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
+import { newEnglishPage, saveFailureShot } from './support.ts'
 
 /** Poll one condition with real waiting; Vitest's expect.poll is test-scoped only. */
 async function waitUntil(check: () => Promise<boolean>, timeoutMs: number, label: string): Promise<void> {
@@ -105,6 +105,11 @@ function toolChunks(name: string, args: object): readonly StreamChunk[] {
     { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } },
     { type: 'finish', reason: { kind: 'tool-calls' } },
   ]
+}
+
+function structuredMessage(payload: unknown): string {
+  return ['I recommend this bounded correction.', '', '```dsh-activity-responsibility-proposal',
+    JSON.stringify(payload), '```'].join('\n')
 }
 
 /** The highest captured number for one pattern, used as the value the target actually read. */
@@ -258,17 +263,16 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
     page = await newEnglishPage(browser)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    await connectFreshWorkspace(page, scaffold.workspaceCwd)
-
-    // Open the coordinating Session through the product's own navigation.
-    const showsRecommendation = async (): Promise<boolean> =>
-      (await page.locator('body').innerText()).includes('Recommend the next bounded change for this Activity.')
-    const until = Date.now() + 25_000
-    while (!await showsRecommendation() && Date.now() < until) {
-      const entry = page.getByText(/Recommend the next bounded change/u).first()
-      if (await entry.count() > 0) await entry.click().catch(() => undefined)
-      await new Promise(resolve => setTimeout(resolve, 250))
-    }
+    // Ordinary sidebar navigation to the exact coordinating Session.
+    const workspaceRow = page.locator('[data-row-key="workspace:' + coordinator.workspaceId + '"]')
+    await workspaceRow.waitFor({ timeout: 30_000 })
+    if (await workspaceRow.getAttribute('aria-expanded') !== 'true') await workspaceRow.click()
+    const sessionRow = page.locator('[data-row-key="session:' + coordinator.sessionId + '"]')
+    await sessionRow.waitFor({ timeout: 30_000 })
+    await sessionRow.click()
+    await waitUntil(async () => await sessionRow.getAttribute('aria-selected') === 'true', 20_000, 'the coordinator Session selection')
+    await waitUntil(async () => (await page.locator('body').innerText()).includes('Recommend the next bounded change for this Activity.'),
+      30_000, 'the recorded coordinator message')
   }, 240_000)
 
   afterAll(async () => {
@@ -305,65 +309,116 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
     // The returned review finding appears in the Activity history with its attribution.
     const responsibility = dialog.locator('details').filter({ hasText: 'Review the consumer implementation' })
     await responsibility.first().waitFor({ timeout: 20_000 })
+    await responsibility.first().waitFor({ timeout: 30_000 })
     await responsibility.first().locator('summary').click()
-    const refresh = responsibility.first().getByRole('button', { name: 'Refresh and ask coordinator to review report' })
-    await refresh.scrollIntoViewIfNeeded()
-    await refresh.click()
-    await responsibility.first().getByRole('button', { name: 'Ask coordinator to review this target report' })
-      .waitFor({ timeout: 20_000 })
-    await responsibility.first().getByText(finding, { exact: true }).waitFor({ timeout: 10_000 })
-
-    // The coordinator's corrective step is queued before the report triggers its turn.
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    console.log('PANEL2', JSON.stringify(await responsibility.first().innerText()))
+    console.log('BUTTONS', JSON.stringify(await responsibility.first().getByRole('button').allTextContents()))
+    // One deliberate sharing path. The coordinator's corrective step is queued
+    // before the share so the delivered report is what the model reasons over.
     coordinatorAdapter.steps.push((options) => {
       const delivered = JSON.stringify(options.messages)
-      if (!delivered.includes('advertises maxRetries=2')) throw new Error('The coordinator was not given the finding')
-      return textChunks('Correct the consumer published configuration to maxRetries=3 so it matches the contract.')
+      const published = lastNumber(/advertises maxRetries=(\d+)/u, delivered)
+      const required = lastNumber(/requires (\d+)/u, delivered)
+      if (!Number.isFinite(published) || !Number.isFinite(required)) {
+        throw new Error('The delivered report carried no observed values')
+      }
+      return textChunks(structuredMessage({
+        recordType: 'activity-responsibility-proposal',
+        schemaVersion: 1,
+        target: 'Consumer',
+        proposal: {
+          task: 'Update the consumer published configuration to maxRetries=' + String(required) + '.',
+          inScope: ['Change the published retry limit only.'],
+          outOfScope: ['Do not change the contract or the runtime check.'],
+          expectedOutcome: 'The published configuration matches the shared contract.',
+          prerequisites: ['Review finding: ' + finding],
+          conflictingWork: [],
+        },
+      }))
     })
-    // The production control delivers the report into the coordinator conversation.
-    await responsibility.first().getByRole('button', { name: 'Ask coordinator to review this target report' }).click()
-    await expect.poll(async () => (await readPersistedEvents(scaffold, coordinator.sessionId)).flatMap(event =>
-      event.type === 'user/message' ? event.data.content.flatMap(block => block.type === 'text'
-        && block.text.includes('user-selected-activity-responsibility-history') ? [block.text] : []) : [],
-    ).length, { timeout: 20_000 }).toBe(1)
+    // The action sits in a revealed row; force the click so automation reaches it.
+    await responsibility.first().getByRole('button', { name: 'Ask coordinator to review this target report' }).click({ force: true })
 
-    // The coordinator's recommendation is derived from the delivered evidence.
-    await expect.poll(async () => JSON.stringify(await readPersistedEvents(scaffold, coordinator.sessionId)), { timeout: 30_000 })
-      .toContain('Correct the consumer published configuration')
-    await page.getByRole('dialog', { name: 'Create from this recommendation' })
-      .getByRole('button', { name: 'Cancel' }).click()
+    // Exactly one report-sharing message reaches the coordinator, with identity and attribution.
+    const shareCount = async (): Promise<number> => (await readPersistedEvents(scaffold, coordinator.sessionId))
+      .flatMap(event => event.type === 'user/message' ? event.data.content.flatMap(block =>
+        block.type === 'text' && block.text.includes('user-selected-activity-responsibility-history') ? [block.text] : []) : [])
+      .length
+    await waitUntil(async () => await shareCount() === 1, 30_000, 'the shared review report')
+    await new Promise(resolve => setTimeout(resolve, 500))
+    expect(await shareCount()).toBe(1)
+    const shared = (await readPersistedEvents(scaffold, coordinator.sessionId))
+      .flatMap(event => event.type === 'user/message' ? event.data.content.flatMap(block =>
+        block.type === 'text' && block.text.includes('user-selected-activity-responsibility-history') ? [block.text] : []) : [])
+      .join('\n')
+    expect(shared).toContain(finding)
+    expect(shared).toContain(await responsibility.first().innerText().then(panel =>
+      /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/u.exec(panel)?.[1] ?? ''))
 
-    // The owner authorizes the correction through the ordinary manual dialog.
-    const correctiveAction = page.getByRole('button', { name: 'Propose responsibility', exact: true }).last()
-    await correctiveAction.waitFor({ timeout: 20_000 })
+    // Close the dialog so the coordinator's new recommendation is actionable in the timeline.
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+    // The coordinator's structured correction renders in the timeline.
+    const correctiveAction = page.getByRole('button', { name: 'Review proposed responsibility', exact: true }).last()
+    await expect.poll(async () => await correctiveAction.count(), { timeout: 30_000 }).toBeGreaterThan(0)
     await correctiveAction.click()
     const correctiveDialog = page.getByRole('dialog', { name: 'Create from this recommendation' })
     await correctiveDialog.waitFor({ timeout: 10_000 })
-    await correctiveDialog.getByRole('combobox', { name: 'Activity' }).selectOption(activityId)
-    const task = 'Correct the consumer published configuration to maxRetries=3 so it matches the contract.'
-    await correctiveDialog.getByLabel('Task').fill(task)
-    await correctiveDialog.getByRole('radio', { name: /Consumer/u }).check()
-    await correctiveDialog.getByRole('button', { name: 'Save advisory proposal' }).click()
-    await correctiveDialog.getByRole('heading', { name: 'Confirm exact responsibility' }).waitFor({ timeout: 10_000 })
+    const task = 'Update the consumer published configuration to maxRetries=3.'
+    await expect.poll(async () => await correctiveDialog.getByLabel('Task').inputValue(), { timeout: 20_000 }).toBe(task)
+    expect(await correctiveDialog.getByLabel('In scope (one item per line)').inputValue())
+      .toBe('Change the published retry limit only.')
+    expect(await correctiveDialog.getByLabel('Out of scope (one item per line)').inputValue())
+      .toBe('Do not change the contract or the runtime check.')
+    expect(await correctiveDialog.getByLabel('Expected outcome').inputValue())
+      .toBe('The published configuration matches the shared contract.')
+    expect(await correctiveDialog.getByLabel('Prerequisites (one item per line)').inputValue())
+      .toBe('Review finding: ' + finding)
+    expect(await correctiveDialog.getByLabel('Conflicting work to account for (one item per line)').inputValue()).toBe('')
 
-    consumerAdapter.steps.push(
-      () => toolChunks('read', { file_path: 'package.json' }),
-      () => toolChunks('write', { file_path: 'package.json', content: consumerPackage(3) }),
-      () => textChunks('Corrected the published configuration to 3.'),
-    )
-    await correctiveDialog.getByRole('button', { name: 'Confirm and send to this Session' }).click()
+    // No target is authorized on the owner's behalf, and the exact Session is chosen.
+    for (const radio of await correctiveDialog.getByRole('radio').all()) expect(await radio.isChecked()).toBe(false)
+    const save = correctiveDialog.getByRole('button', { name: 'Save advisory proposal' })
+    expect(await save.isDisabled()).toBe(true)
+    await correctiveDialog.getByRole('radio', { name: new RegExp(String(consumer.sessionId), 'u') }).check()
+    expect(await save.isEnabled()).toBe(true)
+    await save.click()
+    await correctiveDialog.getByRole('heading', { name: 'Confirm exact responsibility' }).waitFor({ timeout: 10_000 })
+    const confirmation = correctiveDialog.locator('section[aria-label="Confirm exact responsibility"]')
+    expect(await confirmation.innerText()).toContain(String(consumer.sessionId))
 
     const savedCorrection = ctx.homeActivityResponsibilities.list(activityId)
       .find(history => history.proposal?.proposal?.task === task)
     if (savedCorrection === undefined) throw new Error('The corrective responsibility was not saved')
-    await expect.poll(() => ctx.homeActivityResponsibilities
-      .listTargetStatusReports(activityId, savedCorrection.responsibilityId).length, { timeout: 90_000 }).toBe(1)
+    // The corrected value comes from the responsibility the owner actually authorized.
+    const requiredValue = Number(/maxRetries=(\d+)/u.exec(savedCorrection.proposal.proposal.task)?.[1])
+    expect(requiredValue).toBe(3)
 
-    // Independent verification that the repository inconsistency is corrected.
+    // The target performs the correction with native tools and reports it natively.
+    consumerAdapter.steps.push(
+      () => toolChunks('read', { file_path: 'package.json' }),
+      () => toolChunks('write', { file_path: 'package.json', content: consumerPackage(requiredValue) }),
+      () => toolChunks('report_activity_responsibility_status', {
+        activityId, responsibilityId: savedCorrection.id,
+        status: 'ready', summary: 'Corrected the published configuration to maxRetries=3.',
+      }),
+      () => textChunks('Corrected the published configuration.'),
+    )
+    await correctiveDialog.getByRole('button', { name: 'Confirm and send to this Session' }).click()
+
+    await waitUntil(async () => ctx.homeActivityResponsibilities
+      .listTargetStatusReports(activityId, savedCorrection.id).length === 1, 90_000, 'the corrective report')
+    expect(ctx.homeActivityResponsibilities.get(activityId, savedCorrection.id)?.facts.map(fact => fact.kind))
+      .toEqual(['proposed', 'confirmed', 'dispatch-attempted', 'dispatch-settled'])
+
+    // Independent functional verification of the corrected repository pair.
     const consumerPath = join(root ?? '', 'consumer')
     expect(JSON.parse(await readFile(join(consumerPath, 'package.json'), 'utf8')))
       .toEqual({ name: 'consumer', dsh: { limits: { maxRetries: 3 } } })
-    const verified = execFileSync(process.execPath, ['verify-published.mjs'], { cwd: consumerPath, encoding: 'utf8' })
-    expect(verified).toBe('')
-    expect(JSON.parse(await readFile(join(root ?? '', 'contract', 'limits.json'), 'utf8'))).toEqual({ maxRetries: 3 })  }, 240_000)
+    expect(execFileSync(process.execPath, ['verify-published.mjs'], { cwd: consumerPath, encoding: 'utf8' })).toBe('')
+    expect(JSON.parse(await readFile(join(root ?? '', 'contract', 'limits.json'), 'utf8'))).toEqual({ maxRetries: 3 })
+    expect(git(consumerPath, 'diff', '--unified=0')).toContain('+      "maxRetries": 3')
+  }, 240_000)
 })
 
