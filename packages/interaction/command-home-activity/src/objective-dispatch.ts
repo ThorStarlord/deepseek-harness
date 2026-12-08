@@ -32,6 +32,7 @@ import { z } from 'zod'
 const PURSUE = 'pursue_activity_objective'
 const COLLECT = 'collect_activity_objective_results'
 const MAX_TARGETS = 4
+const MAX_RECEIPTS = 8
 const MAX_RESULT_CHARS = 6_000
 const MAX_REPORT_EVENTS = 4_096
 const MAX_LEDGER_SUMMARY = 4_000
@@ -224,35 +225,48 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 
   const collect = ctx.tools.register(defineTool({
     name: COLLECT,
-    description: 'Recover bounded assistant results attributable to the latest native objective dispatch receipt in this coordinating Session. Only its confirmed target Session ids are allowed. It records the observed target state and any attributed report as durable responsibility facts, so the coordination panel shows them. Results are self-reports, not independent verification. A missing, incomplete or ambiguous turn is reported as unavailable rather than replaced with unrelated conversation text.',
+    description: 'Recover bounded assistant results attributable to a native objective dispatch receipt in this coordinating Session. Only Session ids named by such a receipt are allowed, and a repeated target resolves to its newest receipt. It records the observed target state and any attributed report as durable responsibility facts, so the coordination panel shows them. Results are self-reports, not independent verification. A missing, incomplete or ambiguous turn is reported as unavailable rather than replaced with unrelated conversation text.',
     parameters: {
-      sessionIds: { type: 'array', required: true, description: 'Exact target Session ids returned by pursue_activity_objective.' },
+      sessionIds: { type: 'array', required: true, description: 'Exact target Session ids named by a native objective receipt of this coordinator.' },
       timeoutMs: { type: 'number', description: 'Per-Session settle timeout in milliseconds; defaults to 120000.' },
     },
     output: OUTPUT,
     async execute(args, exec) {
       const agent = requireLiveRoot(ctx, exec.agent)
       exec.signal.throwIfAborted()
-      const receipt = latestObjectiveReceipt(agent.session.snapshotEvents(), agent.session.id)
+      const receipts = objectiveReceipts(agent.session.snapshotEvents(), agent.session.id)
       const requested = stringList(args.sessionIds)
-      if (receipt === undefined || requested.length === 0 || requested.length > MAX_TARGETS
-        || new Set(requested).size !== requested.length
-        || requested.some(id => !receipt.targets.some(target => target.sessionId === id))) {
-        throw new Error('Collect only confirmed Session ids from the latest native objective receipt in this coordinator.')
+      if (requested.length === 0 || requested.length > MAX_TARGETS || new Set(requested).size !== requested.length) {
+        throw new Error('Collect only confirmed Session ids named by a native objective receipt in this coordinator.')
       }
-      const activity = ctx.homeActivities.get(ActivityId(receipt.activityId))
-      if (activity === undefined) throw new Error('The receipt Activity is no longer available.')
-      const targets = requested.map((id) => {
-        const target = receipt.targets.find(item => item.sessionId === id)
-        if (target === undefined) {
-          throw new Error('Collect only confirmed Session ids from the latest native objective receipt in this coordinator.')
+      const located = requested.map((id) => {
+        const candidates = receiptTargetsFor(receipts, id)
+        const newest = candidates[0]
+        if (newest === undefined) {
+          throw new Error(receipts.length === 0
+            ? 'Collect only confirmed Session ids named by a native objective receipt in this coordinator. This coordinator has no objective receipt.'
+            : `No receipt among the most recent ${MAX_RECEIPTS} this coordinator produced names that Session. Collect only ids from a recent native objective receipt; older admitted work is not collectable here.`)
         }
-        return target
+        // A newer objective to the same target must not strand the earlier one: prefer the
+        // newest receipt whose responsibility still has no recorded report.
+        const unreported = candidates.find(candidate => !hasRecordedReport(ctx, candidate.receipt.activityId, candidate.target))
+        return unreported ?? newest
       })
-      for (const target of targets) validateReceiptTarget(ctx, activity, receipt.coordinatorWorkspaceId, agent.session.id, target)
+      const activities = new Map<string, Activity>()
+      for (const { receipt } of located) {
+        if (activities.has(receipt.activityId)) continue
+        const activity = ctx.homeActivities.get(ActivityId(receipt.activityId))
+        if (activity === undefined) throw new Error(`The receipt Activity ${receipt.activityId} is no longer available.`)
+        activities.set(receipt.activityId, activity)
+      }
+      for (const { receipt, target } of located) {
+        const activity = requireRecordedActivity(activities, receipt.activityId)
+        validateReceiptTarget(ctx, activity, receipt.coordinatorWorkspaceId, agent.session.id, target)
+      }
       const timeoutMs = typeof args.timeoutMs === 'number' ? Math.min(Math.max(args.timeoutMs, 5_000), 300_000) : 120_000
       const sections: string[] = []
-      for (const target of targets) {
+      for (const { receipt, target } of located) {
+        const activity = requireRecordedActivity(activities, receipt.activityId)
         const sessionId = SessionId(target.sessionId)
         const header = ctx.agents.get(sessionId)?.session.header ?? (await ctx.sessionPersistence.stat(sessionId))?.header
         if (header?.id !== sessionId || header.origin === 'subagent' || header.cwd !== target.path) {
@@ -759,18 +773,50 @@ function validateReceiptTarget(
     || target.sessionId === coordinatorId) throw new Error('The objective receipt no longer matches the current Activity links.')
 }
 
+/**
+ * Recover every successful native receipt this coordinator produced, newest first.
+ *
+ * A later objective does not invalidate an earlier one: its admitted prompts are still exactly
+ * identified by its own receipt, and dropping it would strand work this coordinator authorized.
+ * What remains excluded is unchanged — a Session id no receipt names is never collectable, so
+ * this is not a general Session read capability.
+ * @param events - coordinator Session events.
+ * @param coordinatorId - the calling coordinator Session identity.
+ * @returns up to {@link MAX_RECEIPTS} accepted receipts, newest first.
+ */
+export function objectiveReceipts(events: readonly SessionEvent[], coordinatorId: SessionId): ObjectiveReceipt[] {
+  const pursueCalls = new Set<unknown>()
+  for (const event of events) {
+    if (event.type === 'tool/call' && event.data.name === PURSUE) pursueCalls.add(event.data.callId)
+  }
+  if (pursueCalls.size === 0) return []
+  const receipts: ObjectiveReceipt[] = []
+  const seen = new Set<string>()
+  for (const event of [...events].reverse()) {
+    if (event.type !== 'tool/result' || !pursueCalls.has(event.data.message.source.callId)) continue
+    const receipt = parseReceiptResult(event, coordinatorId)
+    if (receipt === undefined) continue
+    // A repeated target keeps its newest receipt, which is the one this loop reaches first.
+    const identity = `${receipt.activityId}|${receipt.targets.map(target => target.requestId).join(',')}`
+    if (seen.has(identity)) continue
+    seen.add(identity)
+    receipts.push(receipt)
+    if (receipts.length >= MAX_RECEIPTS) break
+  }
+  return receipts
+}
+
 /** Recover only a successful native result paired with the newest pursue tool call.
- * Historical receipts are not a general Session read capability.
  * @param events - coordinator Session events.
  * @param coordinatorId - the calling coordinator Session identity.
  * @returns the newest accepted receipt from this coordinator, or undefined.
  */
 export function latestObjectiveReceipt(events: readonly SessionEvent[], coordinatorId: SessionId): ObjectiveReceipt | undefined {
-  const call = events.findLast(event => event.type === 'tool/call' && event.data.name === PURSUE)
-  if (call?.type !== 'tool/call') return undefined
-  const result = events.findLast(event => event.type === 'tool/result' && event.seq > call.seq
-    && event.data.message.source.callId === call.data.callId)
-  if (result?.type !== 'tool/result' || result.data.error !== undefined || result.data.message.isError === true) return undefined
+  return objectiveReceipts(events, coordinatorId)[0]
+}
+
+function parseReceiptResult(result: Extract<SessionEvent, { type: 'tool/result' }>, coordinatorId: SessionId): ObjectiveReceipt | undefined {
+  if (result.data.error !== undefined || result.data.message.isError === true) return undefined
   const content = result.data.message.content
   if (content.length !== 1 || content[0]?.type !== 'text') return undefined
   const lastLine = content[0].text.split('\n').at(-1)
@@ -784,6 +830,57 @@ export function latestObjectiveReceipt(events: readonly SessionEvent[], coordina
   } catch {
     return undefined
   }
+}
+
+/** Every receipt that named one target Session, newest first.
+ * @param receipts - receipts newest first, as returned by {@link objectiveReceipts}.
+ * @param sessionId - exact target Session identity named by a receipt.
+ * @returns the matching receipt and target pairs, newest first.
+ */
+export function receiptTargetsFor(
+  receipts: readonly ObjectiveReceipt[],
+  sessionId: string,
+): { receipt: ObjectiveReceipt; target: AcceptedTarget }[] {
+  const found: { receipt: ObjectiveReceipt; target: AcceptedTarget }[] = []
+  for (const receipt of receipts) {
+    const target = receipt.targets.find(item => item.sessionId === sessionId)
+    if (target !== undefined) found.push({ receipt, target })
+  }
+  return found
+}
+
+/** Find the newest receipt that named one target Session.
+ * @param receipts - receipts newest first, as returned by {@link objectiveReceipts}.
+ * @param sessionId - exact target Session identity named by a receipt.
+ * @returns the receipt and its target, or undefined when no receipt names that Session.
+ */
+export function locateReceiptTarget(
+  receipts: readonly ObjectiveReceipt[],
+  sessionId: string,
+): { receipt: ObjectiveReceipt; target: AcceptedTarget } | undefined {
+  return receiptTargetsFor(receipts, sessionId)[0]
+}
+
+/** True when this exact admitted request already has a recorded report.
+ * @param ctx - context with the responsibility ledger.
+ * @param activityId - receipt Activity identity.
+ * @param target - accepted target carrying its responsibility and request identities.
+ * @returns whether a report fact exists for that request.
+ */
+function hasRecordedReport(ctx: Context, activityId: string, target: AcceptedTarget): boolean {
+  const history = ctx.homeActivityResponsibilities.get(ActivityId(activityId), target.responsibilityId as ActivityResponsibilityId)
+  return history?.facts.some(fact => fact.kind === 'reported' && String(fact.promptRequestId) === target.requestId) ?? false
+}
+
+/** Read one Activity already resolved for this collection, refusing a silently missing entry.
+ * @param activities - Activities resolved from the receipts this collection uses.
+ * @param activityId - the receipt's Activity identity.
+ * @returns the resolved Activity.
+ */
+function requireRecordedActivity(activities: ReadonlyMap<string, Activity>, activityId: string): Activity {
+  const activity = activities.get(activityId)
+  if (activity === undefined) throw new Error(`The receipt Activity ${activityId} is no longer available.`)
+  return activity
 }
 
 /** One attributed target turn: the reported text plus the exact source events it came from. */

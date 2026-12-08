@@ -120,17 +120,7 @@ Before pushing, follow [dsh-pre-push-checks](.agents/skills/dsh-pre-push-checks/
 - Never default to the full suite or repeat a passing check for commit or push. CI owns exhaustive coverage and the platform matrix; rehearse all locally only by explicit request, for CI diagnosis, or for an irreducibly repository-wide change.
 - `test:coverage`, not `test`, is the CI coverage gate ([why](docs/testing.md)).
 - Develop with `build:artifacts`; before claiming completion, run `build:check` after the latest `build:artifacts`, or `build` ([layout](docs/development.md#typescript-project-layout)).
-- **Web browser automation and GIF recording:** launch with `pnpm dsh web --patch apps/web/tests/pin-browse-picker.overlay.yml` to use the [in-page directory picker](apps/web/tests/pin-browse-picker.overlay.yml); omit this override only when testing native picker behavior explicitly.
-
-### Deploying a designated local Host
-
-A lasting development environment can outlive the checkout that changed it: the Host process keeps serving the code it loaded at startup. When the checkout carries a git-ignored `.local/SUPERAGENT-ENV.md`, that file is the authority for its worktree, application home, listener, overlays, and Session identity, and its `.local/superagent-env.ps1` reports whether the running Host is stale. Prefer it over a hand-reconstructed command line.
-
-- A task that changes such a Host is complete only after the intended Host serves the new revision and `verify` reports `ready`, or after the precise blocker is reported. Starting a Host is not deployment evidence.
-- The Host runs TypeScript through `tsx`, so a restart applies Host-side changes; client plugin bundles and the browser shell need a rebuild only when their sources changed.
-- When the requesting agent runs inside the Host being replaced, the restart must come from an executor outside that Host's process tree (on Windows, Task Scheduler at `High` integrity); a child of the Host dies with it.
-- The launch token is per process. Keep it out of reports, repository files, and Session messages; the browser re-authenticates with its stored signed cookie.
-- Never redirect a deployment to a different application home or a different credentials overlay to make a launch succeed.
+- **Web browser automation and GIF recording:** launch with `pnpm dsh web --patch apps/web/tests/pin-browse-picker.overlay.yml` to use the [in-page directory picker](apps/web/tests/pin-browse-picker.overlay.yml); omit this override only when testing native picker behavior explicitly. A designated local Host follows [application commands](docs/development.md#application-commands).
 
 ## Secrets / .env
 

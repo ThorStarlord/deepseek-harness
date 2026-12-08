@@ -20,11 +20,15 @@ The objective route writes the ledger instead of paralleling it.
 
 `list_coordination_workspaces` gives any live root Session the registered Workspace titles, absolute roots and root-Session counts. It names no Session, reads no Session content, and cannot start, resume or message one.
 
+`list_activity_responsibilities` gives a coordinating Session the responsibilities that Session itself recorded for one Activity, with a state derived only from recorded facts — proposed, authorized but unsent, admission refused, dispatch uncertain, admitted awaiting report, or reported — and the action that state warrants. It returns no Session content and no report body, and it counts other coordinators' entries without quoting them.
+
+One approval authorizes exactly one prompt per target inside one objective. It is not authority over later responsibilities: a follow-up objective, or a further responsibility, needs its own approval, and no fact in this route renews one. The delivered prompt is also read-only in intent, so a responsibility that must change repository state stays on the authenticated route, where the owner confirms that exact proposal and the target works under its own permission preset.
+
 The objective route still consults neither the responsibility confirmation Remote nor a Client-read principal. Its owner authorization is the one-shot approval, or the owner-selected trusted deployment mode when that mode is on.
 
 ## What the receipt still owns
 
-The admission receipt remains the coordinator's evidence that a specific request id was accepted by a specific target Session. `collect` still requires the newest paired native receipt, so historical receipts are not a general Session-read capability, and an absent receipt still means the tool did not return.
+The admission receipt remains the coordinator's evidence that a specific request id was accepted by a specific target Session. `collect` searches the most recent eight receipts this coordinator produced and accepts at most four ids per call, resolving a repeated target to its newest receipt whose responsibility has no recorded report, so repeated collection recovers both an earlier and a later objective against the same target. A Session no recent receipt names stays uncollectable, which is what keeps this from being a general Session read capability, and older admitted work beyond that window is a recorded limit rather than a silent absence.
 
 The ledger answers a different question: what was authorized, attempted and established, durably, for each responsibility. One record is not a substitute for the other.
 
@@ -42,7 +46,7 @@ The ledger answers a different question: what was authorized, attempted and esta
 
 The panel now shows objective-dispatched work with per-responsibility history, so the conversation and the Responsibility Manager describe the same facts rather than two accounts of them.
 
-A process stop between a recorded attempt and its settlement leaves a durable `dispatch-attempted` fact with no settlement. The coordinator cannot read the ledger, so recovery remains an owner action in the panel, and the receipt is still absent until the tool returns, so `collect` still refuses. Do not repeat an uncertain dispatch.
+A process stop between a recorded attempt and its settlement leaves a durable `dispatch-attempted` fact with no settlement. The coordinator can now see that state through the recovery view and is told not to repeat the dispatch, but it still cannot settle the attempt itself; that reconciliation is the owner's action in the panel. The receipt is still absent until the tool returns, so `collect` still refuses work whose admission was never confirmed.
 
 `confirmed` records the owner principal in both authorization modes, and the fact schema does not distinguish a one-shot approval from the deployment-level trusted mode. That distinction lives in the tool's authorization label and in the conversation transcript, not in the fact.
 

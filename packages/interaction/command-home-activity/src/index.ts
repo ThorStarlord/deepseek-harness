@@ -31,6 +31,7 @@ import { registerActivityResponsibilityStatusTool } from './responsibility-statu
 import { registerActivityCoordinationSetupTool } from './coordination-setup.ts'
 import { registerActivityCoordinationTargetsTool } from './coordination-targets.ts'
 import { registerActivityCoordinationWorkspacesTool } from './coordination-workspaces.ts'
+import { registerActivityCoordinationResponsibilitiesTool } from './coordination-responsibilities.ts'
 import { registerActivityObjectiveTools } from './objective-dispatch.ts'
 
 export const name = 'command-home-activity'
@@ -142,6 +143,7 @@ export function apply(ctx: Context): void {
   ctx.effect(() => registerActivityCoordinationSetupTool(ctx), 'Activity coordination setup')
   ctx.effect(() => registerActivityCoordinationTargetsTool(ctx), 'Activity coordination target discovery')
   ctx.effect(() => registerActivityCoordinationWorkspacesTool(ctx), 'Activity coordination Workspace discovery')
+  ctx.effect(() => registerActivityCoordinationResponsibilitiesTool(ctx), 'Activity responsibility recovery view')
   ctx.effect(() => registerActivityObjectiveTools(ctx), 'Activity objective dispatch and result collection')
 }
 

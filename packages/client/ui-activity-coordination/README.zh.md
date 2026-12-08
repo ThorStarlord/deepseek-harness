@@ -47,6 +47,22 @@ Client 根据已保存的 Activity 引用和当前 Workspace 成员关系推导�
 
 中间状态报告保存在独立的只追加版本化域中，并且只会与调用方有权读取的责任历史一同返回。历史视图会显示状态、来源事件、记录时间和有界摘要，并提示这些自我报告不能证明完成、验证或用户接受；刷新只读取已保存数据，不会提示目标 Session。
 
+### 结构化责任建议格式
+
+一个带标记的代码块承载一份建议；Client 只从所选的模型生成助手消息中读取一个完整代码块。
+
+```dsh-activity-responsibility-proposal
+{"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"Auteur","proposal":{"task":"Inspect the selected Session and report a bounded next step.","inScope":["Read recent Session evidence"],"outOfScope":["Do not modify repository files"],"expectedOutcome":"An attributed report with uncertainty.","prerequisites":[],"conflictingWork":[]}}
+```
+
+`target` 是可选的，只能携带同一对话中 Host `list_activity_targets` 工具列出的确切 Workspace 标题；标题有歧义或该 Workspace 关联多个 Session 时，改用确切 Workspace 路径。它绝不是 Activity、Workspace 或 Session 身份标识，也不授予任何权限：Client 会先按规范化后的确切路径、再按唯一的规范化标题，把它解析到当前关联的 Workspace；共享或过期的名称解析不到任何目标。匹配 Workspace 只用于选择 Activity，用户仍需自行选择并确认确切 Session。
+
+任务最多 4,000 个字符，预期结果最多 2,000 个字符；每个列表最多包含 32 个单行条目，每项最多 1,000 个字符；`inScope` 至少需要一项。它既接受文档规定的 `proposal` 成员，也接受普通模型回复常产生的扁平对象，因为两者都不存在歧义。
+
+没有建议块时显示为“无建议”；代码块无法使用时则显示为“已拒绝”并给出原因——截断、重复、格式错误、不受支持、无效或目标名称无法解析——面板会明确提示，而不是显示一个静默的空表单。从有效代码块恢复的字段仍可编辑，且其本身不会选择或信任任何内容。包含可导入建议块的消息会在对话中显示带文字的检查入口，因此导入不依赖于发现图标。
+
+当范围内与范围外列表包含同一个规范化条目时，保存会被拒绝：这样的建议自相矛盾，提示会指出重复的条目。如果当前 Session 还未关联到所选 Activity，保存也会在任何字段被编辑之前被拒绝，面板会直接给出使其成为协调者的确切 `/activity link …` 命令，而不是等到按下保存时才失败。用户检查字段并将建议保存为建议事实；只有另行确认后，才会向目标发送提示。
+
 </details>
 
 -----
@@ -78,24 +94,11 @@ Client 根据已保存的 Activity 引用和当前 Workspace 成员关系推导�
 
 选定证据作为新的 Session 消息发送，并遵循提供方的常规缓存行为；不会改写先前的 Session 历史。
 
-<a id="structured-responsibility-proposal"></a>
 ### 结构化责任建议
 
 #### 模型可见内容
 
-用户明确将 Activity 上下文、目标报告或责任历史消息排队后，消息会包含一条仅用于格式的请求：如果所选证据支持一项有界责任，协调器可以在回复开头放置一个标记建议块。回复须保持在 Client 的 32,000 字符来源限制内。
-
-```dsh-activity-responsibility-proposal
-{"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"Auteur","proposal":{"task":"Inspect the selected Session and report a bounded next step.","inScope":["Read recent Session evidence"],"outOfScope":["Do not modify repository files"],"expectedOutcome":"An attributed report with uncertainty.","prerequisites":[],"conflictingWork":[]}}
-```
-
-`target` 是可选的，只能携带同一对话中 Host `list_activity_targets` 工具列出的确切 Workspace 标题；标题有歧义或该 Workspace 关联多个 Session 时，改用确切 Workspace 路径。它绝不是 Activity、Workspace 或 Session 身份标识，也不授予任何权限：Client 会先按规范化后的确切路径、再按唯一的规范化标题，把它解析到当前关联的 Workspace；共享或过期的名称解析不到任何目标。匹配 Workspace 只用于选择 Activity，用户仍需自行选择并确认确切 Session。
-
-Client 只从所选的模型生成助手消息中读取一个完整代码块。任务最多 4,000 个字符，预期结果最多 2,000 个字符；每个列表最多包含 32 个单行条目，每项最多 1,000 个字符；`inScope` 至少需要一项。它既接受文档规定的 `proposal` 成员，也接受普通模型回复常产生的扁平对象，因为两者都不存在歧义。
-
-没有建议块时显示为“无建议”；代码块无法使用时则显示为“已拒绝”并给出原因——截断、重复、格式错误、不受支持、无效或目标名称无法解析——面板会明确提示，而不是显示一个静默的空表单。从有效代码块恢复的字段仍可编辑，且其本身不会选择或信任任何内容。包含可导入建议块的消息会在对话中显示带文字的检查入口，因此导入不依赖于发现图标。
-
-当范围内与范围外列表包含同一个规范化条目时，保存会被拒绝：这样的建议自相矛盾，提示会指出重复的条目。如果当前 Session 还未关联到所选 Activity，保存也会在任何字段被编辑之前被拒绝，面板会直接给出使其成为协调者的确切 `/activity link …` 命令，而不是等到按下保存时才失败。用户检查字段并将建议保存为建议事实；只有另行确认后，才会向目标发送提示。
+用户明确将 Activity 上下文、目标报告或责任历史消息排队后，消息会包含一条仅用于格式的请求：如果所选证据支持一项有界责任，协调器可以在回复开头放置一个标记建议块，回复须保持在 Client 的 32,000 字符来源限制内。代码块格式、目标解析、接受的边界与拒绝原因见“了解实现”一节；在所有者编辑、保存并另行确认之前，建议块不授予任何权限。
 
 #### Token 效果
 

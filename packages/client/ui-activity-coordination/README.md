@@ -46,6 +46,22 @@ Responsibility facts use a versioned append-only StorageDomain. A proposal names
 
 Interim status reports use a separate append-only versioned domain and are returned only with responsibility histories the caller may read. The history view shows each status, source event, recorded time, and bounded summary, with a notice that self-reports do not establish completion, verification, or user acceptance; refresh reads stored data and never prompts the target.
 
+### Structured responsibility proposal format
+
+A tagged block carries one proposal; the Client reads exactly one complete block from the selected model-authored assistant message.
+
+```dsh-activity-responsibility-proposal
+{"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"Auteur","proposal":{"task":"Inspect the selected Session and report a bounded next step.","inScope":["Read recent Session evidence"],"outOfScope":["Do not modify repository files"],"expectedOutcome":"An attributed report with uncertainty.","prerequisites":[],"conflictingWork":[]}}
+```
+
+`target` is optional and carries only the exact Workspace title, or its exact path when the title is ambiguous or the Workspace has multiple linked Sessions, that the Host `list_activity_targets` tool listed in the same conversation. It is never an Activity, Workspace or Session identifier, and it grants nothing: the Client resolves it against the currently linked Workspaces by exact normalized path first and then by a unique normalized title, so a shared or stale name resolves to nothing. A Workspace match selects the Activity only; the human still selects and confirms the exact Session.
+
+The Client accepts a task up to 4,000 characters, an expected outcome up to 2,000, and up to 32 single-line list entries of 1,000 characters each; `inScope` must contain an entry. It accepts both the documented `proposal` member and the flattened object an ordinary model reply tends to produce, because both are unambiguous.
+
+An absent block is reported as *no proposal*, while a block that cannot be used is reported as *rejected* with a reason — truncated, duplicate, malformed, unsupported, invalid or an unresolved target name — and the panel says so instead of showing a silently empty form. Fields recovered from a valid block are editable and never select or trust anything by themselves. A message that carries an importable block shows a labelled review control in the conversation, so importing does not depend on noticing an icon.
+
+Saving is refused when the in-scope and out-of-scope lists contain the same normalized item: such a proposal contradicts itself, and the alert names the repeated item. It is also refused, before any field is edited, when this Session is not a linked coordinator of the selected Activity; the panel then shows the exact `/activity link …` command that would make the Session a coordinator, instead of failing only when the human presses save. The user reviews the fields, saves the proposal as an advisory fact, and separately confirms before a target prompt is sent.
+
 </details>
 
 -----
@@ -77,24 +93,11 @@ Only selected snapshots are submitted, with bounded message count and total cont
 
 The selected evidence is a new Session message and uses the provider's normal cache behavior; prior Session history is not rewritten.
 
-<a id="structured-responsibility-proposal"></a>
 ### Structured responsibility proposal
 
 #### What the model sees
 
-Each explicitly queued Activity context, target report, or responsibility-history message includes a format-only request: when the selected evidence supports a bounded responsibility, the coordinator can put one tagged proposal block first. The reply must stay under the Client's 32,000-character source limit.
-
-```dsh-activity-responsibility-proposal
-{"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"Auteur","proposal":{"task":"Inspect the selected Session and report a bounded next step.","inScope":["Read recent Session evidence"],"outOfScope":["Do not modify repository files"],"expectedOutcome":"An attributed report with uncertainty.","prerequisites":[],"conflictingWork":[]}}
-```
-
-`target` is optional and carries only the exact Workspace title, or its exact path when the title is ambiguous or the Workspace has multiple linked Sessions, that the Host `list_activity_targets` tool listed in the same conversation. It is never an Activity, Workspace or Session identifier, and it grants nothing: the Client resolves it against the currently linked Workspaces by exact normalized path first and then by a unique normalized title, so a shared or stale name resolves to nothing. A Workspace match selects the Activity only; the human still selects and confirms the exact Session.
-
-The Client reads exactly one complete block from the selected model-authored assistant message. It accepts a task up to 4,000 characters, an expected outcome up to 2,000, and up to 32 single-line list entries of 1,000 characters each; `inScope` must contain an entry. It accepts both the documented `proposal` member and the flattened object an ordinary model reply tends to produce, because both are unambiguous.
-
-An absent block is reported as *no proposal*, while a block that cannot be used is reported as *rejected* with a reason — truncated, duplicate, malformed, unsupported, invalid or an unresolved target name — and the panel says so instead of showing a silently empty form. Fields recovered from a valid block are editable and never select or trust anything by themselves. A message that carries an importable block shows a labelled review control in the conversation, so importing does not depend on noticing an icon.
-
-Saving is refused when the in-scope and out-of-scope lists contain the same normalized item: such a proposal contradicts itself, and the alert names the repeated item. It is also refused, before any field is edited, when this Session is not a linked coordinator of the selected Activity; the panel then shows the exact `/activity link …` command that would make the Session a coordinator, instead of failing only when the human presses save. The user reviews the fields, saves the proposal as an advisory fact, and separately confirms before a target prompt is sent.
+Each explicitly queued Activity context, target report, or responsibility-history message includes a format-only request: when the selected evidence supports a bounded responsibility, the coordinator can put one tagged proposal block first, and the reply must stay under the Client's 32,000-character source limit. The block format, target resolution, accepted bounds, and rejection reasons are specified under "Understand the implementation"; a block authorizes nothing until the owner edits, saves, and separately confirms it.
 
 #### Token effect
 

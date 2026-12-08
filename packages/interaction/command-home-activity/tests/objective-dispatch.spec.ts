@@ -547,7 +547,7 @@ it('collects one attributed report, records it once, and rejects ids outside the
   expect(reportedFacts(test)).toBe(1)
 
   await expect(invoke(test, COLLECT, { sessionIds: [String(test.secondaryCoordinator.session.id)] }))
-    .rejects.toThrow('Collect only confirmed Session ids')
+    .rejects.toThrow('No receipt among the most recent 8')
   await expect(invoke(test, COLLECT, { sessionIds: [sent.sessionId] }, test.secondaryCoordinator))
-    .rejects.toThrow('Collect only confirmed Session ids')
+    .rejects.toThrow('no objective receipt')
 })

@@ -202,6 +202,10 @@ pnpm run dev:desktop     # build, then launch Desktop
 
 Arguments after a Web command reach `dsh web`, for example `pnpm run dev:web --no-open --port 3081`; `dev:web` also accepts `--skip-build` to reuse the existing artifact tree and `--no-serve` to run only the rebuild watchers beside a server started elsewhere. Both Web commands use the normal Harness home, while the Desktop commands use the isolated development home described in the [Desktop README](../apps/desktop/README.md). The root `Makefile` names the same commands as `make web`, `make dev-web`, `make desktop`, `make dev-desktop`, and `make build`; `ARGS='--no-open'` forwards options.
 
+#### Deploying a designated local Host
+
+A lasting development environment can outlive the checkout that changed it, because a Host keeps serving the code it loaded at startup. When the checkout carries a git-ignored `.local/SUPERAGENT-ENV.md`, that file is the authority for its worktree, application home, listener, overlays, and Session identity, and its `.local/superagent-env.ps1` reports whether the running Host is stale; prefer it over a hand-reconstructed command line. A task that changes such a Host is complete only after the intended Host serves the new revision and that verifier reports `ready`, or after the precise blocker is reported; starting a Host is not deployment evidence. The Host runs TypeScript through `tsx`, so a restart applies Host-side changes, while client plugin bundles and the browser shell need a rebuild only when their sources changed. When the requesting agent runs inside the Host being replaced, the restart must come from an executor outside that Host's process tree; on Windows that is Task Scheduler at `High` integrity, because a child of the Host dies with it. The launch token is per process: keep it out of reports, repository files, and Session messages. Never redirect a deployment to a different application home or credentials overlay to make a launch succeed.
+
 ### TODO markers
 
 Use one of three comment tags to flag known issues in the code, ordered by urgency:

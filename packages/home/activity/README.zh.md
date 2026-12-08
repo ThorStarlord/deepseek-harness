@@ -9,7 +9,6 @@ kind: "package-reference"
 
 ## 概述
 
-保存命名 Activity、目标和描述性范围，使其可跨 Session 使用。Web 与 SDK 的 `/activity` 命令可在不同 Session 中重新打开 Activity，并记录所选 Workspace、Session、备注、委派、报告、交接、审核和只追加的责任事实。显式运行 `/activity assess` 可保存建议性战略简报，以供后续 Session 查看。创建或打开 Activity 不会开始工作、激活 Goal 或授予权限；外部交接不会变成 DSH 原生执行记录。
 保存命名 Activity、目标和描述性范围，使其可跨 Session 使用。Web 与 SDK 的 `/activity` 命令可在不同 Session 中重新打开 Activity，并记录所选 Workspace、Session、备注、委派、报告、交接和审核。显式运行 `/activity assess` 可保存建议性战略简报，后续 Session 可通过 `/activity consider` 审慎重评其历史证据。创建或打开 Activity 不会开始工作、激活 Goal 或授予权限；外部交接不会变成 DSH 原生执行记录。
 
 
