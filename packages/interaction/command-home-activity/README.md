@@ -31,6 +31,14 @@ The Web and SDK profiles mount the command with the command registry, tool regis
 
 Use `/activity` when a user needs to save intent for later conversations. Use `/goal` for a completion objective attached to the current Session; an Activity does not start or activate a Goal.
 
+### Coordination setup and objective collection
+
+`configure_activity_coordination` prepares a read-only, digest-bound proposal. The owner can review and apply it in the coordination panel or use the exact `/activity config apply` command. Apply re-resolves the saved objective, previously reviewed identities, Workspace paths and Session membership; ambiguous names or paths and changed reviewed material facts are refused. A resource that the proposal would create can still be adopted on an idempotent retry. The result distinguishes newly recorded links from existing ones. Configuration does not dispatch work or change native permissions.
+
+The normal bounded responsibility workflow uses exact authenticated proposal confirmation, attributed report history and explicit review. The existing `pursue_activity_objective` route remains a separate owner-approval or owner-configured trusted-mode read-only-in-intent route. It rejects ambiguous root targets, validates the reviewed plan again before linking and prompting, and returns confirmed admission identities rather than claiming successful completion. The existing trusted-mode selection is not changed. `collect_activity_objective_results` accepts only targets in the newest paired native admission receipt for the current coordinator, revalidates current associations and exact root identities, and returns bounded output attributable to the matching request and one completed turn. Unrelated or combined inputs, an incomplete bounded event window, missing receipts, and incomplete turns do not establish a result.
+
+The direct objective route is not equivalent to the authenticated responsibility ledger: its receipt is written after admission, and a crash or interruption before the receipt can leave uncertain work. Do not repeat an uncertain dispatch, infer acceptance from a report, or treat the direct route as restart-qualified. Use the responsibility history and explicit owner review for the normal Superagent completion journey.
+
 ### Minimal configuration
 
 This package has no configuration fields. In a composition that already provides both injected services, add this plugin:

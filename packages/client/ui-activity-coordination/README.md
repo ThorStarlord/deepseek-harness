@@ -25,7 +25,11 @@ Open `/coordinate` in a root Session to select Activity-linked Workspaces and Se
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount the Web client package with its declared dependencies and the Host `home-activity` service. In a root Session, `/coordinate` opens the read-only discovery panel; a finalized assistant message also offers **Propose responsibility**.
+Mount the Web client package with its declared dependencies and the Host `home-activity` service. In a root Session, **Coordinate Activity** in the header or `/coordinate` opens the coordination panel; a finalized assistant message also offers **Propose responsibility**.
+
+Ask the coordinator to prepare a setup with `configure_activity_coordination`. In the panel, choose **Review prepared setup**, inspect the Activity objective, coordinator, project paths, and exact stored Session lists, then explicitly choose **Apply this exact configuration**. The Client reads the paired native tool result from the current Session window, not an assistant paraphrase; the Host owner-command route revalidates the proposal. Applying creates or links configuration only and does not send work. Reopen the panel to refresh its catalog. If the native result is missing, incomplete or superseded, prepare it again. An uncertain command result is not permission to retry; inspect saved Activity and command state first.
+
+A previously selected, currently visible and coordinator-linked Activity may reopen automatically. A fresh Client can recover scope from an already selected history message still in the loaded coordinator window. This is a navigation preference, not authority or full Host-restart evidence; no target selection, evidence submission, or dispatch occurs during restoration. Workspace paths and report counts help distinguish targets and locate returned reports.
 
 The user selects an Activity and its associated Workspace/Session pairs, previews bounded recent evidence, and explicitly chooses whether to add it to the coordinator conversation. A recommendation is saved against its exact assistant message. The confirmation view displays the Activity and target identities, task, included and excluded scope, prerequisites, known conflicts, and expected outcome. The dialog instructs the user to review the complete responsibility; its send action follows all proposal details. Only **Confirm and send to this Session** uses the authenticated Host route to prompt the selected target.
 

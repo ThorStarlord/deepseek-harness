@@ -25,7 +25,11 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-将此 Web Client 包与其声明的依赖项及 Host `home-activity` 服务一同挂载。在 root Session 中，`/coordinate` 会打开只读发现面板；已完成的助手消息也会提供**提出责任建议**操作。
+将此 Web Client 包与其声明的依赖项及 Host `home-activity` 服务一同挂载。在 root Session 中，标题栏的**协调活动**或 `/coordinate` 会打开协调面板；已完成的助手消息也会提供**提出责任建议**操作。
+
+请协调者通过 `configure_activity_coordination` 准备配置。在面板中选择**Review prepared setup（评审已准备的配置）**，检查 Activity 目标、协调者、项目路径以及确切的已存储 Session 列表，然后明确选择**Apply this exact configuration（应用此确切配置）**。Client 从当前 Session 窗口读取配对的原生工具结果，而非助手转述；Host 的所有者命令路径会重新验证提案。应用只创建或关联配置，不会发送任务。重新打开面板可刷新目录。若原生结果缺失、不完整或已被替代，请重新准备配置。命令结果不确定不代表可以重试；应先检查已保存的 Activity 和命令状态。
+
+此前选定、当前可见且关联协调者的 Activity 可以自动重新打开。新的 Client 可从仍在协调对话已加载窗口中的已选历史消息恢复范围。这是导航偏好，不是授权或完整的 Host 重启证据；恢复不会选择目标、提交证据或派发任务。Workspace 路径和报告数量有助于区分目标和查找返回的报告。
 
 用户选择 Activity 及其关联的 Workspace/Session 组合，预览有限的近期证据，并明确决定是否将其加入协调对话。建议会与其确切的助手消息一同保存。确认视图会显示 Activity 与目标的身份、任务、纳入和排除范围、前置条件、已知冲突以及预期结果。弹窗会提示用户查看完整责任内容；发送操作位于所有提案详情之后。只有选择**确认并发送到此 Session**后，才会通过经过身份验证的 Host 路由提示所选目标。
 
