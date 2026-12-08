@@ -176,14 +176,21 @@ export function resolveConfiguration(
   intent: ConfigurationIntent,
 ): ResolvedConfiguration {
   const coordinator = coordinatorWorkspace(ctx, sessionId)
-  const existing = ctx.homeActivities.list().find(item => item.name === intent.activityName)
+  const named = ctx.homeActivities.list().filter(item => item.name === intent.activityName)
+  if (named.length > 1) throw new Error('More than one saved Activity has this name. Choose a distinct Activity name before preparing coordination.')
+  const existing = named[0]
+  if (existing !== undefined && existing.objective !== intent.objective) {
+    throw new Error('The saved Activity has a different objective. Use its exact saved objective or choose a distinct Activity name.')
+  }
   const seen = new Set<string>()
   const projects: ResolvedConfigurationProject[] = []
   for (const path of intent.projectPaths) {
     const key = normalizePath(path)
     if (seen.has(key)) throw new Error(`Project path "${path}" was named more than once.`)
     seen.add(key)
-    const workspace = ctx.workspaceRegistry.list().find(item => normalizePath(item.path) === key)
+    const matches = ctx.workspaceRegistry.list().filter(item => normalizePath(item.path) === key)
+    if (matches.length > 1) throw new Error(`More than one registered Workspace matches "${path}". Resolve the ambiguity before preparing coordination.`)
+    const workspace = matches[0]
     projects.push({
       path,
       title: workspace?.title ?? path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path,
@@ -287,14 +294,14 @@ function renderPrepared(proposal: ConfigurationProposal): string {
     'Coordination configuration proposal',
     `Activity: ${resolved.activityName} (${resolved.activityId === null ? 'will be created on apply' : `reuse ${resolved.activityId}`})`,
     `Objective: ${resolved.objective}`,
-    `Coordinator: ${resolved.coordinatorWorkspacePath}`,
+    `Coordinator: ${resolved.coordinatorWorkspacePath} (${resolved.coordinatorWorkspaceId}) · Session ${resolved.coordinatorSessionId}`,
     'Projects:',
   ]
   for (const project of resolved.projects) {
     const workspace = project.workspaceId === null ? 'workspace will be registered on apply' : `workspace ${project.workspaceId}`
     const sessions = project.sessionIds.length === 0
       ? 'no stored Session'
-      : `${project.sessionIds.length} stored Session(s) will be linked`
+      : `${project.sessionIds.length} stored Session(s) will be linked: ${project.sessionIds.join(', ')}`
     lines.push(`- ${project.title} — ${project.path} — ${workspace}; ${sessions}`)
   }
   lines.push(
@@ -346,6 +353,8 @@ export function parseConfigurationProposal(raw: string): ConfigurationProposal {
  */
 function configurationDrift(reviewed: ResolvedConfiguration, live: ResolvedConfiguration): string[] {
   const drift: string[] = []
+  if (reviewed.activityId !== null && reviewed.activityId !== live.activityId) drift.push('The existing Activity identity changed.')
+  if (reviewed.coordinatorWorkspaceId !== live.coordinatorWorkspaceId) drift.push('The coordinator Workspace identity changed.')
   if (reviewed.activityName !== live.activityName) drift.push(`Activity name is now "${live.activityName}".`)
   if (reviewed.objective !== live.objective) drift.push('The Activity objective changed.')
   if (reviewed.coordinatorWorkspacePath !== live.coordinatorWorkspacePath) drift.push('The coordinator Workspace changed.')
@@ -357,6 +366,8 @@ function configurationDrift(reviewed: ResolvedConfiguration, live: ResolvedConfi
       drift.push(`Project ${index + 1} is new.`)
       continue
     }
+    if (before.workspaceId !== null && before.workspaceId !== project.workspaceId) drift.push(`Project ${index + 1} Workspace identity changed.`)
+    if (before.title !== project.title) drift.push(`Project ${index + 1} Workspace title changed.`)
     if (before.path !== project.path) drift.push(`Project ${index + 1} path is now "${project.path}".`)
     if (before.sessionIds.join('\n') !== project.sessionIds.join('\n')) {
       drift.push(`Project "${project.title}" stored Sessions changed.`)
@@ -394,24 +405,29 @@ export async function applyConfiguration(
   }
 
   const created: string[] = []
+  const added: string[] = []
   const activity = live.activityId === null
     ? await createActivity(ctx, proposal.intent, created)
     : requireActivity(ctx, live.activityId)
-  await ctx.homeActivityAssociations.linkWorkspace(activity.id, WorkspaceId(live.coordinatorWorkspaceId))
-  await ctx.homeActivityAssociations.linkSession(activity.id, SessionId(live.coordinatorSessionId))
+  if (await ctx.homeActivityAssociations.linkWorkspace(activity.id, WorkspaceId(live.coordinatorWorkspaceId))) {
+    added.push(`Workspace ${live.coordinatorWorkspaceId}`)
+  }
+  if (await ctx.homeActivityAssociations.linkSession(activity.id, SessionId(live.coordinatorSessionId))) {
+    added.push(`Session ${live.coordinatorSessionId}`)
+  }
   for (const project of live.projects) {
     const workspaceId = project.workspaceId === null
       ? await createWorkspace(ctx, project, created)
       : WorkspaceId(project.workspaceId)
-    await ctx.homeActivityAssociations.linkWorkspace(activity.id, workspaceId)
+    if (await ctx.homeActivityAssociations.linkWorkspace(activity.id, workspaceId)) added.push(`Workspace ${workspaceId}`)
     for (const sessionId of project.sessionIds) {
-      await ctx.homeActivityAssociations.linkSession(activity.id, SessionId(sessionId))
+      if (await ctx.homeActivityAssociations.linkSession(activity.id, SessionId(sessionId))) added.push(`Session ${sessionId}`)
     }
   }
   const links = ctx.homeActivityAssociations.get(activity.id)
   return {
     text: [
-      renderApplied(proposal, activity, links, created),
+      renderApplied(proposal, activity, links, created, added),
       '',
       `Applied. ${created.length === 0 ? 'No new resource was needed.' : `Created: ${created.join(', ')}.`}`,
       `Activity ${String(activity.id)} now links ${links.workspaceIds.length} Workspace(s) and ${links.sessionIds.length} Session(s).`,
@@ -424,6 +440,7 @@ function renderApplied(
   activity: Activity,
   links: { readonly workspaceIds: readonly string[]; readonly sessionIds: readonly string[] },
   created: readonly string[],
+  added: readonly string[],
 ): string {
   const { intent, resolved } = proposal
   return [
@@ -434,9 +451,10 @@ function renderApplied(
     'Projects:',
     ...intent.projectPaths.map(path => `- ${path}`),
     `Digest applied: ${proposal.planDigest}`,
-    created.length === 0
+    created.length === 0 ? 'No new Activity or Workspace was registered.' : `Registered during apply: ${created.join(', ')}.`,
+    added.length === 0
       ? 'Every reviewed Workspace and Session was already linked; the links are idempotent.'
-      : `Registered during apply: ${created.join(', ')}.`,
+      : `New links recorded: ${added.join('; ')}.`,
     `Links now recorded separately: ${links.workspaceIds.length} Workspace(s), ${links.sessionIds.length} Session(s).`,
   ].join('\n')
 }
