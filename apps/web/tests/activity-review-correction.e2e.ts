@@ -5,7 +5,7 @@
  * report control, the coordinator recommends a correction from the delivered
  * evidence, and the owner authorizes it through the assembled dialog.
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -129,6 +129,7 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
   let consumer: { workspaceId: string; sessionId: SessionId }
   let review: { workspaceId: string; sessionId: SessionId }
   let finding = ''
+  let reviewResponsibilityId = ''
   const coordinatorAdapter = new ScriptedAdapter()
   const contractAdapter = new ScriptedAdapter()
   const consumerAdapter = new ScriptedAdapter()
@@ -155,6 +156,8 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
       git(path, 'add', '.')
       git(path, 'commit', '-q', '-m', 'fixture baseline')
     }
+
+    expect(execFileSync(process.execPath, ['verify-published.mjs'], { cwd: consumerPath, encoding: 'utf8' })).toBe('')
 
     const stage = async (path: string, title: string, provider: string, adapter: ScriptedAdapter) => {
       ctx.llm.registerAdapter([provider], adapter as never)
@@ -234,8 +237,13 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
     await dispatch(await propose(consumer, 'Raise the consumer runtime check to 3.'))
     await waitIdle(consumer.sessionId)
 
+    const inconsistent = spawnSync(process.execPath, ['verify-published.mjs'], { cwd: consumerPath, encoding: 'utf8' })
+    expect(inconsistent.status).toBe(1)
+    expect(inconsistent.stderr).toContain('published configuration inconsistent: advertised 2, contract 3')
+
     // An independently assigned review responsibility inspects the real files.
     const reviewProposal = await propose(review, 'Review the consumer implementation against the shared contract.')
+    reviewResponsibilityId = reviewProposal.responsibilityId
     reviewAdapter.steps.push(
       () => toolChunks('read', { file_path: 'read-limits.mjs' }),
       () => toolChunks('read', { file_path: 'package.json' }),
@@ -248,7 +256,8 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
         }
         finding = 'Finding: the published configuration advertises maxRetries=' + String(published)
           + ' while the runtime check requires ' + String(runtime) + '.'
-        const id = /responsibility ([0-9a-f-]{36})/u.exec(seen)?.[1] ?? reviewProposal.responsibilityId
+        const id = /Responsibility ID: ([0-9a-f-]{36})/u.exec(seen)?.[1]
+        if (id !== reviewProposal.responsibilityId) throw new Error('Review assignment identity missing or incorrect')
         return toolChunks('report_activity_responsibility_status', {
           activityId, responsibilityId: id, status: 'ready', summary: finding,
         })
@@ -307,19 +316,40 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
     await dialog.getByRole('combobox', { name: 'Activity' }).selectOption(activityId)
 
     // The returned review finding appears in the Activity history with its attribution.
-    const responsibility = dialog.locator('details').filter({ hasText: 'Review the consumer implementation' })
-    await responsibility.first().waitFor({ timeout: 20_000 })
-    await responsibility.first().waitFor({ timeout: 30_000 })
-    await responsibility.first().locator('summary').click()
-    await new Promise(resolve => setTimeout(resolve, 1500))
-    console.log('PANEL2', JSON.stringify(await responsibility.first().innerText()))
-    console.log('BUTTONS', JSON.stringify(await responsibility.first().getByRole('button').allTextContents()))
+    const reviewHistory = ctx.homeActivityResponsibilities.list(activityId).find(history => history.id === reviewResponsibilityId)
+    if (reviewHistory === undefined) throw new Error('Review responsibility history missing')
+    const reports = ctx.homeActivityResponsibilities.listTargetStatusReports(activityId, reviewHistory.id)
+    expect(reports).toHaveLength(1)
+    const returnedReport = reports[0]
+    if (returnedReport === undefined) throw new Error('Review report missing')
+    expect(returnedReport).toMatchObject({ targetSessionId: review.sessionId, responsibilityId: reviewHistory.id, summary: finding })
+    const responsibility = dialog.locator('details').filter({ hasText: reviewHistory.id })
+    await responsibility.waitFor({ timeout: 30_000 })
+    expect(await responsibility.count()).toBe(1)
+    await responsibility.locator('summary').click()
+    await responsibility.getByText(finding, { exact: true }).waitFor({ timeout: 20_000 })
     // One deliberate sharing path. The coordinator's corrective step is queued
     // before the share so the delivered report is what the model reasons over.
     coordinatorAdapter.steps.push((options) => {
-      const delivered = JSON.stringify(options.messages)
-      const published = lastNumber(/advertises maxRetries=(\d+)/u, delivered)
-      const required = lastNumber(/requires (\d+)/u, delivered)
+      const delivered = options.messages
+        .flatMap(message => message.role === 'user' ? message.content.flatMap(block =>
+          block.type === 'text' && block.text.includes('user-selected-activity-responsibility-history') ? [block.text] : []) : [])
+        .at(-1)
+      if (delivered === undefined) throw new Error('No delivered report evidence')
+      const start = delivered.lastIndexOf('\n{')
+      if (start < 0) throw new Error('No report payload')
+      const payload = JSON.parse(delivered.slice(start + 1)) as { statusReports: Array<{ summary: string }> }
+      expect(payload).toMatchObject({
+        recordType: 'user-selected-activity-responsibility-history',
+        coordinatorSessionId: coordinator.sessionId,
+        activity: { id: activityId },
+        responsibility: { id: reviewHistory.id },
+        statusReports: [{ id: returnedReport.id, targetSessionId: review.sessionId, sourceEventSeq: returnedReport.sourceEventSeq, summary: finding }],
+      })
+      const deliveredFinding = payload.statusReports[0]?.summary
+      if (deliveredFinding === undefined) throw new Error('No delivered finding')
+      const published = lastNumber(/advertises maxRetries=(\d+)/u, deliveredFinding)
+      const required = lastNumber(/requires (\d+)/u, deliveredFinding)
       if (!Number.isFinite(published) || !Number.isFinite(required)) {
         throw new Error('The delivered report carried no observed values')
       }
@@ -332,13 +362,13 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
           inScope: ['Change the published retry limit only.'],
           outOfScope: ['Do not change the contract or the runtime check.'],
           expectedOutcome: 'The published configuration matches the shared contract.',
-          prerequisites: ['Review finding: ' + finding],
+          prerequisites: ['Review finding: ' + deliveredFinding],
           conflictingWork: [],
         },
       }))
     })
-    // The action sits in a revealed row; force the click so automation reaches it.
-    await responsibility.first().getByRole('button', { name: 'Ask coordinator to review this target report' }).click({ force: true })
+    // Exercise ordinary pointer actionability; never hide a UI defect with force.
+    await responsibility.getByRole('button', { name: 'Ask coordinator to review this target report' }).click()
 
     // Exactly one report-sharing message reaches the coordinator, with identity and attribution.
     const shareCount = async (): Promise<number> => (await readPersistedEvents(scaffold, coordinator.sessionId))
@@ -352,9 +382,15 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
       .flatMap(event => event.type === 'user/message' ? event.data.content.flatMap(block =>
         block.type === 'text' && block.text.includes('user-selected-activity-responsibility-history') ? [block.text] : []) : [])
       .join('\n')
-    expect(shared).toContain(finding)
-    expect(shared).toContain(await responsibility.first().innerText().then(panel =>
-      /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/u.exec(panel)?.[1] ?? ''))
+    const payloadStart = shared.lastIndexOf('\n{')
+    expect(payloadStart).toBeGreaterThanOrEqual(0)
+    expect(JSON.parse(shared.slice(payloadStart + 1))).toMatchObject({
+      recordType: 'user-selected-activity-responsibility-history',
+      coordinatorSessionId: coordinator.sessionId,
+      activity: { id: activityId },
+      responsibility: { id: reviewHistory.id, proposal: { proposal: { target: { workspaceId: review.workspaceId, sessionId: review.sessionId } } } },
+      statusReports: [{ id: returnedReport.id, targetSessionId: review.sessionId, sourceEventSeq: returnedReport.sourceEventSeq, summary: finding }],
+    })
 
     // Close the dialog so the coordinator's new recommendation is actionable in the timeline.
     await dialog.getByRole('button', { name: 'Cancel' }).click()
@@ -394,6 +430,8 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
     // The corrected value comes from the responsibility the owner actually authorized.
     const requiredValue = Number(/maxRetries=(\d+)/u.exec(savedCorrection.proposal.proposal.task)?.[1])
     expect(requiredValue).toBe(3)
+    expect(savedCorrection.facts.map(fact => fact.kind)).toEqual(['proposed'])
+    expect(await readFile(join(root ?? '', 'consumer', 'package.json'), 'utf8')).toBe(consumerPackage(2))
 
     // The target performs the correction with native tools and reports it natively.
     consumerAdapter.steps.push(
