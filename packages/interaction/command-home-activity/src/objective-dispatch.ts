@@ -2,10 +2,10 @@
  * Objective-level authorization for a bounded Superagent task.
  *
  * The owner states an objective; this tool resolves the configuration delta and the durable
- * target Sessions, presents the whole bounded plan as ONE approval, and only on
- * `allowed-once` applies the missing associations and delivers one task prompt per target.
- * Nothing here fabricates a confirmation or a principal: the durable authority record is the
- * approval audit pair the approval service already appends to this Session's log.
+ * target Sessions and requires the existing one-shot approval or the separately
+ * owner-configured trusted deployment mode. This path is distinct from the
+ * authenticated responsibility ledger; an admission receipt is not owner acceptance.
+ * It never fabricates a responsibility confirmation or a principal.
  * @module @deepseek-ai/dsh-command-home-activity/objective-dispatch
  */
 
@@ -81,6 +81,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       const targets = await resolveTargets(ctx, paths, agent.session.id)
       const delta = configurationDelta(ctx, activity, coordinator.id, agent.session.id, targets)
       const review = renderReview(args.objective, activity, coordinator.path, targets, delta, args.task)
+      const reviewedFacts = JSON.stringify([activity, coordinator, targets, delta])
 
       // Trusted autonomy is an owner-selected deployment mode, never something the model can
       // assert: it is read from the Host process environment, which only the owner controls.
@@ -107,7 +108,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       const currentCoordinator = requireCoordinatorWorkspace(ctx, agent)
       const currentTargets = await resolveTargets(ctx, paths, agent.session.id)
       const currentDelta = configurationDelta(ctx, currentActivity, currentCoordinator.id, agent.session.id, currentTargets)
-      if (JSON.stringify([activity, coordinator, targets, delta]) !== JSON.stringify([currentActivity, currentCoordinator, currentTargets, currentDelta])) {
+      if (reviewedFacts !== JSON.stringify([currentActivity, currentCoordinator, currentTargets, currentDelta])) {
         return 'Nothing was linked or prompted: the reviewed Activity, target or configuration changed. Prepare a fresh objective.'
       }
 
@@ -183,6 +184,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       const sections: string[] = []
       for (const target of targets) {
         const sessionId = SessionId(target.sessionId)
+        const header = ctx.agents.get(sessionId)?.session.header ?? (await ctx.sessionPersistence.stat(sessionId))?.header
+        if (header?.id !== sessionId || header.origin === 'subagent' || header.cwd !== target.path) {
+          throw new Error('The receipt target no longer matches its root Session.')
+        }
         const value = await ctx.sessionController.wait({ sessionId, timeoutMs, afterSeq: target.afterSeq, maxMessages: 1 }, exec.signal)
         // Waiting alone is not report provenance. Recheck scope, then inspect a bounded
         // native event slice for the exact admitted request and completed turn.
@@ -254,7 +259,7 @@ function requireActivity(ctx: Context, name: string): Activity {
 function requireCoordinatorWorkspace(ctx: Context, agent: Agent): { id: string; path: string } {
   const matches = ctx.workspaceRegistry.list().filter(workspace => workspace.sessionIds.includes(agent.session.id))
   const first = matches[0]
-  if (first === undefined || matches.length > 1) {
+  if (first === undefined || matches.length > 1 || first.path !== agent.session.header.cwd) {
     throw new Error('The coordinator Session must belong to exactly one registered Workspace.')
   }
   return { id: String(first.id), path: first.path }
@@ -264,7 +269,7 @@ function requireCoordinatorWorkspace(ctx: Context, agent: Agent): { id: string; 
  * Resolve each project path to exactly one matching durable root Session.
  * Never infer intent from Workspace Session ordering.
  */
-async function resolveTargets(ctx: Context, paths: readonly string[], coordinatorId: SessionId): Promise<readonly Target[]> {
+export async function resolveTargets(ctx: Context, paths: readonly string[], coordinatorId: SessionId): Promise<readonly Target[]> {
   if (paths.length === 0) throw new Error('Name at least one project Workspace root.')
   if (paths.length > MAX_TARGETS) throw new Error(`Name at most ${MAX_TARGETS} project Workspace roots.`)
   const targets: Target[] = []
@@ -421,10 +426,11 @@ export function objectiveReport(events: readonly SessionEvent[], requestId: stri
     if (event.type === 'turn/end' && event.data.turn === start?.data.turn) start = undefined
   }
   if (start === undefined) return undefined
+  const startSeq = start.seq
   const turn = start.data.turn
   const end = events.find(event => event.type === 'turn/end' && event.seq > input.seq && event.data.turn === turn)
   if (end?.type !== 'turn/end' || end.data.reason.kind !== 'completed') return undefined
-  if (events.some(event => event.type === 'user/message' && event.seq > start!.seq && event.seq < end.seq && event.seq !== input.seq)) return undefined
+  if (events.some(event => event.type === 'user/message' && event.seq > startSeq && event.seq < end.seq && event.seq !== input.seq)) return undefined
   const assistant = events.findLast(event => event.type === 'assistant/message' && event.data.turn === turn
     && event.data.message.source.kind === 'model' && event.seq > input.seq && event.seq < end.seq
     && event.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0))

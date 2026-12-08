@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
-import { latestObjectiveReceipt, objectiveReport } from '../src/objective-dispatch.ts'
+import { latestObjectiveReceipt, objectiveReport, resolveTargets } from '../src/objective-dispatch.ts'
 
 const coordinator = SessionId('coordinator')
 const requestId = '12345678-1234-4234-8234-123456789abc'
@@ -38,5 +39,38 @@ it('reports only an exact completed request, never older or later unrelated outp
   expect(report).toContain('source events 2, 3, 4')
   expect(objectiveReport(events.slice(0, 3), requestId)).toBeUndefined()
   expect(objectiveReport(events, 'missing')).toBeUndefined()
-  expect(objectiveReport([events[0]!, events[1]!, event('user/message', 2.5, { source: { kind: 'user', rpcId: 'different' } }), ...events.slice(2)], requestId)).toBeUndefined()
+  expect(objectiveReport([
+    events[0]!, events[1]!,
+    event('user/message', 3, { source: { kind: 'user', rpcId: 'different' } }),
+    ...events.slice(2).map(item => ({ ...item, seq: item.seq + 1 }) as SessionEvent),
+  ], requestId)).toBeUndefined()
+})
+
+
+it('never chooses a first root Session from an ambiguous Workspace and excludes child, foreign and coordinator Sessions', async () => {
+  const path = 'C:/Projects/Consumer'
+  const target = SessionId('target')
+  const other = SessionId('other')
+  const child = SessionId('child')
+  const foreign = SessionId('foreign')
+  const rows = [{ id: 'workspace', title: 'Consumer', path, sessionIds: [child, coordinator, foreign, target] }]
+  const headers = new Map([
+    [target, { id: target, cwd: path }],
+    [other, { id: other, cwd: path }],
+    [child, { id: child, cwd: path, origin: 'subagent' }],
+    [foreign, { id: foreign, cwd: 'C:/Other' }],
+    [coordinator, { id: coordinator, cwd: path }],
+  ])
+  const ctx = {
+    workspaceRegistry: { list: () => rows },
+    agents: { get: () => undefined },
+    sessionPersistence: { stat: async (id: string) => ({ header: headers.get(SessionId(id)) }) },
+  } as unknown as Context
+  await expect(resolveTargets(ctx, [path], coordinator)).resolves.toEqual([
+    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: target },
+  ])
+  rows[0]!.sessionIds.push(other)
+  await expect(resolveTargets(ctx, [path], coordinator)).rejects.toThrow('multiple root Sessions')
+  rows.push({ ...rows[0]!, id: 'duplicate' })
+  await expect(resolveTargets(ctx, [path], coordinator)).rejects.toThrow('ambiguous')
 })

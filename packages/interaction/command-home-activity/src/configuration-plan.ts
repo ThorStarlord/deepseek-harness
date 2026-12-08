@@ -344,9 +344,9 @@ export function parseConfigurationProposal(raw: string): ConfigurationProposal {
 /**
  * List the stable material facts that differ between the reviewed proposal and live state.
  *
- * Derived identities are not differences: a resource the proposal would create is
- * adopted when it already exists under the reviewed name or path. Anything the owner
- * could not have reviewed is a difference and refuses the apply.
+ * A previously absent identity can be adopted when a retry finds it under the
+ * reviewed name or path. An already-reviewed identity, title or material fact
+ * that changed is a difference and refuses the apply.
  * @param reviewed - facts echoed by the proposal the owner copied.
  * @param live - facts resolved again immediately before applying.
  * @returns Human-readable differences; empty when the reviewed plan still holds.
