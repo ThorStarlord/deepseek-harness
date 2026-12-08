@@ -25,11 +25,15 @@ Open `/coordinate` in a root Session to select Activity-linked Workspaces and Se
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount the Web client package with its declared dependencies and the Host `home-activity` service. In a root Session, `/coordinate` opens the read-only discovery panel; a finalized assistant message also offers **Propose responsibility**.
+Mount the Web client package with its declared dependencies and the Host `home-activity` service. In a root Session, **Coordinate Activity** in the header or `/coordinate` opens the coordination panel; a finalized assistant message also offers **Propose responsibility**.
+
+Ask the coordinator to prepare a setup with `configure_activity_coordination`. In the panel, choose **Review prepared setup**, inspect the Activity objective, coordinator, project paths, and exact stored Session lists, then explicitly choose **Apply this exact configuration**. The Client reads the paired native tool result from the current Session history, paging older history when the bounded window has evicted it, not from an assistant paraphrase; the Host owner-command route revalidates the proposal. Applying creates or links configuration only and does not send work. Reopen the panel to refresh its catalog. If the native result is missing, incomplete or superseded, prepare it again. An uncertain command result is not permission to retry; inspect saved Activity and command state first.
+
+A previously selected, currently visible and coordinator-linked Activity may reopen automatically. A fresh Client can recover scope from an already selected history message still in the loaded coordinator window. This is a navigation preference, not authority or full Host-restart evidence; no target selection, evidence submission, or dispatch occurs during restoration. Workspace paths and report counts help distinguish targets and locate returned reports.
 
 The user selects an Activity and its associated Workspace/Session pairs, previews bounded recent evidence, and explicitly chooses whether to add it to the coordinator conversation. A recommendation is saved against its exact assistant message. The confirmation view displays the Activity and target identities, task, included and excluded scope, prerequisites, known conflicts, and expected outcome. The dialog instructs the user to review the complete responsibility; its send action follows all proposal details. Only **Confirm and send to this Session** uses the authenticated Host route to prompt the selected target.
 
-To reconsider a prior responsibility in another coordinator Session, expand its saved history and choose **Add this responsibility to this conversation**. DSH queues the complete append-only record as a user message; it refuses records over the message limit, and an uncertain submission requires checking the current conversation before trying again.
+To reconsider a prior responsibility in another coordinator Session, expand its saved history and choose **Add this responsibility to this conversation**. DSH queues the complete append-only record as a user message; it refuses records over the message limit, and an uncertain submission requires checking the current conversation before trying again. A record already present in the conversation is refused only while it covers every current fact: once the history gains a fact the earlier message did not carry, such as a completed target report, the responsibility can be added again, while its individual status reports stay deduplicated.
 
 ## Understand the implementation
 
@@ -41,6 +45,22 @@ The Client derives candidate pairs from saved Activity references and current Wo
 Responsibility facts use a versioned append-only StorageDomain. A proposal names its coordinating Session, assistant event, target Workspace and Session, bounded task, exclusions, prerequisites, and expected result. An authenticated confirmation is bound to that saved proposal; Host dispatch goes through the Session Gateway and preserves the target's native runtime and permissions. Later reconciliation reads target history without retrying, resuming, or rewriting the delivery.
 
 Interim status reports use a separate append-only versioned domain and are returned only with responsibility histories the caller may read. The history view shows each status, source event, recorded time, and bounded summary, with a notice that self-reports do not establish completion, verification, or user acceptance; refresh reads stored data and never prompts the target.
+
+### Structured responsibility proposal format
+
+A tagged block carries one proposal; the Client reads exactly one complete block from the selected model-authored assistant message.
+
+```dsh-activity-responsibility-proposal
+{"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"Auteur","proposal":{"task":"Inspect the selected Session and report a bounded next step.","inScope":["Read recent Session evidence"],"outOfScope":["Do not modify repository files"],"expectedOutcome":"An attributed report with uncertainty.","prerequisites":[],"conflictingWork":[]}}
+```
+
+`target` is optional and carries only the exact Workspace title, or its exact path when the title is ambiguous or the Workspace has multiple linked Sessions, that the Host `list_activity_targets` tool listed in the same conversation. It is never an Activity, Workspace or Session identifier, and it grants nothing: the Client resolves it against the currently linked Workspaces by exact normalized path first and then by a unique normalized title, so a shared or stale name resolves to nothing. A Workspace match selects the Activity only; the human still selects and confirms the exact Session.
+
+The Client accepts a task up to 4,000 characters, an expected outcome up to 2,000, and up to 32 single-line list entries of 1,000 characters each; `inScope` must contain an entry. It accepts both the documented `proposal` member and the flattened object an ordinary model reply tends to produce, because both are unambiguous.
+
+An absent block is reported as *no proposal*, while a block that cannot be used is reported as *rejected* with a reason — truncated, duplicate, malformed, unsupported, invalid or an unresolved target name — and the panel says so instead of showing a silently empty form. Fields recovered from a valid block are editable and never select or trust anything by themselves. A message that carries an importable block shows a labelled review control in the conversation, so importing does not depend on noticing an icon.
+
+Saving is refused when the in-scope and out-of-scope lists contain the same normalized item: such a proposal contradicts itself, and the alert names the repeated item. It is also refused, before any field is edited, when this Session is not a linked coordinator of the selected Activity; the panel then shows the exact `/activity link …` command that would make the Session a coordinator, instead of failing only when the human presses save. The user reviews the fields, saves the proposal as an advisory fact, and separately confirms before a target prompt is sent.
 
 </details>
 
@@ -73,24 +93,11 @@ Only selected snapshots are submitted, with bounded message count and total cont
 
 The selected evidence is a new Session message and uses the provider's normal cache behavior; prior Session history is not rewritten.
 
-<a id="structured-responsibility-proposal"></a>
 ### Structured responsibility proposal
 
 #### What the model sees
 
-Each explicitly queued Activity context, target report, or responsibility-history message includes a format-only request: when the selected evidence supports a bounded responsibility, the coordinator can put one tagged proposal block first. The reply must stay under the Client's 4,000-character source limit.
-
-```dsh-activity-responsibility-proposal
-{"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"Auteur","proposal":{"task":"Inspect the selected Session and report a bounded next step.","inScope":["Read recent Session evidence"],"outOfScope":["Do not modify repository files"],"expectedOutcome":"An attributed report with uncertainty.","prerequisites":[],"conflictingWork":[]}}
-```
-
-`target` is optional and carries only the exact Workspace title (or, when two titles are identical, the exact Workspace path) that the Host `list_activity_targets` tool listed in the same conversation. It is never an Activity, Workspace or Session identifier, and it grants nothing: the Client resolves it against the currently linked candidates by exact normalized path first and then by a unique normalized title, so a shared or stale name resolves to nothing and the human chooses instead. The human still selects and confirms the target.
-
-The Client reads exactly one complete block from the selected model-authored assistant message. It accepts a task up to 4,000 characters, an expected outcome up to 2,000, and up to 32 single-line list entries of 1,000 characters each; `inScope` must contain an entry. It accepts both the documented `proposal` member and the flattened object an ordinary model reply tends to produce, because both are unambiguous.
-
-An absent block is reported as *no proposal*, while a block that cannot be used is reported as *rejected* with a reason — truncated, duplicate, malformed, unsupported, invalid or an unresolved target name — and the panel says so instead of showing a silently empty form. Fields recovered from a valid block are editable and never select or trust anything by themselves. A message that carries an importable block shows a labelled review control in the conversation, so importing does not depend on noticing an icon.
-
-Saving is refused when the in-scope and out-of-scope lists contain the same normalized item: such a proposal contradicts itself, and the alert names the repeated item. It is also refused, before any field is edited, when this Session is not a linked coordinator of the selected Activity; the panel then shows the exact `/activity link …` command that would make the Session a coordinator, instead of failing only when the human presses save. The user reviews the fields, saves the proposal as an advisory fact, and separately confirms before a target prompt is sent.
+Each explicitly queued Activity context, target report, or responsibility-history message includes a format-only request: when the selected evidence supports a bounded responsibility, the coordinator can put one tagged proposal block first, and the reply must stay under the Client's 32,000-character source limit. The block format, target resolution, accepted bounds, and rejection reasons are specified under "Understand the implementation"; a block authorizes nothing until the owner edits, saves, and separately confirms it.
 
 #### Token effect
 

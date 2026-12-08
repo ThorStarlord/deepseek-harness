@@ -111,6 +111,8 @@ export interface ActivityCoordinationCandidate {
   readonly key: string
   readonly target: ActivityCoordinationTarget
   readonly workspace: WorkspaceView
+  /** Durable display title when the Client already knows it; the exact Session id remains authoritative. */
+  readonly sessionTitle?: string
 }
 
 /** One explicit attempt to add a complete historical responsibility to this coordinator Session. */
@@ -177,6 +179,8 @@ export interface ActivityCoordinationSurfaceOptions {
   readonly coordinatorSessionId: SessionId
   /** Resolve the associated Workspace containing the coordinator from the current Client catalog. */
   readonly coordinatorWorkspaceId: () => WorkspaceView['workspaceId'] | undefined
+  /** Display-only Session title from the current Client catalog; the exact id remains authoritative. */
+  readonly sessionTitle?: (sessionId: SessionId) => string | undefined
   /** Locale-owned safety framing added before selected historical responsibility records. */
   readonly responsibilityHistoryPreamble: string
   /** Resolve a model-authored assistant message already in the coordinator's loaded event window. */
@@ -187,7 +191,7 @@ const MAX_CONTEXT_MESSAGE_CODE_UNITS = 64_000
 const MAX_PROPOSAL_TEXT_LENGTH = 4_000
 const MAX_PROPOSAL_FIELD_LENGTH = 1_000
 const MAX_EXPECTED_OUTCOME_LENGTH = 2_000
-const PROPOSAL_GUIDANCE = 'If this evidence supports a useful bounded responsibility, put exactly one Markdown code block tagged dsh-activity-responsibility-proposal at the start of your reply. Its body must be one JSON object: {"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"<exact Workspace title>","proposal":{"task":"...","inScope":["..."],"outOfScope":["..."],"expectedOutcome":"...","prerequisites":["..."],"conflictingWork":["..."]}}. Set "target" to the exact Workspace title of a target returned by list_activity_targets in this conversation (use its exact path when two titles are identical) and omit it when no such target was listed; never include Session, Workspace or Activity identifiers. Every value is a single line: task up to 4,000 characters, expectedOutcome up to 2,000, and each list up to 32 items of up to 1,000 characters; inScope needs at least one item, and outOfScope must not repeat an inScope item. Omit the block when no responsibility is warranted and keep the reply under 4,000 characters. The block is a formatting request only: it authorizes no saving, sending or execution, and the user reviews, edits, saves and separately confirms the exact responsibility.'
+const PROPOSAL_GUIDANCE = 'If this evidence supports a useful bounded responsibility, put exactly one Markdown code block tagged dsh-activity-responsibility-proposal at the start of your reply. Its body must be one JSON object: {"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"<exact Workspace title>","proposal":{"task":"...","inScope":["..."],"outOfScope":["..."],"expectedOutcome":"...","prerequisites":["..."],"conflictingWork":["..."]}}. Set "target" to the exact Workspace title of a target returned by list_activity_targets in this conversation, or to its exact path when the title is ambiguous or the Workspace has multiple linked Sessions. Omit it when no such target was listed; never include Session, Workspace or Activity identifiers. Every value is a single line: task up to 4,000 characters, expectedOutcome up to 2,000, and each list up to 32 items of up to 1,000 characters; inScope needs at least one item, and outOfScope must not repeat an inScope item. Omit the block when no responsibility is warranted and keep the reply under 32,000 characters. The block is a formatting request only: it authorizes no saving, sending or execution, and the user reviews, edits, saves and separately confirms the exact responsibility.'
 const PROPOSAL_RECORD_TYPE = 'activity-responsibility-proposal'
 const REPORT_HANDLING = 'Answer the current human request first and in the form it asked for. Present the target Session\'s actual result, attributed to that Session, and compare or synthesize results only when asked. Admission, lifecycle, event sequences and verification status are secondary: mention them only when they change what the human should believe or do. A target report is self-reported evidence, not verification or user acceptance, and nothing here authorizes further work, re-dispatch or new targets.'
 const PROPOSAL_FIELDS = ['task', 'inScope', 'outOfScope', 'expectedOutcome', 'prerequisites', 'conflictingWork'] as const
@@ -202,6 +206,8 @@ interface SelectedHistoryEvidence {
   readonly workspaceId: string
   readonly sessionId: string
   readonly reportIds: readonly string[]
+  /** Fact identities the shared record already carried; `null` when the record cannot prove them. */
+  readonly factIds: readonly string[] | null
 }
 
 const EMPTY_PROPOSAL_DRAFT: ActivityResponsibilityDraft = {
@@ -254,6 +260,8 @@ export class ActivityCoordinationSurface {
   private request: AbortController | undefined
   private readonly operations = new Set<AbortController>()
   private disposed = false
+  // A prior explicit choice is a navigation preference, never an access grant.
+  private lastContextActivityId: ActivityId | null = null
 
   /**
    * @param options - authenticated read and coordinator submission faces.
@@ -348,11 +356,35 @@ export class ActivityCoordinationSurface {
         phase: 'ready',
         activities: activityResult.value,
       })
-      if (mode === 'responsibility') this.selectImportedContext(activityResult.value, workspaceSnapshot.items)
+      if (mode === 'responsibility') {
+        this.selectImportedContext(activityResult.value, workspaceSnapshot.items)
+      } else {
+        // The loaded Session conversation can restore scope even in a fresh Client.
+        // An earlier user-selected evidence record is navigation context, never authority.
+        const rememberedId = this.lastContextActivityId ?? this.recoverActivityId(activityResult.value)
+        if (rememberedId !== null) {
+          const remembered = activityResult.value.find(item => item.activity.id === rememberedId)
+          if (remembered !== undefined && this.isCoordinatorLinked(remembered)) this.selectActivity(remembered.activity.id)
+          else this.lastContextActivityId = null
+        }
+      }
     } catch (_error: unknown) {
       if (!this.isCurrent(generation, request)) return
       this.state.set({ ...this.state.getSnapshot(), phase: 'ready', failure: 'load' })
     }
+  }
+
+  /** Recover the latest visible, linked Activity from previously selected history evidence.
+   * Revalidation and history loading remain the existing authenticated read path.
+   */
+  private recoverActivityId(activities: readonly ActivityCoordinationCatalogItem[]): ActivityId | null {
+    const messages = [...this.options.coordinatorEvidenceMessages()].reverse()
+    for (const message of messages) {
+      const matches = activities.filter(item => this.isCoordinatorLinked(item)
+        && parseSelectedHistoryEvidence([message], this.options.coordinatorSessionId, item.activity.id).length > 0)
+      if (matches.length === 1) return matches[0]?.activity.id ?? null
+    }
+    return null
   }
 
   /** Select the Activity a model proposal names and show its target as a suggestion only. */
@@ -380,7 +412,7 @@ export class ActivityCoordinationSurface {
     this.state.set({
       ...this.state.getSnapshot(),
       selectedActivityId: selected.activity.id,
-      candidates: candidatesFor(selected, workspaceItems, this.options.coordinatorSessionId),
+      candidates: candidatesFor(selected, workspaceItems, this.options.coordinatorSessionId, this.options.sessionTitle),
       coordinatorLinked,
       coordinatorLinkCommand: this.coordinatorLinkCommand(selected, coordinatorLinked),
       selectedKeys: [],
@@ -431,9 +463,13 @@ export class ActivityCoordinationSurface {
       || current.statusReportShares.some(item => item.status === 'sending')) return
     const item = current.activities.find(entry => entry.activity.id === activityId)
     if (item === undefined) return
+    // Reselecting the same Activity must not discard an imported or edited proposal,
+    // its user-selected target, or a pending request identity. History has its own refresh action.
+    if (current.mode === 'responsibility' && current.selectedActivityId === item.activity.id) return
+    if (current.mode === 'context') this.lastContextActivityId = item.activity.id
     const workspaceSnapshot = this.options.workspaces.getSnapshot()
     const candidates = workspaceSnapshot.phase === 'ready' && workspaceSnapshot.state !== 'error'
-      ? candidatesFor(item, workspaceSnapshot.items, this.options.coordinatorSessionId)
+      ? candidatesFor(item, workspaceSnapshot.items, this.options.coordinatorSessionId, this.options.sessionTitle)
       : []
     const coordinatorLinked = this.isCoordinatorLinked(item)
     this.state.set({
@@ -1171,8 +1207,10 @@ export class ActivityCoordinationSurface {
       this.options.coordinatorSessionId,
       activityId,
     )
+    const history = histories.find(item => item.id === responsibilityId)
     const selected = evidence.find(item => item.responsibilityId === responsibilityId
-      && (reportId === undefined || item.reportIds.includes(reportId)))
+      && (reportId === undefined || item.reportIds.includes(reportId))
+      && (history === undefined || evidenceCoversFacts(item, history.facts)))
     if (selected === undefined) return false
     this.state.set(applyRecordedShares(state, histories, reports, [selected]))
     return true
@@ -1193,12 +1231,14 @@ export class ActivityCoordinationSurface {
  * @param item - visible Activity and its permission-filtered associations.
  * @param workspaces - current Workspace projection.
  * @param coordinatorSessionId - root Session providing the current coordinating conversation.
+ * @param sessionTitle - optional display-title resolver; the exact Session id remains authoritative.
  * @returns unique linked pairs in Activity association order.
  */
 export function candidatesFor(
   item: ActivityCoordinationCatalogItem,
   workspaces: readonly WorkspaceView[],
   coordinatorSessionId: SessionId,
+  sessionTitle?: (sessionId: SessionId) => string | undefined,
 ): ActivityCoordinationCandidate[] {
   const linkedSessions = new Set(item.associations.sessionIds.filter(sessionId => sessionId !== coordinatorSessionId))
   const workspaceById = new Map(workspaces.map(workspace => [workspace.workspaceId, workspace]))
@@ -1212,7 +1252,13 @@ export function candidatesFor(
       const key = targetKey(workspaceId, sessionId)
       if (seen.has(key)) continue
       seen.add(key)
-      output.push({ key, target: { workspaceId, sessionId }, workspace })
+      const title = sessionTitle?.(sessionId)
+      output.push({
+        key,
+        target: { workspaceId, sessionId },
+        workspace,
+        ...(title === undefined || title.trim().length === 0 ? {} : { sessionTitle: title }),
+      })
     }
   }
   return output
@@ -1422,9 +1468,41 @@ function parseSelectedHistoryEvidence(
       workspaceId: target.workspaceId,
       sessionId: target.sessionId,
       reportIds,
+      factIds: parseSharedFactIds(responsibility.facts),
     })
   }
   return evidence
+}
+
+/** Read the fact identities a shared record carried, or `null` when none can prove them.
+ * @param value - the `facts` member of a parsed responsibility record.
+ * @returns every fact id, or `null` when the member is absent or malformed.
+ */
+function parseSharedFactIds(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null
+  const ids: string[] = []
+  for (const fact of value) {
+    if (!isRecord(fact) || typeof fact.id !== 'string') return null
+    ids.push(fact.id)
+  }
+  return ids
+}
+
+/** Decide whether a shared record already carries every fact of the current history.
+ *
+ * A record that cannot prove its facts counts as covering them, so an older or unreadable
+ * message keeps suppressing a repeat share instead of inviting a duplicate.
+ * @param evidence - one parsed share recorded in the coordinator conversation.
+ * @param facts - current durable facts of the same responsibility.
+ * @returns true when sharing again would add no fact.
+ */
+function evidenceCoversFacts(
+  evidence: SelectedHistoryEvidence,
+  facts: readonly ActivityResponsibilityHistory['facts'][number][],
+): boolean {
+  if (evidence.factIds === null) return true
+  const shared = new Set(evidence.factIds)
+  return facts.every(fact => shared.has(fact.id))
 }
 
 function applyRecordedShares(
@@ -1440,7 +1518,13 @@ function applyRecordedShares(
       && item.proposal.proposal.target.workspaceId === selected.workspaceId
       && item.proposal.proposal.target.sessionId === selected.sessionId)
     if (history === undefined) continue
-    historyShares = upsertHistoryShare(historyShares, { responsibilityId: history.id, status: 'queued' })
+    if (evidenceCoversFacts(selected, history.facts)) {
+      historyShares = upsertHistoryShare(historyShares, { responsibilityId: history.id, status: 'queued' })
+    } else {
+      // The conversation carries an earlier record of this responsibility but not its newer
+      // facts, so the responsibility may be shared again while the reports stay deduplicated.
+      historyShares = historyShares.filter(share => share.responsibilityId !== history.id || share.status !== 'queued')
+    }
     for (const reportId of selected.reportIds) {
       const report = reports.find(item => item.id === reportId && item.activityId === history.activityId
         && item.responsibilityId === history.id && item.targetSessionId === selected.sessionId)
@@ -1640,45 +1724,50 @@ export function scopeContradiction(inScopeText: string, outOfScopeText: string):
   return lines(outOfScopeText).find(line => inScope.has(normalize(line)))
 }
 
-/** Resolve one model-authored target hint to exactly one currently linked candidate.
+/** Resolve one model-authored target hint to exactly one currently linked Workspace.
  *
  * The hint is a Workspace title or path the model read from the Host target listing, never an
- * identifier. An exact normalized path match wins; otherwise a normalized title must match
- * exactly one linked candidate. Ambiguous or stale hints resolve to nothing and the user chooses.
- * @param proposalImport - import whose `targetHint` may name a linked target.
+ * identifier or Session choice. An exact normalized path match wins; otherwise a normalized
+ * title must match exactly one linked Workspace. A Workspace with several linked Sessions is
+ * deliberately still a valid hint: the owner chooses the exact Session in the target picker.
+ * Ambiguous or stale hints resolve to nothing and the user chooses.
+ * @param proposalImport - import whose `targetHint` may name a linked Workspace.
  * @param activities - authorized Activities visible to this Client.
  * @param workspaceItems - current Workspace catalog.
  * @param coordinatorSessionId - coordinator Session excluded from being its own target.
- * @returns the single matching Activity and candidate key, or undefined when it is stale or ambiguous.
+ * @returns the single matching Activity, or undefined when it is stale or ambiguous.
  */
 function resolveProposalTarget(
   proposalImport: ActivityProposalImport,
   activities: readonly ActivityCoordinationCatalogItem[],
   workspaceItems: readonly WorkspaceView[],
   coordinatorSessionId: SessionId,
-): { readonly activityId: ActivityId; readonly targetKey: string } | undefined {
+): { readonly activityId: ActivityId } | undefined {
   const hint = proposalImport.targetHint
   if (hint === undefined) return undefined
   const normalize = (value: string): string => value.trim().replace(/\\/gu, '/').replace(/\/+$/u, '').toLocaleLowerCase()
   const wanted = normalize(hint)
-  const matches: Array<{ readonly activityId: ActivityId; readonly targetKey: string; readonly byPath: boolean }> = []
+  const matches: Array<{ readonly activityId: ActivityId; readonly workspaceId: string; readonly byPath: boolean }> = []
+  const seen = new Set<string>()
   for (const item of activities) {
     for (const candidate of candidatesFor(item, workspaceItems, coordinatorSessionId)) {
+      const key = `${String(item.activity.id)}:${String(candidate.workspace.workspaceId)}`
+      if (seen.has(key)) continue
       const byPath = normalize(candidate.workspace.path) === wanted
       const byTitle = normalize(candidate.workspace.title) === wanted
-      if (byPath || byTitle) matches.push({ activityId: item.activity.id, targetKey: candidate.key, byPath })
+      if (!byPath && !byTitle) continue
+      seen.add(key)
+      matches.push({ activityId: item.activity.id, workspaceId: String(candidate.workspace.workspaceId), byPath })
     }
   }
   if (matches.length === 1) {
     const only = matches[0]
-    return only === undefined ? undefined : { activityId: only.activityId, targetKey: only.targetKey }
+    return only === undefined ? undefined : { activityId: only.activityId }
   }
   // A title shared by two linked Workspaces must not silently pick one; only an exact path wins.
   const byPath = matches.filter(match => match.byPath)
   const onlyPath = byPath[0]
-  return byPath.length === 1 && onlyPath !== undefined
-    ? { activityId: onlyPath.activityId, targetKey: onlyPath.targetKey }
-    : undefined
+  return byPath.length === 1 && onlyPath !== undefined ? { activityId: onlyPath.activityId } : undefined
 }
 
 function boundedProposalText(value: unknown, maximum: number): string | undefined {

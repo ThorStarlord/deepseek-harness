@@ -85,6 +85,36 @@ describe('Activity coordination discovery', () => {
     }
     expect(candidatesFor(duplicateLinks, [workspaceA], coordinatorSessionId).map(candidate => candidate.target.sessionId))
       .toEqual([sessionA, sessionB])
+    const titled = candidatesFor(catalogItem, workspaces, coordinatorSessionId, id =>
+      id === sessionA ? 'Auteur repository orientation' : id === sessionB ? '   ' : undefined)
+    expect(titled.map(candidate => candidate.sessionTitle)).toEqual(['Auteur repository orientation', undefined, undefined])
+  })
+
+  it('reopens a previously selected linked Activity without selecting targets or submitting evidence, and forgets unavailable scope', async () => {
+    const harness = surface()
+    await harness.subject.open()
+    expect(harness.subject.state.getSnapshot().selectedActivityId).toBeNull()
+    harness.subject.selectActivity(activity.id)
+    const candidate = harness.subject.state.getSnapshot().candidates[0]
+    if (candidate === undefined) throw new Error('The Activity must have a linked target')
+    harness.subject.toggleTarget(candidate.key, true)
+    harness.subject.dismiss()
+    await harness.subject.open()
+    expect(harness.subject.state.getSnapshot()).toMatchObject({
+      selectedActivityId: activity.id, selectedKeys: [], snapshots: [], targetConfirmed: false,
+    })
+    expect(harness.remote.discover).not.toHaveBeenCalled()
+    expect(harness.session.prompt).not.toHaveBeenCalled()
+    expect(harness.remote.dispatchConfirmed).not.toHaveBeenCalled()
+    harness.subject.dismiss()
+    const reads = harness.remote.responsibilities.mock.calls.length
+    harness.remote.activities.mockResolvedValueOnce({ ok: true, value: [] })
+    await harness.subject.open()
+    expect(harness.subject.state.getSnapshot().selectedActivityId).toBeNull()
+    expect(harness.remote.responsibilities).toHaveBeenCalledTimes(reads)
+    harness.subject.dismiss()
+    await harness.subject.open()
+    expect(harness.subject.state.getSnapshot().selectedActivityId).toBeNull()
   })
 
   it('does not contact selected Sessions or the model until the user previews and explicitly adds context', async () => {
@@ -658,21 +688,27 @@ describe('Activity coordination discovery', () => {
     resolved.subject.selectProposalTarget(suggested.key)
     expect(resolved.subject.state.getSnapshot().targetConfirmed).toBe(true)
     expect(resolved.subject.state.getSnapshot().responsibilityDraft.targetKey).toBe(suggested.key)
-    // A different Activity makes a hint resolved against the previous links stale.
+    // A redundant selection of the same Activity must preserve the reviewed draft.
+    resolved.subject.editProposalDraft({ task: 'Edited bounded task' })
+    const beforeReselect = resolved.subject.state.getSnapshot()
+    const reads = resolved.remote.responsibilities.mock.calls.length
     resolved.subject.selectActivity(activity.id)
-    expect(resolved.subject.state.getSnapshot().proposalImport).toEqual({ status: 'none' })
-    expect(resolved.subject.state.getSnapshot().targetConfirmed).toBe(false)
-    resolved.subject.selectProposalTarget(suggested.key)
+    expect(resolved.subject.state.getSnapshot()).toBe(beforeReselect)
+    expect(resolved.remote.responsibilities).toHaveBeenCalledTimes(reads)
+    expect(resolved.subject.state.getSnapshot().targetConfirmed).toBe(true)
+    expect(resolved.subject.state.getSnapshot().responsibilityDraft.task).toBe('Edited bounded task')
     await resolved.subject.proposeResponsibility()
     expect(resolved.remote.propose).toHaveBeenCalledTimes(1)
 
-    // Two linked Sessions share the Harness Workspace: a Workspace-level name must not pick one.
+    // Two linked Sessions share the Harness Workspace: the Workspace-level hint resolves the
+    // Activity, but the owner still chooses the exact Session from the unselected list.
     const ambiguous = surface({ sourceMessageText: structuredProposalMessage({ ...validStructuredProposal(), target: 'Harness' }) })
     await ambiguous.subject.openProposalFromMessage(messageId)
     const ambiguousState = ambiguous.subject.state.getSnapshot()
     expect(ambiguousState.proposalImport.status).toBe('imported')
     expect(ambiguousState.proposalImport.targetHint).toBe('Harness')
-    expect(ambiguousState.proposalImport.targetUnresolved).toBe(true)
+    expect(ambiguousState.proposalImport.targetUnresolved).not.toBe(true)
+    expect(ambiguousState.selectedActivityId).toBe(activity.id)
     expect(ambiguousState.responsibilityDraft.targetKey).toBeNull()
     expect(ambiguousState.responsibilityDraft.task).toBe(validStructuredProposal().proposal.task)
 
@@ -687,6 +723,33 @@ describe('Activity coordination discovery', () => {
     await ignoredIdentity.subject.openProposalFromMessage(messageId)
     expect(ignoredIdentity.subject.state.getSnapshot().proposalImport).toEqual({ status: 'imported', draft: expect.any(Object) })
     expect(ignoredIdentity.subject.state.getSnapshot().responsibilityDraft.targetKey).toBeNull()
+  })
+
+  it('clears the old target hint and explicit target choice when the Activity actually changes', async () => {
+    const secondActivity: Activity = { ...activity, id: brandString<ActivityId>('another-activity') }
+    const second: ActivityCoordinationCatalogItem = {
+      activity: secondActivity,
+      associations: { workspaceIds: [workspaceA.workspaceId], sessionIds: [sessionA, coordinatorSessionId] },
+    }
+    const harness = surface({
+      activities: [catalogItem, second],
+      sourceMessageText: structuredProposalMessage({ ...validStructuredProposal(), target: 'Skills' }),
+    })
+    await harness.subject.openProposalFromMessage(messageId)
+    const state = harness.subject.state.getSnapshot()
+    expect(state.selectedActivityId).toBe(activity.id)
+    const target = state.candidates.find(candidate => candidate.target.sessionId === sessionC)
+    if (target === undefined) throw new Error('The first Activity must contain the suggested Session')
+    harness.subject.selectProposalTarget(target.key)
+    harness.subject.selectActivity(secondActivity.id)
+    expect(harness.subject.state.getSnapshot()).toMatchObject({
+      selectedActivityId: secondActivity.id,
+      proposalImport: { status: 'none' },
+      targetConfirmed: false,
+      responsibilityDraft: { targetKey: null, task: validStructuredProposal().proposal.task },
+    })
+    await harness.subject.proposeResponsibility()
+    expect(harness.remote.propose).not.toHaveBeenCalled()
   })
 
   it('refuses to save a draft whose source message moved, changed, or disappeared', async () => {
@@ -1724,6 +1787,74 @@ describe('Activity coordination discovery', () => {
     expect(harness.subject.state.getSnapshot().historyShares).toEqual([{ responsibilityId, status: 'queued' }])
   })
 
+  it('shares the completed target report after an earlier status report was already added', async () => {
+    const targetPromptRequestId = brandString<ActivityResponsibilityRequestId>('target-prompt-late')
+    const dispatchAttempt: ActivityResponsibilityFact = {
+      id: brandString<ActivityResponsibilityFactId>('relay-dispatch-attempt-late'),
+      responsibilityId,
+      activityId: activity.id,
+      revision: 2,
+      requestId: brandString<ActivityResponsibilityRequestId>('relay-attempt-request-late'),
+      recordedAt: '2026-11-24T12:41:00.000Z',
+      kind: 'dispatch-attempted',
+      promptRequestId: targetPromptRequestId,
+      targetSessionId: sessionA,
+      source: 'session-controller.prompt',
+    }
+    const targetReport: ActivityResponsibilityFact = {
+      id: brandString<ActivityResponsibilityFactId>('relay-target-report-late'),
+      responsibilityId,
+      activityId: activity.id,
+      revision: 3,
+      requestId: brandString<ActivityResponsibilityRequestId>('relay-report-request-late'),
+      recordedAt: '2026-11-24T12:42:00.000Z',
+      kind: 'reported',
+      targetSessionId: sessionA,
+      promptRequestId: targetPromptRequestId,
+      sourceEventSeqs: [31],
+      summary: 'The target completed the bounded inspection and found one stale reference.',
+      reportedAt: '2026-11-24T12:41:59.000Z',
+      source: 'target-session-assistant-message',
+    }
+    const pendingHistory: ActivityResponsibilityHistory = { ...responsibilityHistory, facts: [proposalFact, dispatchAttempt] }
+    const completedHistory: ActivityResponsibilityHistory = {
+      ...responsibilityHistory,
+      facts: [proposalFact, dispatchAttempt, targetReport],
+    }
+    const report = statusReport('report-before-completion', sessionA, 29)
+    let messages: readonly string[] = []
+    const harness = surface({ coordinatorEvidenceMessages: () => messages })
+    harness.remote.responsibilities
+      .mockResolvedValueOnce({ ok: true, value: { items: [pendingHistory], statusReports: [report] } })
+      .mockResolvedValueOnce({ ok: true, value: { items: [pendingHistory], statusReports: [report] } })
+      .mockResolvedValue({ ok: true, value: { items: [completedHistory], statusReports: [report] } })
+    harness.remote.reconcileResponsibility.mockResolvedValue({
+      ok: true,
+      value: {
+        history: completedHistory,
+        report: targetReport,
+        observed: { cursor: 31, active: false, running: false, queueAvailable: true, pendingInput: [] },
+        reportState: 'reported',
+      },
+    })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().histories).toEqual([pendingHistory]))
+
+    await harness.subject.addStatusReportToConversation(responsibilityId, report.id)
+    expect(harness.session.prompt).toHaveBeenCalledTimes(1)
+    messages = [responsibilityHistoryMessage(activity, pendingHistory, [report], coordinatorSessionId, 'Selected evidence.')]
+
+    await harness.subject.reconcileAndAddCompletedReport(responsibilityId)
+
+    expect(harness.session.prompt).toHaveBeenCalledTimes(2)
+    const part = harness.session.prompt.mock.calls[1]?.[0][0]
+    const text = part?.type === 'text' ? part.text : ''
+    expect(text).toContain('user-selected-activity-responsibility-history')
+    expect(text).toContain('The target completed the bounded inspection')
+    expect(harness.subject.state.getSnapshot().historyShares).toEqual([{ responsibilityId, status: 'queued' }])
+  })
+
   it('does not queue responsibility content when passive reconciliation has no completed report', async () => {
     const harness = surface()
     const dispatched = dispatchedHistory()
@@ -1924,6 +2055,32 @@ describe('Activity coordination discovery', () => {
     expect(harness.remote.reconcileResponsibility).not.toHaveBeenCalled()
   })
 
+  it('recovers linked scope in a fresh surface from the previously selected evidence without prompting', async () => {
+    const report = statusReport('report-recovered-scope', sessionA, 18)
+    const message = responsibilityHistoryMessage(activity, responsibilityHistory, [report], coordinatorSessionId, 'Selected evidence.')
+    const fresh = surface({ coordinatorEvidenceMessages: () => [message] })
+    fresh.remote.responsibilities.mockResolvedValue({
+      ok: true, value: { items: [responsibilityHistory], statusReports: [report] },
+    })
+    await fresh.subject.open()
+    expect(fresh.subject.state.getSnapshot().selectedActivityId).toBe(activity.id)
+    await vi.waitFor(() => expect(fresh.subject.state.getSnapshot().statusReportShares).toEqual([
+      { responsibilityId, reportId: report.id, status: 'queued' },
+    ]))
+    expect(fresh.subject.state.getSnapshot()).toMatchObject({ selectedKeys: [], snapshots: [], targetConfirmed: false })
+    expect(fresh.remote.discover).not.toHaveBeenCalled()
+    expect(fresh.remote.dispatchConfirmed).not.toHaveBeenCalled()
+    expect(fresh.session.prompt).not.toHaveBeenCalled()
+
+    const unlinked = surface({
+      coordinatorEvidenceMessages: () => [message],
+      activities: [{ ...catalogItem, associations: { ...catalogItem.associations, sessionIds: [sessionA] } }],
+    })
+    await unlinked.subject.open()
+    expect(unlinked.subject.state.getSnapshot().selectedActivityId).toBeNull()
+    expect(unlinked.remote.responsibilities).not.toHaveBeenCalled()
+  })
+
   it('restores report sharing from the coordinator conversation after reopening the panel', async () => {
     const report = statusReport('report-restored-after-reopen', sessionA, 18)
     const message = responsibilityHistoryMessage(
@@ -1948,7 +2105,8 @@ describe('Activity coordination discovery', () => {
 
     harness.subject.dismiss()
     await harness.subject.open()
-    harness.subject.selectActivity(activity.id)
+    expect(harness.subject.state.getSnapshot().selectedActivityId).toBe(activity.id)
+    expect(harness.remote.discover).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(harness.subject.state.getSnapshot().statusReportShares).toEqual([
       { responsibilityId, reportId: report.id, status: 'queued' },
     ]))

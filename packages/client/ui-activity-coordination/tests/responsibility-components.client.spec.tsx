@@ -366,6 +366,7 @@ describe('ActivityResponsibilityDialog', () => {
       responsibilityPhase: 'draft',
       responsibilityDraft: baseDraft,
     })} />)
+    expect(current.getByText('Auteur repository orientation')).toBeTruthy()
     for (const draft of invalidDrafts) {
       current.rerender(<Dialog state={state({
         selectedActivityId: activityId,
@@ -584,6 +585,7 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
     useSyncExternalStore(() => () => undefined, () => select(value))) as ActivityCoordinationProps['useCoordination']
   return {
     useCoordination,
+    configuration: { read: () => undefined, apply: async () => ({ status: 'refused' }) },
     dismiss: vi.fn(), selectActivity: vi.fn(), toggleTarget: vi.fn(), discover: vi.fn(async () => undefined),
     addToConversation: vi.fn(async () => undefined), selectProposalTarget: vi.fn(), editProposalDraft: vi.fn(),
     proposeResponsibility: vi.fn(async () => undefined), confirmAndDispatch: vi.fn(async () => undefined),
@@ -622,6 +624,7 @@ function candidate() {
   return {
     key: candidateKey,
     target: { workspaceId, sessionId },
+    sessionTitle: 'Auteur repository orientation',
     workspace: { workspaceId, title: 'Harness', path: 'C:/Projects/Harness', sessionIds: [sessionId], createdAt: '2026-11-24T12:00:00.000Z', updatedAt: '2026-11-24T12:00:00.000Z' },
   }
 }

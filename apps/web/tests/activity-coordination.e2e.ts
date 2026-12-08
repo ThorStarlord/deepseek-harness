@@ -1020,7 +1020,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
     const correction = await recommend('Recovered review report ' + reviewReport.id + ': ' + reviewReport.summary,
       (options) => {
         const messages = JSON.stringify(options.messages)
-        expect(messages).toContain(reviewReport.id as unknown as string)
+        expect(messages).toContain(reviewReport.id)
         expect(messages).toContain(reviewReport.summary)
         const required = /requires (\d+)/u.exec(reviewReport.summary)?.[1]
         if (required === undefined) throw new Error('The recovered review report did not identify the required value')

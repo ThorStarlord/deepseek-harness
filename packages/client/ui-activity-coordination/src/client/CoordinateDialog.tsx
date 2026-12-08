@@ -4,11 +4,12 @@ import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ActivityCoordinationProps } from './slots.ts'
 import { ActivityResponsibilityDialog } from './ActivityResponsibilityDialog.tsx'
 import { ActivityResponsibilityHistory } from './ActivityResponsibilityHistory.tsx'
+import { ConfigurationReview } from './ConfigurationReview.tsx'
 import css from './CoordinateDialog.module.css'
 
 /** Render one Activity's linked Session selection and snapshot preview. */
 export function CoordinateDialog({
-  useCoordination, dismiss, selectActivity, toggleTarget, discover, addToConversation,
+  useCoordination, configuration, dismiss, selectActivity, toggleTarget, discover, addToConversation,
   selectProposalTarget, editProposalDraft, proposeResponsibility, confirmAndDispatch,
   reconcileResponsibility, reconcileAndAddCompletedReport,
   refreshResponsibilities,
@@ -90,6 +91,7 @@ export function CoordinateDialog({
       )}
     >
       <div className={css.body}>
+        {state.open && <ConfigurationReview actions={configuration} busy={busy} t={t} />}
         <label className={css.activityField}>
           <span>{t('activity.label')}</span>
           <select
@@ -139,7 +141,11 @@ export function CoordinateDialog({
                         onChange={(event) => { toggleTarget(candidate.key, event.target.checked) }}
                       />
                       <span className={css.targetCopy}>
-                        <span className={css.workspace}>{candidate.workspace.title}</span>
+                        {candidate.sessionTitle !== undefined && <span className={css.sessionTitle}>{candidate.sessionTitle}</span>}
+                        <span className={candidate.sessionTitle === undefined ? css.workspace : css.sessionId}>
+                          {candidate.workspace.title}
+                        </span>
+                        <span className={css.sessionId}>{candidate.workspace.path}</span>
                         <span className={css.sessionId}>{candidate.workspace.workspaceId}</span>
                         <span className={css.sessionId}>{candidate.target.sessionId}</span>
                       </span>

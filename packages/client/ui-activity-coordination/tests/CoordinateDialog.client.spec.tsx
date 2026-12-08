@@ -29,6 +29,7 @@ const sessionId = brandString<SessionId>('session-1')
 const candidate: ActivityCoordinationCandidate = {
   key: JSON.stringify([workspaceId, sessionId]),
   target: { workspaceId, sessionId },
+  sessionTitle: 'Auteur repository orientation',
   workspace: {
     workspaceId,
     title: 'Harness',
@@ -85,6 +86,7 @@ describe('CoordinateDialog', () => {
     ui.rerender(<CoordinateDialog {...props(initial, { toggleTarget, discover, addToConversation })} />)
 
     expect(ui.getByRole('dialog', { name: en['dialog.title'] })).toBeTruthy()
+    expect(ui.getByText('Auteur repository orientation')).toBeTruthy()
     fireEvent.click(ui.getByRole('checkbox', { name: /Harness/ }))
     expect(toggleTarget).toHaveBeenCalledWith(candidate.key, true)
     expect(discover).not.toHaveBeenCalled()
@@ -397,6 +399,7 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
     useSyncExternalStore(() => () => undefined, () => select(value))) as ActivityCoordinationProps['useCoordination']
   return {
     useCoordination,
+    configuration: { read: () => undefined, apply: async () => ({ status: 'refused' }) },
     dismiss: vi.fn(),
     selectActivity: vi.fn(),
     toggleTarget: vi.fn(),

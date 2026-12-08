@@ -9,7 +9,6 @@ kind: "package-reference"
 
 ## 概述
 
-通过 Web 或 SDK `session.run()` 中的 `/activity` 管理已保存的 Activity，并显式请求基于来源的战略简报或有界委派。评估会加载现有 Sensemaking Skills，并且只有经过单独批准后才会读取所选仓库。打开已保存简报不会重新运行评估。已接收分配提示的目标 DSH Session 可以追加有界、带来源归属的进展报告；这些报告仍是自我报告，不代表任务完成。委派会将提供方报告与验证和用户接受分开记录；Codex 与 Claude Code 保留原生身份验证和一次性执行行为。
 通过 Web 或 SDK `session.run()` 中的 `/activity` 管理已保存的 Activity，并显式请求基于来源的战略简报、重议历史证据或有界委派。评估会加载现有 Sensemaking Skills，并且只有经过单独批准后才会读取所选仓库。重议只使用指定的已保存简报，不会检查仓库或启动工作。委派会将提供方报告与验证和用户接受分开记录；Codex 与 Claude Code 保留原生身份验证和一次性执行行为。
 
 ## 目录
@@ -31,6 +30,20 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 ### 何时选择
 
 当用户需要为后续对话保存意图时，使用 `/activity`。当前 Session 的完成目标使用 `/goal`；Activity 不会启动或激活 Goal。
+
+### 协调配置与目标结果收集
+
+`configure_activity_coordination` 准备只读、与摘要绑定的提案。所有者可在协调面板中评审并应用提案，或使用确切的 `/activity config apply` 命令。应用时重新解析已保存的目标、此前评审的标识、Workspace 路径与 Session 成员关系；名称或路径存在歧义以及已评审的实质事实发生变化时均会拒绝。对于提案原本要创建的资源，幂等重试仍可采用已创建的资源。结果区分新记录的关联和已有的关联。配置不会派发工作或改变原生权限。
+
+常规有界责任流程采用确切且经过身份验证的提案确认、带来源归属的报告历史以及明确评审。既有 `pursue_activity_objective` 路径是在同一账本之上的目标级便捷入口。`list_coordination_workspaces` 回答新对话无法自行得知的冷启动问题：本机注册了哪些 Workspace、其绝对根路径，以及各自已有多少个根 Session。它只读，不输出任何 Session 标识，不读取 Session 内容，选择仍由所有者作出。
+
+`pursue_activity_objective` 为每个项目接收一项明确责任：绝对根路径、该目标自己的任务、预期结果与范围。它把确切责任、Activity、协调者及配置增量作为一个批准请求呈现，随后关联缺失的关联记录，为每个目标记录一条持久的提议、所有者授权、派发尝试与派发结算事实，并向每个目标投递一条提示。不同目标可承担不同工作。目标繁忙时会被拒绝；未确认接纳的提示会被结算，而不会留下歧义。`collect_activity_objective_results` 只接受本协调者产生的原生接纳回执所指名的目标，重新验证当前关联及确切根 Session 标识，把观察到的目标状态与任何可归属报告记录为持久责任事实，并返回可归属于匹配请求和单个已完成回合的有界输出。每个回合携带的运行时与时间上下文快照不会使该回合失去归属，而同一回合中的第二次人类来源输入会。无关输入、不完整的有界事件窗口、缺失回执及未完成回合都不能证明结果。
+
+直接目标路径写入与经过身份验证的面板路径相同的追加式责任事实，因此责任管理器会显示它派发的目标。但它仍不等同于该路径：所有者授权来自一次性批准或所有者选定的可信部署模式，而非由客户端读取的主体；事实格式不区分这两种授权机制；接纳回执在接纳之后才写入。在已记录的派发尝试与其结算之间发生进程停止时，会留下持久的“不确定”记录；不得重复该派发、从报告推断接受，也不得把任一路径视为对已运行工作的重启资格认定。当 Session 的批准策略拒绝提示时（默认的 `danger-full-access` 预设即会选择该策略），目标路径无法获得其一次性批准；Full Access 是文件系统与执行设置，不是协调权限。拒绝信息会说明该原因以及受支持的替代方式。
+
+**监督范围。** 一次批准只在单个目标（objective）内为每个目标授权一条提示，最多四个目标。它不是对后续责任的持续授权：再增加一项责任，或提出后续目标，都需要各自的授权，本路径不会续展此前的批准。所投递的提示在意图上是只读的，因此需要改变仓库状态的责任属于经过身份验证的责任路径——由所有者确认那份确切提案，目标在自身的权限预设下工作。任一路径都不会把另一路径的授权转化为更宽泛的授权范围。
+
+**恢复。** `list_activity_responsibilities` 向协调 Session 显示该 Session 自己记录的责任，并给出仅由已记录事实推导的状态——已提议、已授权但未发送、接纳被拒、派发不确定、已接纳待报告、已报告——以及该状态所要求的动作。同一 Activity 中由其他协调者记录的责任只会被计数而不会被引用，所有报告正文都不出现，因此经面板确认的责任应在面板中对账，而不是通过该视图。没有任何已结算接纳的派发尝试属于不确定，不得重复；已接纳的责任应被收集，而不是重新派发。`collect_activity_objective_results` 接受本协调者某个原生目标回执所指名的 Session 标识，只检索最近八条回执，且每次调用最多四个标识：重复目标解析为其责任尚未记录报告的最新回执，因此对同一目标收集两次可分别恢复先前和后续的目标（objective）。最近回执都未指名的 Session 会被拒绝，超出该窗口的更早已接纳工作无法在此收集。
 
 ### 最小配置
 
@@ -94,6 +107,9 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 | [`src/index.ts`](src/index.ts) | 命令注册、输入校验与用户可见结果 |
 | [`src/responsibility-status.ts`](src/responsibility-status.ts) | 仅供目标 Session 使用并绑定实时 Session 与日志调用事件的状态工具 |
 | [`src/coordination-targets.ts`](src/coordination-targets.ts) | 供协调已保存 Activity 的 Session 使用的只读目标清单 |
+| [`src/coordination-workspaces.ts`](src/coordination-workspaces.ts) | 供任意实时根 Session 使用的只读 Workspace 清单 |
+| [`src/coordination-responsibilities.ts`](src/coordination-responsibilities.ts) | 供协调 Session 使用的只读责任记录状态恢复视图 |
+| [`src/objective-dispatch.ts`](src/objective-dispatch.ts) | 目标级责任、所有者授权、持久派发事实与带归属的结果收集 |
 | [`src/delegation-command.ts`](src/delegation-command.ts) | 委派解析、生命周期与用户可见结果 |
 | [`src/next-actions.ts`](src/next-actions.ts) | 根据已保存结果和已注册提供方路由生成只读恢复提示 |
 | [`src/continuation-command.ts`](src/continuation-command.ts) | 解析明确的继续请求并复用现有提供方路径 |
@@ -127,8 +143,7 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 
 #### KV 缓存影响
 
-显式评估会把 Activity 目标、所选 Workspace 根目录和已加载的 Sensemaking Skill 正文加入当前 Session。现有协调器只有在针对确切任务和所选仓库另行获得一次性批准后，才会为每个仓库启动一个只读 DSH 子级 Session；这些 Session 可以检查仓库来源，但不能实现或修改任一仓库。评估本身不会启动实现、授予写入权限或更改活动 Agent 现有的工具和权限。实现委派仍是单独的 Activity 操作，并使用其自身的提供方授权。只有存在已准入或结果未确定的 Activity 责任分配时，实时根 DSH Session 才会看到目标状态工具。该工具会追加进展、等待、可供审查、受阻或失败等自我报告状态；它不能分派工作，也不能更改完成、验证或接受状态。协调某个已保存 Activity 的实时根 DSH Session 还会看到目标清单工具，但前提是该 Activity 同时关联了这个 Session 和它自己的某个 Workspace——仅关联 Session 不授予任何内容，这与协调写入路径一致。该工具只列出有界的 Activity 元数据和每个关联根 Session 的 Workspace 标题，仅当两个关联 Workspace 标题相同时才打印确切 Workspace 路径，省略所有 Activity、Workspace 和 Session 标识，不读取任何 Session 内容，且不能启动、恢复或向任何 Session 发送消息。 重新审议会加入 Activity 意图、确切的历史简报记录、新问题和已加载的 Skill；它不会加载当前仓库数据。其请求守卫只允许结构化记录工具，并在认领该请求的轮次结束前拒绝所有仓库、提供方和委派工具。
-模型体验通过显式的 `/activity assess`、`/activity consider`、`/activity delegate` 或 `/activity continue` 命令间接产生。评估会在协调器获得单独批准后读取所选仓库。重议会用一份已保存的历史简报和已加载的 Sensemaking Skills 引导当前 Agent，追加独立建议决策，并在该请求期间阻止仓库读取和执行工具。委派会启动一次提供方执行，并分别记录请求、DSH 准入和提供方报告，不会暗示结果已验证或被用户接受。继续请求会根据已保存目标、选定的描述性范围语句和用户下一步创建新请求，不会恢复先前的提供方执行。
+显式评估会把 Activity 目标、所选 Workspace 根目录和已加载的 Sensemaking Skill 正文加入当前 Session。现有协调器只有在针对确切任务和所选仓库另行获得一次性批准后，才会为每个仓库启动一个只读 DSH 子级 Session；这些 Session 可以检查仓库来源，但不能实现或修改任一仓库。评估本身不会启动实现、授予写入权限或更改活动 Agent 现有的工具和权限。实现委派仍是单独的 Activity 操作，并使用其自身的提供方授权。只有存在已准入或结果未确定的 Activity 责任分配时，实时根 DSH Session 才会看到目标状态工具。该工具会追加进展、等待、可供审查、受阻或失败等自我报告状态；它不能分派工作，也不能更改完成、验证或接受状态。协调某个已保存 Activity 的实时根 DSH Session 还会看到目标清单工具，但前提是该 Activity 同时关联了这个 Session 和它自己的某个 Workspace——仅关联 Session 不授予任何内容，这与协调写入路径一致。该工具只列出有界的 Activity 元数据和每个关联根 Session 的 Workspace 标题，仅当两个关联 Workspace 标题相同时才打印确切 Workspace 路径，省略所有 Activity、Workspace 和 Session 标识，不读取任何 Session 内容，且不能启动、恢复或向任何 Session 发送消息。 重新审议会加入 Activity 意图、确切的历史简报记录、新问题和已加载的 Skill；它不会加载当前仓库数据。其请求守卫只允许结构化记录工具，并在认领该请求的轮次结束前拒绝所有仓库、提供方和委派工具。委派会启动一次提供方执行，并分别记录请求、DSH 准入和提供方报告，不会暗示结果已验证或被用户接受。继续请求会根据已保存目标、选定的描述性范围语句和用户下一步创建新请求，不会恢复先前的提供方执行。
 
 
 ## 已知限制与后续工作

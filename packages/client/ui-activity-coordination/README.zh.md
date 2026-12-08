@@ -25,7 +25,11 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-将此 Web Client 包与其声明的依赖项及 Host `home-activity` 服务一同挂载。在 root Session 中，`/coordinate` 会打开只读发现面板；已完成的助手消息也会提供**提出责任建议**操作。
+将此 Web Client 包与其声明的依赖项及 Host `home-activity` 服务一同挂载。在 root Session 中，标题栏的**协调活动**或 `/coordinate` 会打开协调面板；已完成的助手消息也会提供**提出责任建议**操作。
+
+请协调者通过 `configure_activity_coordination` 准备配置。在面板中选择**Review prepared setup（评审已准备的配置）**，检查 Activity 目标、协调者、项目路径以及确切的已存储 Session 列表，然后明确选择**Apply this exact configuration（应用此确切配置）**。Client 从当前 Session 历史读取配对的原生工具结果；有界窗口已将其逐出时，会继续加载更早历史，而不依赖助手转述；Host 的所有者命令路径会重新验证提案。应用只创建或关联配置，不会发送任务。重新打开面板可刷新目录。若原生结果缺失、不完整或已被替代，请重新准备配置。命令结果不确定不代表可以重试；应先检查已保存的 Activity 和命令状态。
+
+此前选定、当前可见且关联协调者的 Activity 可以自动重新打开。新的 Client 可从仍在协调对话已加载窗口中的已选历史消息恢复范围。这是导航偏好，不是授权或完整的 Host 重启证据；恢复不会选择目标、提交证据或派发任务。Workspace 路径和报告数量有助于区分目标和查找返回的报告。
 
 用户选择 Activity 及其关联的 Workspace/Session 组合，预览有限的近期证据，并明确决定是否将其加入协调对话。建议会与其确切的助手消息一同保存。确认视图会显示 Activity 与目标的身份、任务、纳入和排除范围、前置条件、已知冲突以及预期结果。弹窗会提示用户查看完整责任内容；发送操作位于所有提案详情之后。只有选择**确认并发送到此 Session**后，才会通过经过身份验证的 Host 路由提示所选目标。
 
@@ -42,6 +46,22 @@ Client 根据已保存的 Activity 引用和当前 Workspace 成员关系推导�
 责任事实保存在带版本的只追加 StorageDomain 中。建议会记录协调 Session、助手事件、目标 Workspace 和 Session、有界任务、排除项、前置条件及预期结果。经过身份验证的确认绑定到已保存的建议；Host 通过 Session Gateway 发送提示，并保留目标自身的运行时与权限。之后的协调操作只读取目标历史，不会重试、恢复运行或改写发送记录。
 
 中间状态报告保存在独立的只追加版本化域中，并且只会与调用方有权读取的责任历史一同返回。历史视图会显示状态、来源事件、记录时间和有界摘要，并提示这些自我报告不能证明完成、验证或用户接受；刷新只读取已保存数据，不会提示目标 Session。
+
+### 结构化责任建议格式
+
+一个带标记的代码块承载一份建议；Client 只从所选的模型生成助手消息中读取一个完整代码块。
+
+```dsh-activity-responsibility-proposal
+{"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"Auteur","proposal":{"task":"Inspect the selected Session and report a bounded next step.","inScope":["Read recent Session evidence"],"outOfScope":["Do not modify repository files"],"expectedOutcome":"An attributed report with uncertainty.","prerequisites":[],"conflictingWork":[]}}
+```
+
+`target` 是可选的，只能携带同一对话中 Host `list_activity_targets` 工具列出的确切 Workspace 标题；标题有歧义或该 Workspace 关联多个 Session 时，改用确切 Workspace 路径。它绝不是 Activity、Workspace 或 Session 身份标识，也不授予任何权限：Client 会先按规范化后的确切路径、再按唯一的规范化标题，把它解析到当前关联的 Workspace；共享或过期的名称解析不到任何目标。匹配 Workspace 只用于选择 Activity，用户仍需自行选择并确认确切 Session。
+
+任务最多 4,000 个字符，预期结果最多 2,000 个字符；每个列表最多包含 32 个单行条目，每项最多 1,000 个字符；`inScope` 至少需要一项。它既接受文档规定的 `proposal` 成员，也接受普通模型回复常产生的扁平对象，因为两者都不存在歧义。
+
+没有建议块时显示为“无建议”；代码块无法使用时则显示为“已拒绝”并给出原因——截断、重复、格式错误、不受支持、无效或目标名称无法解析——面板会明确提示，而不是显示一个静默的空表单。从有效代码块恢复的字段仍可编辑，且其本身不会选择或信任任何内容。包含可导入建议块的消息会在对话中显示带文字的检查入口，因此导入不依赖于发现图标。
+
+当范围内与范围外列表包含同一个规范化条目时，保存会被拒绝：这样的建议自相矛盾，提示会指出重复的条目。如果当前 Session 还未关联到所选 Activity，保存也会在任何字段被编辑之前被拒绝，面板会直接给出使其成为协调者的确切 `/activity link …` 命令，而不是等到按下保存时才失败。用户检查字段并将建议保存为建议事实；只有另行确认后，才会向目标发送提示。
 
 </details>
 
@@ -74,24 +94,11 @@ Client 根据已保存的 Activity 引用和当前 Workspace 成员关系推导�
 
 选定证据作为新的 Session 消息发送，并遵循提供方的常规缓存行为；不会改写先前的 Session 历史。
 
-<a id="structured-responsibility-proposal"></a>
 ### 结构化责任建议
 
 #### 模型可见内容
 
-用户明确将 Activity 上下文、目标报告或责任历史消息排队后，消息会包含一条仅用于格式的请求：如果所选证据支持一项有界责任，协调器可以在回复开头放置一个标记建议块。回复须保持在 Client 的 4,000 字符来源限制内。
-
-```dsh-activity-responsibility-proposal
-{"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"Auteur","proposal":{"task":"Inspect the selected Session and report a bounded next step.","inScope":["Read recent Session evidence"],"outOfScope":["Do not modify repository files"],"expectedOutcome":"An attributed report with uncertainty.","prerequisites":[],"conflictingWork":[]}}
-```
-
-`target` 是可选的，只能携带同一对话中 Host `list_activity_targets` 工具列出的确切 Workspace 标题（当两个标题完全相同时改用确切 Workspace 路径）。它绝不是 Activity、Workspace 或 Session 身份标识，也不授予任何权限：Client 会先按规范化后的确切路径、再按唯一的规范化标题，把它解析到当前关联的候选；共享或过期的名称解析不到任何目标，改由用户选择。用户仍需自行选择并确认目标。
-
-Client 只从所选的模型生成助手消息中读取一个完整代码块。任务最多 4,000 个字符，预期结果最多 2,000 个字符；每个列表最多包含 32 个单行条目，每项最多 1,000 个字符；`inScope` 至少需要一项。它既接受文档规定的 `proposal` 成员，也接受普通模型回复常产生的扁平对象，因为两者都不存在歧义。
-
-没有建议块时显示为“无建议”；代码块无法使用时则显示为“已拒绝”并给出原因——截断、重复、格式错误、不受支持、无效或目标名称无法解析——面板会明确提示，而不是显示一个静默的空表单。从有效代码块恢复的字段仍可编辑，且其本身不会选择或信任任何内容。包含可导入建议块的消息会在对话中显示带文字的检查入口，因此导入不依赖于发现图标。
-
-当范围内与范围外列表包含同一个规范化条目时，保存会被拒绝：这样的建议自相矛盾，提示会指出重复的条目。如果当前 Session 还未关联到所选 Activity，保存也会在任何字段被编辑之前被拒绝，面板会直接给出使其成为协调者的确切 `/activity link …` 命令，而不是等到按下保存时才失败。用户检查字段并将建议保存为建议事实；只有另行确认后，才会向目标发送提示。
+用户明确将 Activity 上下文、目标报告或责任历史消息排队后，消息会包含一条仅用于格式的请求：如果所选证据支持一项有界责任，协调器可以在回复开头放置一个标记建议块，回复须保持在 Client 的 32,000 字符来源限制内。代码块格式、目标解析、接受的边界与拒绝原因见“了解实现”一节；在所有者编辑、保存并另行确认之前，建议块不授予任何权限。
 
 #### Token 效果
 

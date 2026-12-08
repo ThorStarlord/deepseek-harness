@@ -115,6 +115,53 @@ it('refuses a stale proposal instead of applying a configuration the owner did n
   expect(test.links.size).toBe(0)
 })
 
+it('refuses an existing Activity with a different objective and a duplicate name before writing', async () => {
+  const test = harness()
+  const raw = JSON.stringify(prepareConfiguration(test.ctx, test.agent as never, intent()).proposal)
+  await applyConfiguration(test.ctx, test.agent as never, raw)
+  const saved = [...test.activities.values()][0]!
+  expect(() => prepareConfiguration(test.ctx, test.agent as never, { ...intent(), objective: 'Different objective.' }))
+    .toThrow('different objective')
+  saved.objective = 'Changed objective.'
+  await expect(applyConfiguration(test.ctx, test.agent as never, raw)).rejects.toThrow('different objective')
+  saved.objective = intent().objective
+  test.activities.set('duplicate', { ...saved, id: 'duplicate' })
+  expect(() => prepareConfiguration(test.ctx, test.agent as never, intent())).toThrow('More than one saved Activity')
+  expect(test.links.size).toBe(1)
+})
+
+it('rejects replaced existing Workspace and Activity identities rather than adopting them silently', async () => {
+  const test = harness()
+  const initial = JSON.stringify(prepareConfiguration(test.ctx, test.agent as never, intent()).proposal)
+  await applyConfiguration(test.ctx, test.agent as never, initial)
+  const raw = JSON.stringify(prepareConfiguration(test.ctx, test.agent as never, intent()).proposal)
+  const original = test.workspaces.get('ws-auteur')!
+  test.workspaces.delete(original.id)
+  test.workspaces.set('replacement', { ...original, id: 'replacement' })
+  await expect(applyConfiguration(test.ctx, test.agent as never, raw)).rejects.toThrow('Workspace identity changed')
+  test.workspaces.delete('replacement')
+  test.workspaces.set(original.id, original)
+  const activity = [...test.activities.values()][0]!
+  test.activities.delete(activity.id)
+  test.activities.set('replacement', { ...activity, id: 'replacement' })
+  await expect(applyConfiguration(test.ctx, test.agent as never, raw)).rejects.toThrow('Activity identity changed')
+  expect(test.links.has('replacement')).toBe(false)
+})
+
+it('rejects duplicate Workspace path matches and reports newly added links accurately', async () => {
+  const test = harness()
+  const existing = test.workspaces.get('ws-auteur')!
+  test.workspaces.set('duplicate', { ...existing, id: 'duplicate' })
+  expect(() => prepareConfiguration(test.ctx, test.agent as never, intent())).toThrow('More than one registered Workspace')
+  test.workspaces.delete('duplicate')
+  const first = JSON.stringify(prepareConfiguration(test.ctx, test.agent as never, intent([auteur])).proposal)
+  await applyConfiguration(test.ctx, test.agent as never, first)
+  const extension = JSON.stringify(prepareConfiguration(test.ctx, test.agent as never, intent()).proposal)
+  const result = await applyConfiguration(test.ctx, test.agent as never, extension)
+  expect(result.text).toContain('New links recorded: Workspace ws-sense; Session session-sense.')
+  expect(result.text).not.toContain('Every reviewed Workspace and Session was already linked')
+})
+
 it('refuses a proposal prepared by another coordinator Session', async () => {
   const test = harness()
   const raw = JSON.stringify(prepareConfiguration(test.ctx, test.agent as never, intent()).proposal)

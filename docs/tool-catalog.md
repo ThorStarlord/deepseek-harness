@@ -2654,26 +2654,32 @@ Source: [`packages/skill/tool-workspace-dependencies/src/index.ts`](../packages/
 
 ### `coordinate_repositories`
 
-Coordinate one read-only analysis across exactly two explicitly selected registered local Git Workspaces. DSH starts one fresh read-only child Session per repository and returns separate findings with repository identity, branch, committed revision, staged, unstaged, untracked and ignored state, child Session and run attribution. Workers inspect the live working trees; the result reports if source state changed during analysis. A user must approve the exact repository selection and task before repository contents are inspected.
+Coordinate one read-only analysis across exactly two explicitly selected registered local Git Workspaces. DSH starts one fresh read-only child Session per repository and returns separate findings with repository identity, branch, committed revision, staged, unstaged, untracked and ignored state, child Session and run attribution. Workers inspect the live working trees; the result reports if source state changed during analysis. A user must approve the exact repository selection and task before repository contents are inspected. Working-tree comparisons require Git 2.31 or newer; older versions stop with an error. With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. It disables local clean/process filters found before comparison; concurrent local Git configuration changes are not covered.
 
 ```json
 {
-  "repositories": {
-    "type": "array",
-    "required": true,
-    "minItems": 2,
-    "maxItems": 2,
-    "items": {
-      "type": "string",
-      "description": "Absolute root path of one registered Workspace."
+  "type": "object",
+  "properties": {
+    "repositories": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "string",
+        "description": "Absolute root path of one registered Workspace."
+      },
+      "description": "Exactly two absolute registered Workspace roots, in result order."
     },
-    "description": "Exactly two absolute registered Workspace roots, in result order."
+    "task": {
+      "type": "string",
+      "description": "One analysis task to perform independently in each repository."
+    }
   },
-  "task": {
-    "type": "string",
-    "required": true,
-    "description": "One analysis task to perform independently in each repository."
-  }
+  "required": [
+    "repositories",
+    "task"
+  ],
+  "additionalProperties": false
 }
 ```
 
@@ -2685,11 +2691,17 @@ Read the staged Git index version of one file without changing the index or work
 
 ```json
 {
-  "path": {
-    "type": "string",
-    "required": true,
-    "description": "One repository-relative file path."
-  }
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "One repository-relative file path."
+    }
+  },
+  "required": [
+    "path"
+  ],
+  "additionalProperties": false
 }
 ```
 
@@ -2700,7 +2712,11 @@ Source: [`packages/workspace/tool-multi-repository/src/index.ts`](../packages/wo
 List tracked and unignored untracked paths in this selected repository; ignored files are omitted.
 
 ```json
-{}
+{
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
 ```
 
 Source: [`packages/workspace/tool-multi-repository/src/index.ts`](../packages/workspace/tool-multi-repository/src/index.ts)
@@ -2711,19 +2727,28 @@ Read one bounded file from this selected repository working tree.
 
 ```json
 {
-  "path": {
-    "type": "string",
-    "required": true,
-    "description": "One path relative to the selected repository root."
+  "type": "object",
+  "properties": {
+    "path": {
+      "type": "string",
+      "description": "One path relative to the selected repository root."
+    },
+    "offset": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "1-based first line to return; defaults to 1."
+    },
+    "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 400,
+      "description": "Maximum lines to return; defaults to 400."
+    }
   },
-  "offset": {
-    "type": "number",
-    "description": "1-based first line to return; defaults to 1."
-  },
-  "limit": {
-    "type": "number",
-    "description": "Maximum lines to return; defaults to 400."
-  }
+  "required": [
+    "path"
+  ],
+  "additionalProperties": false
 }
 ```
 

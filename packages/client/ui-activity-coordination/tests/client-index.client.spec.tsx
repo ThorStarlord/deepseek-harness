@@ -17,6 +17,7 @@ import { apply, inject } from '../src/client/index.ts'
 import { apply as nodeApply } from '../src/index.ts'
 import { CoordinateResponsibilityAction } from '../src/client/CoordinateResponsibilityAction.tsx'
 import { CoordinateDialog } from '../src/client/CoordinateDialog.tsx'
+import { CoordinateEntryAction, type ActivityCoordinationEntryInjected } from '../src/client/CoordinateEntryAction.tsx'
 import { en } from '../src/client/locales.ts'
 
 afterEach(() => vi.restoreAllMocks())
@@ -84,7 +85,8 @@ describe('Activity coordination plugin entrypoints', () => {
       dispatchConfirmed: vi.fn(),
       reconcileResponsibility: vi.fn(),
     }
-    new TestRemote(ctx, { homeActivityCoordination: activityRemote })
+    const commandExecute = vi.fn(async () => ({ ok: true as const, value: { result: { kind: 'success' as const, text: 'Applied.' } } }))
+    new TestRemote(ctx, { homeActivityCoordination: activityRemote, commands: { execute: commandExecute } })
     ctx.provide('locale', new LocaleRuntime(ctx))
     ctx.provide('workspaces', { list: { getSnapshot: () => ({ phase: 'ready', state: 'ready', items: [workspace] }) } } as never)
     const entries = new Map<SessionId, object>()
@@ -94,6 +96,8 @@ describe('Activity coordination plugin entrypoints', () => {
       session: {
         beginSubmission: vi.fn(async () => ({ ok: true as const, value: undefined })),
         prompt: vi.fn(async () => ({ ok: true as const, value: undefined })),
+        getSnapshot: () => ({ hasMore: false }),
+        loadOlder: vi.fn(async () => undefined),
       },
       eventSource: { getSnapshot: () => ({ entries: [{ type: 'event', event: {
         type: kind,
@@ -102,7 +106,7 @@ describe('Activity coordination plugin entrypoints', () => {
       } }] }) },
     })
     entries.set(session('root-a'), makeBinding('assistant/message', [{ type: 'text', text: modelText }]))
-    entries.set(session('root-long'), makeBinding('assistant/message', [{ type: 'text', text: 'a'.repeat(4_001) }]))
+    entries.set(session('root-long'), makeBinding('assistant/message', [{ type: 'text', text: 'a'.repeat(32_001) }]))
     entries.set(session('root-user'), makeBinding('assistant/message', [{ type: 'text', text: modelText }], 'user'))
     entries.set(session('root-empty'), makeBinding('assistant/message', [{ type: 'image', image: 'hidden' }]))
     entries.set(session('root-event'), makeBinding('user/message', [{ type: 'text', text: modelText }]))
@@ -132,6 +136,7 @@ describe('Activity coordination plugin entrypoints', () => {
       name: 'root',
       children: {
         'conversation.input.overlay': { kind: 'list', scope: 'session' },
+        'conversation.session.header.actions': { kind: 'list', scope: 'session' },
         'conversation.chat.assistant-actions': { kind: 'list', scope: 'session' },
       },
     } as never, () => null)
@@ -145,6 +150,7 @@ describe('Activity coordination plugin entrypoints', () => {
 
     const actionEntry = requiredEntry(ctx.slots.entries('conversation.chat.assistant-actions'), CoordinateResponsibilityAction)
     const dialogEntry = requiredEntry(ctx.slots.entries('conversation.input.overlay'), CoordinateDialog)
+    const headerEntry = requiredEntry(ctx.slots.entries('conversation.session.header.actions'), CoordinateEntryAction)
     expect(actionEntry?.options).toMatchObject({ id: 'activity-coordination-proposal', order: 8 })
     expect(dialogEntry?.options).toMatchObject({ id: 'activity-coordination', order: 1 })
     const action = injectedValue(actionEntry, session('root-a'), isActionInjected)
@@ -166,7 +172,7 @@ describe('Activity coordination plugin entrypoints', () => {
     const longDialog = injectedValue(dialogEntry, session('root-long'), isCoordinationInjected)
     injectedValue(actionEntry, session('root-long'), isActionInjected).openProposal(assistantMessage)
     await vi.waitFor(() => expect(longDialog.hooks.coordination.getSnapshot().phase).toBe('ready'))
-    expect(longDialog.hooks.coordination.getSnapshot().sourceMessage?.text).toHaveLength(4_000)
+    expect(longDialog.hooks.coordination.getSnapshot().sourceMessage?.text).toHaveLength(32_000)
     expect(longDialog.hooks.coordination.getSnapshot().sourceMessage?.truncated).toBe(true)
 
     for (const invalidSession of ['root-user', 'root-empty', 'root-event', 'root-missing']) {
@@ -175,6 +181,37 @@ describe('Activity coordination plugin entrypoints', () => {
       await vi.waitFor(() => expect(entry.hooks.coordination.getSnapshot().failure).toBe('source'))
       expect(entry.hooks.coordination.getSnapshot().sourceMessage).toBeNull()
     }
+
+    const headerAction = injectedValue(headerEntry, session('root-entry'), isEntryInjected)
+    expect(headerAction.available).toBe(true)
+    expect(injectedValue(headerEntry, session('subagent'), isEntryInjected).available).toBe(false)
+    headerAction.openCoordination()
+    const headerDialog = injectedValue(dialogEntry, session('root-entry'), isCoordinationInjected)
+    await vi.waitFor(() => expect(headerDialog.hooks.coordination.getSnapshot().phase).toBe('ready'))
+    expect(headerDialog.hooks.coordination.getSnapshot().mode).toBe('context')
+    expect(activityRemote.discover).not.toHaveBeenCalled()
+    expect(activityRemote.dispatchConfirmed).not.toHaveBeenCalled()
+    await expect(headerDialog.configuration.read()).resolves.toBeUndefined()
+    const commandLine = '/activity config apply ' + JSON.stringify({
+      recordType: 'activity-configuration-proposal', schemaVersion: 1, planDigest: 'sha256:' + 'a'.repeat(64),
+      intent: { activityName: 'Projects', objective: 'Coordinate projects', projectPaths: ['C:/Projects/One'] },
+      resolved: { activityName: 'Projects', objective: 'Coordinate projects', activityId: null, coordinatorSessionId: 'root-entry',
+        coordinatorWorkspaceId: 'coordinator-workspace', coordinatorWorkspacePath: 'C:/Coordination',
+        projects: [{ title: 'One', path: 'C:/Projects/One', workspaceId: 'workspace-one', sessionIds: ['target-session'] }] },
+    })
+    entries.set(session('root-entry'), { eventSource: { getSnapshot: () => ({ entries: [
+      { type: 'event', event: { type: 'tool/call', seq: 1, data: { callId: 'config-call', name: 'configure_activity_coordination' } } },
+      { type: 'event', event: { type: 'tool/result', seq: 2, data: { message: {
+        source: { callId: 'config-call' }, content: [{ type: 'text', text: commandLine }],
+      } } } },
+    ] }) } })
+    const prepared = await headerDialog.configuration.read()
+    if (prepared === undefined) throw new Error('Expected the native configuration result')
+    expect(commandExecute).not.toHaveBeenCalled()
+    expect(await headerDialog.configuration.apply({ ...prepared, command: '/activity list' })).toEqual({ status: 'refused' })
+    expect(commandExecute).not.toHaveBeenCalled()
+    expect(await headerDialog.configuration.apply(prepared)).toEqual({ status: 'applied', message: 'Applied.' })
+    expect(commandExecute).toHaveBeenCalledExactlyOnceWith(session('root-entry'), commandLine, [])
 
     command?.ui.run({ sessionId: session('root-command') } as never)
     const commandDialog = injectedValue(dialogEntry, session('root-command'), isCoordinationInjected)
@@ -198,6 +235,7 @@ describe('Activity coordination plugin entrypoints', () => {
     commandDialog.dismiss()
     await fiber.dispose()
     expect(ctx.slots.entries('conversation.input.overlay')).toHaveLength(0)
+    expect(ctx.slots.entries('conversation.session.header.actions')).toHaveLength(0)
     expect(ctx.slots.entries('conversation.chat.assistant-actions')).toHaveLength(0)
     expect(calls).toContain('disposed:coordinate')
     await ctx.fiber.dispose()
@@ -220,6 +258,12 @@ function injectedValue<T extends object>(
   const value: unknown = Reflect.apply(injectEntry, undefined, [sessionId])
   if (!isValue(value)) throw new Error('The Activity coordination slot returned an invalid injected value.')
   return value
+}
+
+function isEntryInjected(value: unknown): value is ActivityCoordinationEntryInjected {
+  return typeof value === 'object' && value !== null
+    && 'available' in value && typeof value.available === 'boolean'
+    && 'openCoordination' in value && typeof value.openCoordination === 'function'
 }
 
 function isActionInjected(value: unknown): value is ActivityCoordinationActionInjected {

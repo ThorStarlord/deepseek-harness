@@ -1,0 +1,553 @@
+import { afterAll, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent, AgentStatus } from '@deepseek-ai/dsh-agent'
+import { createInboxStub, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
+import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import type { ToolDefinition, ToolExecutionToken, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import HomeActivityService from '@deepseek-ai/dsh-home-activity'
+import HomeActivityAssociationService from '@deepseek-ai/dsh-home-activity/associations'
+import HomeActivityResponsibilityService from '@deepseek-ai/dsh-home-activity/responsibilities'
+import Storage from '@deepseek-ai/dsh-storage'
+import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
+import * as StorageJson from '@deepseek-ai/dsh-storage-json'
+import { registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
+
+const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
+const PURSUE = 'pursue_activity_objective'
+const COLLECT = 'collect_activity_objective_results'
+
+const roots: string[] = []
+const contexts: Context[] = []
+const originalAutonomy = process.env.DSH_SUPERAGENT_AUTONOMY
+
+afterAll(async () => {
+  await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+  await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
+  if (originalAutonomy === undefined) delete process.env.DSH_SUPERAGENT_AUTONOMY
+  else process.env.DSH_SUPERAGENT_AUTONOMY = originalAutonomy
+})
+
+/** One registered Workspace stand-in carrying only what the dispatch path reads. */
+interface FakeWorkspace {
+  readonly id: string
+  readonly title: string
+  readonly path: string
+  readonly sessionIds: SessionId[]
+}
+
+/** Passive Session state the fake Session Controller samples. */
+interface FakeState {
+  cursor: number
+  active: boolean
+  running: boolean
+  queue: unknown[]
+  pendingInput: string[]
+}
+
+/** One prompt the fake Session Controller accepted. */
+interface PromptRecord {
+  readonly requestId: string
+  readonly sessionId: SessionId
+  readonly text: string
+}
+
+/** Exact bounded responsibility supplied for one target. */
+interface TargetInput {
+  readonly path: string
+  readonly task: string
+  readonly expectedOutcome: string
+  readonly inScope: string[]
+  readonly outOfScope: string[]
+  readonly prerequisites: string[]
+  readonly conflictingWork: string[]
+}
+
+/** Minimal structural view of the receipt the pursue result ends with. */
+interface ReceiptTarget {
+  readonly title: string
+  readonly path: string
+  readonly workspaceId: string
+  readonly sessionId: string
+  readonly responsibilityId: string
+  readonly requestId: string
+  readonly afterSeq: number
+}
+
+interface Receipt {
+  readonly activityId: string
+  readonly coordinatorSessionId: string
+  readonly coordinatorWorkspaceId: string
+  readonly targets: ReceiptTarget[]
+}
+
+async function harness(options: { approval?: 'allowed-once' | 'rejected'; policy?: 'ask' | 'never' } = {}) {
+  // The dispatch path reads this Host process setting. Pin the untrusted default so an
+  // ambient trusted deployment cannot bypass the one-shot approval these fakes observe.
+  process.env.DSH_SUPERAGENT_AUTONOMY = 'untrusted'
+  const root = await mkdtemp(join(tmpdir(), 'dsh-objective-dispatch-'))
+  roots.push(root)
+  const ctx = new Context()
+  contexts.push(ctx)
+  await ctx.plugin(Storage)
+  await ctx.plugin(StorageJson, { root: join(root, 'storage') })
+  await ctx.plugin(StorageDomain, { backend: 'json' })
+  await ctx.plugin(SessionStore)
+
+  const workspaces = new Map<string, FakeWorkspace>()
+  const workspace = (id: string, title: string, path: string): FakeWorkspace => {
+    const row: FakeWorkspace = { id, title, path, sessionIds: [] }
+    workspaces.set(id, row)
+    return row
+  }
+  const coordinatorWorkspace = workspace('00000000-0000-4000-8000-000000000001', 'Coordinator', join(root, 'coordinator'))
+  const consumerWorkspace = workspace('00000000-0000-4000-8000-000000000002', 'Consumer project', join(root, 'consumer'))
+  const apiWorkspace = workspace('00000000-0000-4000-8000-000000000003', 'API project', join(root, 'api'))
+  ctx.provide('workspaceRegistry', {
+    get: (id: string) => workspaces.get(id),
+    list: () => [...workspaces.values()],
+  } as never)
+
+  const agents = new Map<string, Agent>()
+  ctx.provide('agents', { get: (id: SessionId) => agents.get(id) } as never)
+
+  const states = new Map<string, FakeState>()
+  const stateOf = (sessionId: SessionId): FakeState => {
+    const existing = states.get(sessionId)
+    if (existing !== undefined) return existing
+    const created: FakeState = { cursor: -1, active: true, running: false, queue: [], pendingInput: [] }
+    states.set(sessionId, created)
+    return created
+  }
+  const prompts: PromptRecord[] = []
+  const unreachable = new Set<string>()
+  ctx.provide('sessionController', {
+    async state(request: { sessionId: SessionId }) {
+      return stateOf(request.sessionId)
+    },
+    async prompt(request: { requestId: string; sessionId: SessionId; content: readonly { type: string; text: string }[] }) {
+      if (unreachable.has(request.sessionId)) throw new Error('target Session is unreachable')
+      prompts.push({
+        requestId: request.requestId,
+        sessionId: request.sessionId,
+        text: request.content.map(part => part.text).join('\n'),
+      })
+      return { accepted: true }
+    },
+    async wait(request: { sessionId: SessionId }) {
+      return { reason: 'completed', state: stateOf(request.sessionId), output: { records: [], truncated: false } }
+    },
+  } as never)
+
+  const approvalRequests: string[] = []
+  ctx.provide('approval', {
+    async request(request: { toolName: string }) {
+      approvalRequests.push(request.toolName)
+      return options.approval ?? 'rejected'
+    },
+    effectivePolicy() {
+      return options.policy ?? 'ask'
+    },
+  } as never)
+
+  const storedEvents = new Map<string, SessionEvent[]>()
+  const persistence = {
+    async stat(id: SessionId) {
+      const session = ctx.sessions.get(id)
+      return session === undefined ? undefined : { header: session.header }
+    },
+    async open(id: SessionId) {
+      const session = ctx.sessions.get(id)
+      if (session === undefined) throw new Error(`No stored Session has id ${String(id)}.`)
+      return {
+        id,
+        header: session.header,
+        async read(offset = 0) {
+          return {
+            eventState: 'detached' as const,
+            events: (storedEvents.get(id) ?? []).filter(event => event.seq >= offset),
+          }
+        },
+        async close() {},
+      }
+    },
+  }
+  ctx.provide('sessionPersistence', persistence as never)
+
+  const registeredTools = new Map<string, ToolDefinition>()
+  ctx.provide('tools', {
+    register(definition: ToolDefinition) {
+      registeredTools.set(definition.name, definition)
+      return () => { registeredTools.delete(definition.name) }
+    },
+  } as never)
+
+  await ctx.plugin(HomeActivityService)
+  await ctx.plugin(HomeActivityAssociationService)
+  await ctx.plugin(HomeActivityResponsibilityService)
+
+  const createAgent = (cwd: string): Agent => {
+    const session = ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd } })
+    let status: AgentStatus = 'idle'
+    const agent: Agent = {
+      id: session.id,
+      options: {},
+      session,
+      model: unsupportedModel(),
+      inbox: createInboxStub(),
+      ctx: new Context(),
+      get status() { return status },
+      send: () => {},
+      followup: () => {},
+      steer: () => {},
+      inject() {},
+      cancel() { status = 'idle' },
+      runMaintenance: task => task(new AbortController().signal),
+      whenIdle: () => Promise.resolve(),
+    }
+    agents.set(session.id, agent)
+    return agent
+  }
+
+  const coordinator = createAgent(coordinatorWorkspace.path)
+  coordinatorWorkspace.sessionIds.push(coordinator.session.id)
+  const secondaryCoordinator = createAgent(join(root, 'secondary'))
+  const consumer = createAgent(consumerWorkspace.path)
+  consumerWorkspace.sessionIds.push(consumer.session.id)
+  const api = createAgent(apiWorkspace.path)
+  apiWorkspace.sessionIds.push(api.session.id)
+
+  registerActivityObjectiveTools(ctx)
+
+  const activity = await ctx.homeActivities.create({
+    name: 'Bounded objective',
+    objective: 'Complete one bounded objective in each project.',
+    boundaries: { inScope: ['Read the named project'], outOfScope: ['Do not change repository state'] },
+  })
+
+  return {
+    ctx,
+    activity,
+    root,
+    coordinator,
+    secondaryCoordinator,
+    consumer,
+    api,
+    coordinatorWorkspace,
+    consumerWorkspace,
+    apiWorkspace,
+    registeredTools,
+    approvalRequests,
+    prompts,
+    stateOf,
+    unreachable,
+    storedEvents,
+  }
+}
+
+type Harness = Awaited<ReturnType<typeof harness>>
+
+function target(workspace: FakeWorkspace, task: string, options: {
+  expectedOutcome?: string
+  inScope?: string[]
+  outOfScope?: string[]
+  prerequisites?: string[]
+  conflictingWork?: string[]
+} = {}): TargetInput {
+  return {
+    path: workspace.path,
+    task,
+    expectedOutcome: options.expectedOutcome ?? `A bounded result for ${task}`,
+    inScope: options.inScope ?? [`Read ${workspace.title}`],
+    outOfScope: options.outOfScope ?? [],
+    prerequisites: options.prerequisites ?? [],
+    conflictingWork: options.conflictingWork ?? [],
+  }
+}
+
+function pursueArgs(test: Harness, objective: string, targets: readonly TargetInput[]) {
+  return { activityName: test.activity.name, objective, targets }
+}
+
+/** Run one dispatch under the owner-selected trusted deployment mode, then restore the setting. */
+async function withTrustedAutonomy<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.DSH_SUPERAGENT_AUTONOMY
+  process.env.DSH_SUPERAGENT_AUTONOMY = 'trusted'
+  try {
+    return await run()
+  } finally {
+    process.env.DSH_SUPERAGENT_AUTONOMY = previous
+  }
+}
+
+async function invoke(test: Harness, name: string, args: unknown, agent: Agent = test.coordinator): Promise<string> {
+  const definition = test.registeredTools.get(name)
+  if (definition === undefined) throw new Error(`${name} was not registered`)
+  const callId = ToolCallId(`${name}-${randomUUID()}`)
+  const execution: ToolRunContext = {
+    token: Symbol() as ToolExecutionToken,
+    callId,
+    rootCallId: callId,
+    name,
+    arguments: args,
+    agent,
+    signal: new AbortController().signal,
+    deferContext() {},
+    concludeTurn() {},
+  }
+  const result = await definition.execute(args, execution)
+  if (typeof result !== 'string') throw new Error(`${name} did not return text`)
+  return result
+}
+
+function receiptOf(result: string): Receipt {
+  const lastLine = result.split('\n').at(-1) ?? ''
+  expect(lastLine.startsWith(RECEIPT_PREFIX)).toBe(true)
+  return JSON.parse(lastLine.slice(RECEIPT_PREFIX.length)) as Receipt
+}
+
+function historyKinds(test: Harness): string[] {
+  return test.ctx.homeActivityResponsibilities.list(test.activity.id)
+    .flatMap(history => history.facts.map(fact => fact.kind))
+}
+
+function reportedFacts(test: Harness): number {
+  return test.ctx.homeActivityResponsibilities.list(test.activity.id)
+    .flatMap(history => history.facts)
+    .filter(fact => fact.kind === 'reported').length
+}
+
+function event(type: string, seq: number, data: object): SessionEvent {
+  return { type, seq, data, time: 0 } as SessionEvent
+}
+
+it('refuses the whole objective when the one-shot approval is not allowed-once', async () => {
+  const test = await harness()
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the consumer module', [
+    target(test.consumerWorkspace, 'Survey the consumer module'),
+  ]))
+
+  expect(result).toContain('Coordination was not authorized')
+  expect(result).toContain('Supported alternatives:')
+  expect(result).not.toContain(RECEIPT_PREFIX)
+  expect(test.approvalRequests).toEqual([PURSUE])
+  expect(test.ctx.homeActivityAssociations.get(test.activity.id).workspaceIds).toEqual([])
+  expect(test.ctx.homeActivityAssociations.get(test.activity.id).sessionIds).toEqual([])
+  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toEqual([])
+  expect(test.prompts).toEqual([])
+})
+
+it('distinguishes a policy that can never ask from an owner rejection', async () => {
+  const test = await harness({ policy: 'never' })
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the consumer module', [
+    target(test.consumerWorkspace, 'Survey the consumer module'),
+  ]))
+
+  expect(result).toContain('Coordination was not authorized')
+  expect(result).toContain('approval policy rejects every approval prompt automatically')
+  expect(result).toContain('danger-full-access')
+  expect(result).not.toContain('The owner did not allow this objective')
+  expect(test.prompts).toEqual([])
+  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toEqual([])
+})
+
+it('dispatches two exact responsibilities under trusted autonomy and links both targets', async () => {
+  const test = await harness()
+  const inputs = [
+    target(test.consumerWorkspace, 'Audit the consumer loader', {
+      expectedOutcome: 'A bounded consumer loader audit',
+      inScope: ['Read consumer/src', 'Read consumer/tests'],
+      outOfScope: ['Do not edit consumer/src'],
+      prerequisites: ['The consumer test run is green'],
+      conflictingWork: ['An in-flight API rename'],
+    }),
+    target(test.apiWorkspace, 'Document the API surface', {
+      expectedOutcome: 'A bounded API surface document',
+      inScope: ['Read api/src'],
+      outOfScope: ['Do not publish the document'],
+    }),
+  ]
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Review both projects', inputs)))
+
+  expect(test.approvalRequests).toEqual([])
+  expect(result).toContain('Objective authorization (trusted-autonomy)')
+  expect(test.prompts).toHaveLength(2)
+  expect(new Set(test.prompts.map(prompt => prompt.requestId)).size).toBe(2)
+
+  const links = test.ctx.homeActivityAssociations.get(test.activity.id)
+  expect(links.workspaceIds).toHaveLength(3)
+  expect(links.workspaceIds.map(String)).toEqual(expect.arrayContaining([
+    test.coordinatorWorkspace.id,
+    test.consumerWorkspace.id,
+    test.apiWorkspace.id,
+  ]))
+  expect(links.sessionIds).toHaveLength(3)
+  expect(links.sessionIds.map(String)).toEqual(expect.arrayContaining([
+    String(test.coordinator.session.id),
+    String(test.consumer.session.id),
+    String(test.api.session.id),
+  ]))
+
+  const histories = test.ctx.homeActivityResponsibilities.list(test.activity.id)
+  expect(histories).toHaveLength(2)
+  for (const input of inputs) {
+    const history = histories.find(item => item.proposal.proposal.task === input.task)
+    expect(history).toBeDefined()
+    if (history === undefined) throw new Error(`No responsibility was recorded for ${input.task}`)
+    expect(history.facts.map(fact => fact.kind)).toEqual([
+      'proposed',
+      'confirmed',
+      'dispatch-attempted',
+      'dispatch-settled',
+    ])
+    expect(history.proposal.proposal).toMatchObject({
+      task: input.task,
+      expectedOutcome: input.expectedOutcome,
+      inScope: input.inScope,
+      outOfScope: input.outOfScope,
+      prerequisites: input.prerequisites,
+      conflictingWork: input.conflictingWork,
+    })
+    expect(history.facts.find(fact => fact.kind === 'dispatch-settled')).toMatchObject({ outcome: 'accepted' })
+    const dispatched = String(history.proposal.proposal.target.sessionId)
+    expect(test.prompts.find(prompt => prompt.sessionId === dispatched)?.text).toContain(input.task)
+  }
+
+  const receipt = receiptOf(result)
+  expect(receipt.targets).toHaveLength(2)
+  expect(receipt.targets.map(entry => entry.responsibilityId).sort())
+    .toEqual(histories.map(history => String(history.id)).sort())
+  expect(new Set(receipt.targets.map(entry => entry.requestId)))
+    .toEqual(new Set(test.prompts.map(prompt => prompt.requestId)))
+})
+
+it('records and dispatches only the first target when the second target Session is busy', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const first = target(test.consumerWorkspace, 'Survey the consumer module')
+  const second = target(test.apiWorkspace, 'Survey the API module')
+  test.stateOf(test.api.session.id).running = true
+
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey both projects', [first, second]))
+
+  expect(result).toContain('API project is busy')
+  expect(result).toContain('no responsibility was recorded for it')
+  expect(test.prompts).toHaveLength(1)
+  expect(String(test.prompts[0]?.sessionId)).toBe(String(test.consumer.session.id))
+  const histories = test.ctx.homeActivityResponsibilities.list(test.activity.id)
+  expect(histories).toHaveLength(1)
+  expect(histories[0]?.proposal.proposal.task).toBe(first.task)
+  expect(histories.some(history => history.proposal.proposal.task === second.task)).toBe(false)
+  const confirmed = result.split('Prompt admission confirmed for:\n')[1]?.split('\n') ?? []
+  const confirmedTargets = confirmed.filter(line => line.startsWith('- '))
+  expect(confirmedTargets).toHaveLength(1)
+  expect(confirmedTargets[0]).toContain('Consumer project')
+  // The interruption precedes the receipt so a partial dispatch stays collectable.
+  expect(result.split('\n').at(-1)).toMatch(/^Accepted objective prompt receipt: /u)
+  expect(result.indexOf('API project is busy')).toBeLessThan(result.indexOf('Accepted objective prompt receipt: '))
+})
+
+it('settles an uncertain delivery and tells the coordinator not to repeat it', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  test.unreachable.add(test.consumer.session.id)
+
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the consumer module', [
+    target(test.consumerWorkspace, 'Survey the consumer module'),
+  ]))
+
+  expect(result).toContain('uncertain')
+  expect(result).toContain('do not repeat')
+  expect(test.prompts).toEqual([])
+  const history = test.ctx.homeActivityResponsibilities.list(test.activity.id)[0]
+  expect(history?.facts.map(fact => fact.kind)).toEqual([
+    'proposed',
+    'confirmed',
+    'dispatch-attempted',
+    'dispatch-settled',
+  ])
+  expect(history?.facts.find(fact => fact.kind === 'dispatch-settled')).toMatchObject({ outcome: 'uncertain' })
+})
+
+it('refuses duplicate paths and an ambiguous multi-root Workspace before approval', async () => {
+  const test = await harness()
+  const duplicate = target(test.consumerWorkspace, 'Survey the consumer module')
+
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Survey both projects', [duplicate, { ...duplicate }])))
+    .rejects.toThrow('was named twice')
+  expect(test.approvalRequests).toEqual([])
+  expect(test.prompts).toEqual([])
+  expect(test.ctx.homeActivities.list()).toHaveLength(1)
+
+  const extra = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.apiWorkspace.path } })
+  test.apiWorkspace.sessionIds.push(extra.id)
+
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Survey the API module', [
+    target(test.apiWorkspace, 'Survey the API module'),
+  ]))).rejects.toThrow('multiple root Sessions')
+  expect(test.approvalRequests).toEqual([])
+  expect(test.prompts).toEqual([])
+  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toEqual([])
+})
+
+it('collects one attributed report, records it once, and rejects ids outside the receipt', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const input = target(test.consumerWorkspace, 'Survey the consumer module', {
+    expectedOutcome: 'A bounded consumer survey',
+    inScope: ['Read consumer/src'],
+    outOfScope: ['Do not edit consumer/src'],
+    prerequisites: ['No pending consumer change'],
+  })
+  const args = pursueArgs(test, 'Survey the consumer module', [input])
+  const result = await invoke(test, PURSUE, args)
+  const receipt = receiptOf(result)
+  const sent = receipt.targets[0]
+  if (sent === undefined) throw new Error('The dispatch did not confirm a target')
+
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1,
+    step: 1,
+    callId: ToolCallId(`pursue-${randomUUID()}`),
+    name: PURSUE,
+    arguments: JSON.stringify(args),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1,
+    step: 1,
+    message: createToolResultMessage({
+      callId: call.data.callId,
+      content: [{ type: 'text', text: result }],
+      isError: false,
+    }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+
+  const assistantText = 'Consumer survey complete: the module exports one loader and no side effects.'
+  test.stateOf(test.consumer.session.id).cursor = 3
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('assistant/message', 2, {
+      turn: 1,
+      message: { source: { kind: 'model' }, content: [{ type: 'text', text: assistantText }] },
+    }),
+    event('turn/end', 3, { turn: 1, reason: { kind: 'completed' } }),
+  ])
+
+  const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collected).toContain(assistantText)
+  expect(collected).toContain('not independent verification')
+  expect(historyKinds(test)).toContain('observed')
+  expect(reportedFacts(test)).toBe(1)
+
+  const collectedAgain = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collectedAgain).toContain(assistantText)
+  expect(reportedFacts(test)).toBe(1)
+
+  await expect(invoke(test, COLLECT, { sessionIds: [String(test.secondaryCoordinator.session.id)] }))
+    .rejects.toThrow('No receipt among the most recent 8')
+  await expect(invoke(test, COLLECT, { sessionIds: [sent.sessionId] }, test.secondaryCoordinator))
+    .rejects.toThrow('no objective receipt')
+})

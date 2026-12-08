@@ -658,7 +658,7 @@ async function inspectSource(ctx: Context, selection: RegisteredSelection, signa
   const commonDirectory = (await runGit(ctx, root, ['rev-parse', '--git-common-dir'], signal)).stdout.trim()
   const commonAbsolute = isAbsolute(commonDirectory) ? commonDirectory : resolve(root, commonDirectory)
   const commonGitDirectory = await canonicalProcessPath(ctx.fs, commonAbsolute, signal)
-  const state = await captureSourceState(ctx, root, signal)
+  const state = await captureSourceState(ctx, selection, signal)
   return {
     ...selection,
     commonGitDirectory,
@@ -671,7 +671,12 @@ async function canonicalProcessPath(fs: FileSystem, path: string, signal: AbortS
   return fs.processPath(await fs.resolve(path, { signal }))
 }
 
-async function captureSourceState(ctx: Context, root: string, signal: AbortSignal): Promise<SourceState> {
+async function captureSourceState(
+  ctx: Context,
+  selection: Pick<RegisteredSelection, 'root' | 'workspace'>,
+  signal: AbortSignal,
+): Promise<SourceState> {
+  const root = selection.root
   const headResult = await runGit(ctx, root, ['rev-parse', 'HEAD'], signal)
   const head = headResult.stdout.trim()
   const branchText = (await runGit(ctx, root, ['branch', '--show-current'], signal)).stdout.trim()
@@ -683,7 +688,10 @@ async function captureSourceState(ctx: Context, root: string, signal: AbortSigna
     ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '-z', '--'], signal)).stdout)
   const untrackedAll = splitGitPaths((await runGit(ctx, root, ['ls-files', '--others', '--exclude-standard', '-z', '--'], signal)).stdout)
   if (untrackedAll.length > MAX_UNTRACKED_FILES) {
-    throw new MultiRepositoryError(`repository has more than ${MAX_UNTRACKED_FILES} untracked files`, 'GIT_STATE_TOO_LARGE')
+    throw new MultiRepositoryError(
+      `repository ${JSON.stringify(selection.workspace.title)} at ${JSON.stringify(root)} has more than ${MAX_UNTRACKED_FILES} untracked files`,
+      'GIT_STATE_TOO_LARGE',
+    )
   }
   const ignored = splitGitPaths((await runGit(ctx, root, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--'], signal)).stdout)
   const workingPaths = [...new Set([...unstagedPaths, ...untrackedAll])]
@@ -851,7 +859,7 @@ async function runRepositoryWorker(
   let sourceChanged: boolean | null = null
   let observationError: string | null = null
   try {
-    const finalState = await captureSourceState(ctx, source.root, signal)
+    const finalState = await captureSourceState(ctx, source, signal)
     sourceChanged = finalState.signature !== source.state.signature
   } catch (error: unknown) {
     if (signal.aborted) throw error
