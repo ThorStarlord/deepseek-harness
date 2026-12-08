@@ -4,11 +4,12 @@ import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ActivityCoordinationProps } from './slots.ts'
 import { ActivityResponsibilityDialog } from './ActivityResponsibilityDialog.tsx'
 import { ActivityResponsibilityHistory } from './ActivityResponsibilityHistory.tsx'
+import { ConfigurationReview } from './ConfigurationReview.tsx'
 import css from './CoordinateDialog.module.css'
 
 /** Render one Activity's linked Session selection and snapshot preview. */
 export function CoordinateDialog({
-  useCoordination, dismiss, selectActivity, toggleTarget, discover, addToConversation,
+  useCoordination, configuration, dismiss, selectActivity, toggleTarget, discover, addToConversation,
   selectProposalTarget, editProposalDraft, proposeResponsibility, confirmAndDispatch,
   reconcileResponsibility, reconcileAndAddCompletedReport,
   refreshResponsibilities,
@@ -90,6 +91,7 @@ export function CoordinateDialog({
       )}
     >
       <div className={css.body}>
+        {state.open && <ConfigurationReview actions={configuration} busy={busy} t={t} />}
         <label className={css.activityField}>
           <span>{t('activity.label')}</span>
           <select

@@ -397,6 +397,7 @@ function props(value: ActivityCoordinationState, overrides: Partial<ActivityCoor
     useSyncExternalStore(() => () => undefined, () => select(value))) as ActivityCoordinationProps['useCoordination']
   return {
     useCoordination,
+    configuration: { read: () => undefined, apply: async () => ({ status: 'refused' }) },
     dismiss: vi.fn(),
     selectActivity: vi.fn(),
     toggleTarget: vi.fn(),

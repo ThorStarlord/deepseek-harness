@@ -8,12 +8,15 @@ import type {
   ActivityResponsibilityStatusReportId,
 } from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type {} from './locales.ts'
+import type { ConfigurationReviewActions } from './configuration-review.ts'
 import type { ActivityCoordinationState, ActivityProposalImportStatus, ActivityResponsibilityDraft } from './surface.ts'
 
 /** Business callbacks and observable state for one coordinator Session. */
 export interface ActivityCoordinationInjected {
   /** The current state source; the renderer binds it as `useCoordination`. */
   hooks: { coordination: HostObservable<ActivityCoordinationState> }
+  /** Review native setup evidence and apply only an explicitly reviewed configuration. */
+  readonly configuration: ConfigurationReviewActions
   /** Close the panel. */
   dismiss: () => void
   /** Select one saved Activity. */

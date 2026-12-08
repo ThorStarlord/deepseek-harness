@@ -21,6 +21,7 @@ import { CoordinateEntryAction, type ActivityCoordinationEntryInjected } from '.
 import type { ActivityCoordinationActionInjected, ActivityCoordinationInjected } from './slots.ts'
 import { CoordinateResponsibilityAction } from './CoordinateResponsibilityAction.tsx'
 import { ActivityCoordinationSurface } from './surface.ts'
+import { preparedConfiguration, type ConfigurationReviewActions } from './configuration-review.ts'
 import { en, es, fr, de, ja, pt, ru, zh } from './locales.ts'
 
 export type { ActivityCoordinationActionInjected, ActivityCoordinationActionProps, ActivityCoordinationInjected, ActivityCoordinationProps } from './slots.ts'
@@ -37,7 +38,7 @@ const NS = 'activityCoordination'
 
 /** Services required by the Web surface and message action. */
 export const inject = [
-  'commandUi', 'locale', 'remote', 'remote.homeActivityCoordination', 'sessions', 'slots', 'workspaces',
+  'commandUi', 'locale', 'remote', 'remote.homeActivityCoordination', 'remote.commands', 'sessions', 'slots', 'workspaces',
 ]
 
 /** Register `/coordinate`, the Activity modal, and proposal actions on model messages.
@@ -83,6 +84,35 @@ export function apply(ctx: ClientContext): void {
     surfaces.clear()
   }, 'ui-activity-coordination: per-session surfaces')
 
+  const configurationFor = (sessionId: SessionId): ConfigurationReviewActions => {
+    const read = () => {
+      if (ctx.sessions.subagentAddress(sessionId) !== undefined) return undefined
+      const binding = ctx.sessions.binding(sessionId)
+      return binding === undefined ? undefined : preparedConfiguration(binding.eventSource.getSnapshot().entries, sessionId)
+    }
+    return {
+      read,
+      async apply(review) {
+        const current = read()
+        if (current === undefined || current.eventSeq !== review.eventSeq || current.command !== review.command) {
+          return { status: 'refused' }
+        }
+        try {
+          // Same owner-only command executor and durable command lifecycle as the slash input.
+          const response = await ctx.remote.commands.execute(sessionId, current.command, [])
+          if (!response.ok || response.value === undefined) return { status: 'uncertain' }
+          const result = response.value.result
+          return {
+            status: result.kind === 'success' ? 'applied' : 'refused',
+            ...result.text === undefined ? {} : { message: result.text },
+          }
+        } catch {
+          return { status: 'uncertain' }
+        }
+      },
+    }
+  }
+
   ctx.slots.inject('conversation.input.overlay', () => ctx.slots.register({
     name: 'conversation.input.overlay',
     id: 'activity-coordination',
@@ -92,6 +122,7 @@ export function apply(ctx: ClientContext): void {
       const surface = surfaceFor(sessionId)
       return {
         hooks: { coordination: surface.state },
+        configuration: configurationFor(sessionId),
         dismiss: () => { surface.dismiss() },
         selectActivity: (activityId) => { surface.selectActivity(activityId) },
         toggleTarget: (key, selected) => { surface.toggleTarget(key, selected) },

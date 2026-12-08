@@ -2,6 +2,17 @@
 
 /** English fallback copy for the responsibility flow until a locale supplies its translation. */
 const responsibilityFallback = {
+  'configuration.heading': 'Set up coordination',
+  'configuration.description': 'Ask the coordinator to prepare a configuration for your named repositories, then review it here.',
+  'configuration.review': 'Review prepared setup',
+  'configuration.unavailable': 'No complete recent native configuration proposal is available in this conversation. Ask the coordinator to prepare one.',
+  'configuration.source': 'Native preparation result · event {event}',
+  'configuration.confirmation': 'Review the full Activity, project paths and exact Session list below. Applying creates or links only this configuration; it does not send work or grant permissions.',
+  'configuration.apply': 'Apply this exact configuration',
+  'configuration.applying': 'Applying configuration…',
+  'configuration.applied': 'Configuration applied. Reopen coordination to see the refreshed Activity scope.',
+  'configuration.refused': 'The configuration was not confirmed as applied. Inspect the command result, if present, and prepare a fresh proposal if needed.',
+  'configuration.uncertain': 'The result is uncertain. Inspect the saved command and Activity state before trying again.',
   'responsibility.action': 'Propose responsibility',
   'responsibility.action.prefilled': 'Review proposed responsibility',
   'responsibility.action.rejected': 'Proposal could not be read — open manually',

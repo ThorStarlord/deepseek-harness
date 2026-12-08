@@ -85,7 +85,8 @@ describe('Activity coordination plugin entrypoints', () => {
       dispatchConfirmed: vi.fn(),
       reconcileResponsibility: vi.fn(),
     }
-    new TestRemote(ctx, { homeActivityCoordination: activityRemote })
+    const commandExecute = vi.fn(async () => ({ ok: true as const, value: { result: { kind: 'success' as const, text: 'Applied.' } } }))
+    new TestRemote(ctx, { homeActivityCoordination: activityRemote, commands: { execute: commandExecute } })
     ctx.provide('locale', new LocaleRuntime(ctx))
     ctx.provide('workspaces', { list: { getSnapshot: () => ({ phase: 'ready', state: 'ready', items: [workspace] }) } } as never)
     const entries = new Map<SessionId, object>()
@@ -188,6 +189,25 @@ describe('Activity coordination plugin entrypoints', () => {
     expect(headerDialog.hooks.coordination.getSnapshot().mode).toBe('context')
     expect(activityRemote.discover).not.toHaveBeenCalled()
     expect(activityRemote.dispatchConfirmed).not.toHaveBeenCalled()
+    expect(headerDialog.configuration.read()).toBeUndefined()
+    const commandLine = '/activity config apply ' + JSON.stringify({
+      recordType: 'activity-configuration-proposal', schemaVersion: 1, planDigest: 'sha256:' + 'a'.repeat(64),
+      intent: { activityName: 'Projects', objective: 'Coordinate projects' },
+      resolved: { activityName: 'Projects', objective: 'Coordinate projects', coordinatorSessionId: 'root-entry', projects: [] },
+    })
+    entries.set(session('root-entry'), { eventSource: { getSnapshot: () => ({ entries: [
+      { type: 'event', event: { type: 'tool/call', seq: 1, data: { callId: 'config-call', name: 'configure_activity_coordination' } } },
+      { type: 'event', event: { type: 'tool/result', seq: 2, data: { message: {
+        source: { callId: 'config-call' }, content: [{ type: 'text', text: commandLine }],
+      } } } },
+    ] }) } })
+    const prepared = headerDialog.configuration.read()
+    if (prepared === undefined) throw new Error('Expected the native configuration result')
+    expect(commandExecute).not.toHaveBeenCalled()
+    expect(await headerDialog.configuration.apply({ ...prepared, command: '/activity list' })).toEqual({ status: 'refused' })
+    expect(commandExecute).not.toHaveBeenCalled()
+    expect(await headerDialog.configuration.apply(prepared)).toEqual({ status: 'applied', message: 'Applied.' })
+    expect(commandExecute).toHaveBeenCalledExactlyOnceWith(session('root-entry'), commandLine, [])
 
     command?.ui.run({ sessionId: session('root-command') } as never)
     const commandDialog = injectedValue(dialogEntry, session('root-command'), isCoordinationInjected)
