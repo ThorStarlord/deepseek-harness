@@ -13,9 +13,10 @@ afterEach(cleanup)
 const sessionId = brandString<SessionId>('coordinator')
 const proposal = {
   recordType: 'activity-configuration-proposal', schemaVersion: 1, planDigest: 'sha256:' + 'a'.repeat(64),
-  intent: { activityName: 'Two projects', objective: 'Compare work' },
-  resolved: { activityName: 'Two projects', objective: 'Compare work', coordinatorSessionId: sessionId,
-    projects: [{ path: 'C:/Projects/One', sessionIds: ['target-session'] }] },
+  intent: { activityName: 'Two projects', objective: 'Compare work', projectPaths: ['C:/Projects/One'] },
+  resolved: { activityName: 'Two projects', objective: 'Compare work', activityId: null, coordinatorSessionId: sessionId,
+    coordinatorWorkspaceId: 'coordinator-workspace', coordinatorWorkspacePath: 'C:/Coordination',
+    projects: [{ title: 'One', path: 'C:/Projects/One', workspaceId: 'workspace-one', sessionIds: ['target-session'] }] },
 }
 const line = '/activity config apply ' + JSON.stringify(proposal)
 const t = makeTranslate(en, commonEn)
@@ -49,10 +50,13 @@ it('reviews without executing and applies once only after the explicit action', 
   fireEvent.click(ui.getByRole('button', { name: en['configuration.review'] }))
   expect(ui.getByText('Two projects')).toBeTruthy()
   expect(ui.getByText('Compare work')).toBeTruthy()
-  expect(ui.getByText(/target-session/)).toBeTruthy()
+  expect(ui.getByText('target-session', { exact: true })).toBeTruthy()
   expect(apply).not.toHaveBeenCalled()
   fireEvent.click(ui.getByRole('button', { name: en['configuration.apply'] }))
   await waitFor(() => expect(ui.getByText(en['configuration.applied'])).toBeTruthy())
   expect(apply).toHaveBeenCalledExactlyOnceWith(review)
   expect((ui.getByRole('button', { name: en['configuration.apply'] }) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.click(ui.getByRole('button', { name: en['configuration.review'] }))
+  expect((ui.getByRole('button', { name: en['configuration.apply'] }) as HTMLButtonElement).disabled).toBe(true)
+  expect(apply).toHaveBeenCalledTimes(1)
 })

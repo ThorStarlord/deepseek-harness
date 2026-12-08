@@ -1982,6 +1982,32 @@ describe('Activity coordination discovery', () => {
     expect(harness.remote.reconcileResponsibility).not.toHaveBeenCalled()
   })
 
+  it('recovers linked scope in a fresh surface from the previously selected evidence without prompting', async () => {
+    const report = statusReport('report-recovered-scope', sessionA, 18)
+    const message = responsibilityHistoryMessage(activity, responsibilityHistory, [report], coordinatorSessionId, 'Selected evidence.')
+    const fresh = surface({ coordinatorEvidenceMessages: () => [message] })
+    fresh.remote.responsibilities.mockResolvedValue({
+      ok: true, value: { items: [responsibilityHistory], statusReports: [report] },
+    })
+    await fresh.subject.open()
+    expect(fresh.subject.state.getSnapshot().selectedActivityId).toBe(activity.id)
+    await vi.waitFor(() => expect(fresh.subject.state.getSnapshot().statusReportShares).toEqual([
+      { responsibilityId, reportId: report.id, status: 'queued' },
+    ]))
+    expect(fresh.subject.state.getSnapshot()).toMatchObject({ selectedKeys: [], snapshots: [], targetConfirmed: false })
+    expect(fresh.remote.discover).not.toHaveBeenCalled()
+    expect(fresh.remote.dispatchConfirmed).not.toHaveBeenCalled()
+    expect(fresh.session.prompt).not.toHaveBeenCalled()
+
+    const unlinked = surface({
+      coordinatorEvidenceMessages: () => [message],
+      activities: [{ ...catalogItem, associations: { ...catalogItem.associations, sessionIds: [sessionA] } }],
+    })
+    await unlinked.subject.open()
+    expect(unlinked.subject.state.getSnapshot().selectedActivityId).toBeNull()
+    expect(unlinked.remote.responsibilities).not.toHaveBeenCalled()
+  })
+
   it('restores report sharing from the coordinator conversation after reopening the panel', async () => {
     const report = statusReport('report-restored-after-reopen', sessionA, 18)
     const message = responsibilityHistoryMessage(

@@ -352,17 +352,33 @@ export class ActivityCoordinationSurface {
       })
       if (mode === 'responsibility') {
         this.selectImportedContext(activityResult.value, workspaceSnapshot.items)
-      } else if (this.lastContextActivityId !== null) {
-        const remembered = activityResult.value.find(item => item.activity.id === this.lastContextActivityId)
-        // Re-read the visible catalog and current coordinator links before restoring the selection.
-        // This only loads authorized history, not target snapshots or a coordinator prompt.
-        if (remembered !== undefined && this.isCoordinatorLinked(remembered)) this.selectActivity(remembered.activity.id)
-        else this.lastContextActivityId = null
+      } else {
+        // The loaded Session conversation can restore scope even in a fresh Client.
+        // An earlier user-selected evidence record is navigation context, never authority.
+        const rememberedId = this.lastContextActivityId ?? this.recoverActivityId(activityResult.value)
+        if (rememberedId !== null) {
+          const remembered = activityResult.value.find(item => item.activity.id === rememberedId)
+          if (remembered !== undefined && this.isCoordinatorLinked(remembered)) this.selectActivity(remembered.activity.id)
+          else this.lastContextActivityId = null
+        }
       }
     } catch (_error: unknown) {
       if (!this.isCurrent(generation, request)) return
       this.state.set({ ...this.state.getSnapshot(), phase: 'ready', failure: 'load' })
     }
+  }
+
+  /** Recover the latest visible, linked Activity from previously selected history evidence.
+   * Revalidation and history loading remain the existing authenticated read path.
+   */
+  private recoverActivityId(activities: readonly ActivityCoordinationCatalogItem[]): ActivityId | null {
+    const messages = [...this.options.coordinatorEvidenceMessages()].reverse()
+    for (const message of messages) {
+      const matches = activities.filter(item => this.isCoordinatorLinked(item)
+        && parseSelectedHistoryEvidence([message], this.options.coordinatorSessionId, item.activity.id).length > 0)
+      if (matches.length === 1) return matches[0]?.activity.id ?? null
+    }
+    return null
   }
 
   /** Select the Activity a model proposal names and show its target as a suggestion only. */

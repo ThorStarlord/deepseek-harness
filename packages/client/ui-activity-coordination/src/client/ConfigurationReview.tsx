@@ -20,8 +20,11 @@ export function ConfigurationReview({ actions, busy, t }: {
   const inspect = () => {
     if (inFlight.current) return
     setSearched(true)
+    const current = actions.read()
+    // Re-inspecting the identical preparation is not permission to retry a settled or uncertain command.
+    if (current?.eventSeq === review?.eventSeq && current?.command === review?.command) return
     setResult(undefined)
-    setReview(actions.read())
+    setReview(current)
   }
   const apply = async () => {
     if (review === undefined || inFlight.current || result !== undefined || busy) return
@@ -48,7 +51,34 @@ export function ConfigurationReview({ actions, busy, t }: {
           <p>{review.objective}</p>
           <p>{t('configuration.source', { event: String(review.eventSeq) })}</p>
           <p>{t('configuration.confirmation')}</p>
-          <ScrollableEvidence className={css.messageText}>{review.review}</ScrollableEvidence>
+          <dl className={css.proposalDetails}>
+            <dt>{t('activity.label')}</dt>
+            <dd>{review.activityId ?? t('configuration.create')}</dd>
+            <dt>{t('configuration.coordinator')}</dt>
+            <dd>{review.coordinatorWorkspacePath}
+              <span className={css.sessionId}>{' · '}{review.coordinatorWorkspaceId}{' · '}{review.coordinatorSessionId}</span>
+            </dd>
+          </dl>
+          <section aria-label={t('configuration.projects')}>
+            <h4>{t('configuration.projects')}</h4>
+            <ol className={css.facts}>
+              {review.projects.map(project => (
+                <li key={project.path} className={css.fact}>
+                  <strong>{project.title}</strong>
+                  <p>{project.path}</p>
+                  <p>{project.workspaceId ?? t('configuration.create')}</p>
+                  <p>{t('configuration.sessions')}</p>
+                  {project.sessionIds.length === 0 ? <p>{t('configuration.noSessions')}</p> : (
+                    <ul>{project.sessionIds.map(id => <li className={css.sessionId} key={id}>{id}</li>)}</ul>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </section>
+          <details>
+            <summary>{t('configuration.exact')}</summary>
+            <ScrollableEvidence className={css.messageText}>{review.review}</ScrollableEvidence>
+          </details>
           <Button variant="primary" disabled={busy || applying || result !== undefined} onClick={() => { void apply() }}>
             {applying ? t('configuration.applying') : t('configuration.apply')}
           </Button>

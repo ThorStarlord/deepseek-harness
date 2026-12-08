@@ -192,8 +192,10 @@ describe('Activity coordination plugin entrypoints', () => {
     expect(headerDialog.configuration.read()).toBeUndefined()
     const commandLine = '/activity config apply ' + JSON.stringify({
       recordType: 'activity-configuration-proposal', schemaVersion: 1, planDigest: 'sha256:' + 'a'.repeat(64),
-      intent: { activityName: 'Projects', objective: 'Coordinate projects' },
-      resolved: { activityName: 'Projects', objective: 'Coordinate projects', coordinatorSessionId: 'root-entry', projects: [] },
+      intent: { activityName: 'Projects', objective: 'Coordinate projects', projectPaths: ['C:/Projects/One'] },
+      resolved: { activityName: 'Projects', objective: 'Coordinate projects', activityId: null, coordinatorSessionId: 'root-entry',
+        coordinatorWorkspaceId: 'coordinator-workspace', coordinatorWorkspacePath: 'C:/Coordination',
+        projects: [{ title: 'One', path: 'C:/Projects/One', workspaceId: 'workspace-one', sessionIds: ['target-session'] }] },
     })
     entries.set(session('root-entry'), { eventSource: { getSnapshot: () => ({ entries: [
       { type: 'event', event: { type: 'tool/call', seq: 1, data: { callId: 'config-call', name: 'configure_activity_coordination' } } },

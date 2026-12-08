@@ -12,7 +12,19 @@ export interface PreparedConfigurationReview {
   readonly command: string
   readonly activityName: string
   readonly objective: string
+  readonly activityId: string | null
+  readonly coordinatorWorkspacePath: string
+  readonly coordinatorWorkspaceId: string
+  readonly coordinatorSessionId: string
+  readonly projects: readonly ConfigurationProject[]
   readonly review: string
+}
+
+interface ConfigurationProject {
+  readonly title: string
+  readonly path: string
+  readonly workspaceId: string | null
+  readonly sessionIds: readonly string[]
 }
 
 export type ConfigurationApplyResult = {
@@ -74,18 +86,43 @@ export function parsePreparedConfiguration(text: string, sessionId: SessionId, e
     || !/^sha256:[0-9a-f]{64}$/u.test(value.planDigest)
     || !record(value.resolved) || !record(value.intent)) return undefined
   const resolved = value.resolved
+  const intent = value.intent
   if (resolved.coordinatorSessionId !== sessionId
-    || typeof resolved.activityName !== 'string' || typeof resolved.objective !== 'string'
-    || resolved.activityName !== value.intent.activityName || resolved.objective !== value.intent.objective
-    || !Array.isArray(resolved.projects)) return undefined
-  // The human sees the whole parsed proposal, including every stored Session and the digest.
+    || !nonempty(resolved.activityName) || !nonempty(resolved.objective)
+    || resolved.activityName !== intent.activityName || resolved.objective !== intent.objective
+    || !nullableIdentity(resolved.activityId)
+    || !nonempty(resolved.coordinatorWorkspacePath) || !nonempty(resolved.coordinatorWorkspaceId)
+    || !Array.isArray(resolved.projects) || resolved.projects.length === 0 || resolved.projects.length > 8
+    || !Array.isArray(intent.projectPaths) || intent.projectPaths.length !== resolved.projects.length) return undefined
+  const projects: ConfigurationProject[] = []
+  for (const [index, project] of (resolved.projects as unknown[]).entries()) {
+    if (!record(project) || !nonempty(project.title) || !nonempty(project.path)
+      || project.path !== intent.projectPaths[index] || !nullableIdentity(project.workspaceId)
+      || !Array.isArray(project.sessionIds) || project.sessionIds.length > 64
+      || !project.sessionIds.every(nonempty)) return undefined
+    projects.push({ title: project.title, path: project.path, workspaceId: project.workspaceId, sessionIds: project.sessionIds })
+  }
+  // Show readable material facts plus the complete exact payload for inspection.
   // Preserve the original command bytes for the authenticated Host to validate independently.
   return {
     eventSeq, command,
     activityName: resolved.activityName,
     objective: resolved.objective,
+    activityId: resolved.activityId,
+    coordinatorWorkspacePath: resolved.coordinatorWorkspacePath,
+    coordinatorWorkspaceId: resolved.coordinatorWorkspaceId,
+    coordinatorSessionId: sessionId,
+    projects,
     review: JSON.stringify(value, null, 2),
   }
+}
+
+function nonempty(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function nullableIdentity(value: unknown): value is string | null {
+  return value === null || nonempty(value)
 }
 
 function record(value: unknown): value is Record<string, unknown> {
