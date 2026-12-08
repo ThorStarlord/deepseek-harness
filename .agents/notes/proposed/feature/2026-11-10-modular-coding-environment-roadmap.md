@@ -16,6 +16,14 @@ Keep DSH as the common execution foundation and selectively adapt capabilities t
 
 For each next responsibility, identify one bounded outcome, confirm the relevant DSH substrate and source evidence, name authority and integration dependencies, and set observable acceptance criteria before implementation. Revisit the ordering when a real dependency, user need, or verified reuse opportunity changes the construction choice.
 
+### Utilization-driven product development
+
+Distinguish changes to product capabilities, beneficiary experience, verification, qualification, intellectual resources and actual agent competency. Each can be valuable; advancement in one does not establish advancement in another. Deterministic scenarios establish bounded mechanism behavior and regression evidence, not live agent judgment. PR #80's review-to-correction browser scenario is useful verification of existing mechanisms, not by itself new production behavior or general supervisory competence.
+
+At consequential transitions, compare the next verification increment with genuine bounded utilization, capability construction, interaction improvement and other enabling work. Identify the intended developmental object, the object actually changed and the relationship between them. A locally successful sequence can displace the governing objective even when every increment is useful. Preserve valid enabling increments; do not make their completion an automatic priority over the beneficiary's next worthwhile accomplishment.
+
+When sufficiently safe and authorized, undertake genuine development through the assembled product using an authorized live provider, ordinary permissions and isolated work where appropriate. Observe actual accomplishments, intellectual contributions, owner administrative burden and limitations. Let these observations generate consequential improvements and, where practicable, resume the original work through the improved product. Retain deterministic verification as supporting evidence. Do not manufacture defects, require a live-provider trial for every change, or bypass necessary verification, qualification and protected authority. This is a proposed developmental orientation, not an additional gate or an assertion that live supervision has been established.
+
 ### Product direction and capability status
 
 The owner-selected direction is a modular coding environment that can combine multiple model and agent runtimes with work across repositories in a coherent development workflow. Users should be able to compose reusable Skills, specialized agents, commands, and configurable hooks; resume bounded work across sessions; and use adaptive delegation, context management, memory, learning, observability, verification, permissions, and evidence attribution. Advanced Sensemaking and durable mission coordination remain optional capabilities.
