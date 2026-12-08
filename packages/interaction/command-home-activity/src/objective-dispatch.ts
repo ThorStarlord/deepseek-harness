@@ -456,7 +456,10 @@ export function objectiveReport(events: readonly SessionEvent[], requestId: stri
   const turn = start.data.turn
   const end = events.find(event => event.type === 'turn/end' && event.seq > input.seq && event.data.turn === turn)
   if (end?.type !== 'turn/end' || end.data.reason.kind !== 'completed') return undefined
-  if (events.some(event => event.type === 'user/message' && event.seq > startSeq && event.seq < end.seq && event.seq !== input.seq)) return undefined
+  // A second human-origin input during the turn makes the result unattributable. Harness
+  // context snapshots (runtime and time context) arrive as user/message events too and do not.
+  if (events.some(event => event.type === 'user/message' && event.seq > startSeq && event.seq < end.seq
+    && event.seq !== input.seq && event.data.source.kind === 'user')) return undefined
   const assistant = events.findLast(event => event.type === 'assistant/message' && event.data.turn === turn
     && event.data.message.source.kind === 'model' && event.seq > input.seq && event.seq < end.seq
     && event.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0))

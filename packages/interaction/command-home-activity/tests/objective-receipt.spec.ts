@@ -47,6 +47,24 @@ it('reports only an exact completed request, never older or later unrelated outp
 })
 
 
+it('keeps the report when the turn carries harness context snapshots', () => {
+  const events = [
+    event('turn/start', 1, { turn: 1 }),
+    event('user/message', 2, { source: { kind: 'user', rpcId: requestId } }),
+    event('user/message', 3, { source: { kind: 'runtime-context', form: 'snapshot', sections: [] } }),
+    event('user/message', 4, { source: { kind: 'time-context', form: 'snapshot', sections: [] } }),
+    event('assistant/message', 5, { turn: 1, message: { source: { kind: 'model' }, content: [{ type: 'text', text: 'Contextual result' }] } }),
+    event('turn/end', 6, { turn: 1, reason: { kind: 'completed' } }),
+  ]
+  expect(objectiveReport(events, requestId)).toContain('Contextual result')
+  expect(objectiveReport([
+    events[0]!, events[1]!, events[2]!,
+    event('user/message', 4, { source: { kind: 'user', rpcId: 'later-human-input' } }),
+    ...events.slice(4).map(item => ({ ...item, seq: item.seq + 1 }) as SessionEvent),
+  ], requestId)).toBeUndefined()
+})
+
+
 it('never chooses a first root Session from an ambiguous Workspace and excludes child, foreign and coordinator Sessions', async () => {
   const path = 'C:/Projects/Consumer'
   const target = SessionId('target')
