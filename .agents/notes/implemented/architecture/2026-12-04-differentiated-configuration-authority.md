@@ -36,6 +36,8 @@ Apply re-resolves the intent from live state, compares the stable projection wit
 
 Configuration now works under every preset, including `never`, and no execution denial is weakened: an `approval: never` session still rejects every tool ask that requires approval.
 
+The direct objective route applies the same distinction to its own failure. `pursue_activity_objective` reports an approval-policy denial as a policy denial and names the supported alternatives, because dispatch genuinely needs an owner authorization that a `never` session cannot give. Configuration needs no such authorization; dispatch does.
+
 The owner must copy the exact proposal line into the command. That copy is the authorization act, and the digest is what makes "reviewed equals applied" mechanically checkable rather than a promise.
 
 A proposal is conversation state, not durable state. Re-preparing is cheap and always re-reads live state, and a stale proposal fails closed with the specific difference that changed.

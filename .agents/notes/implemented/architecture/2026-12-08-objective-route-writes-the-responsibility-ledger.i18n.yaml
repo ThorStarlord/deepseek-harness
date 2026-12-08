@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for 2026-12-08-objective-route-writes-the-responsibility-ledger.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-08-objective-route-writes-the-responsibility-ledger.md
+/agent-note-make-the-objective-route-write-the-responsibility-ledger:
+  en: 7ea5d02a0e40a6eb
+  zh: 8722b15dde134821
+/agent-note-make-the-objective-route-write-the-responsibility-ledger/problem:
+  en: a9236195e97e7c21
+  zh: 89fe452094ed677b
+/agent-note-make-the-objective-route-write-the-responsibility-ledger/decision:
+  en: d77874d21db770e5
+  zh: b4f7c35fe1bbe9fe
+/agent-note-make-the-objective-route-write-the-responsibility-ledger/what-the-receipt-still-owns:
+  en: 7e244305bdb1388b
+  zh: f153cbfc0d8aa8c9
+/agent-note-make-the-objective-route-write-the-responsibility-ledger/alternatives-considered:
+  en: 37727655c1a7f296
+  zh: 5ec9a80fabcfe9af
+/agent-note-make-the-objective-route-write-the-responsibility-ledger/consequences:
+  en: 765e1fb8d0bdaed0
+  zh: 3fe33d5ac6a1630d

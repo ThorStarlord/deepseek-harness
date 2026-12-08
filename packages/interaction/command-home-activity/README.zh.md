@@ -36,9 +36,11 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 
 `configure_activity_coordination` 准备只读、与摘要绑定的提案。所有者可在协调面板中评审并应用提案，或使用确切的 `/activity config apply` 命令。应用时重新解析已保存的目标、此前评审的标识、Workspace 路径与 Session 成员关系；名称或路径存在歧义以及已评审的实质事实发生变化时均会拒绝。对于提案原本要创建的资源，幂等重试仍可采用已创建的资源。结果区分新记录的关联和已有的关联。配置不会派发工作或改变原生权限。
 
-常规有界责任流程采用确切且经过身份验证的提案确认、带来源归属的报告历史以及明确评审。既有 `pursue_activity_objective` 路径仍是独立的所有者批准或所有者配置的可信模式路径，其任务意图为只读。它拒绝有歧义的根 Session 目标，在关联和提示前重新验证已评审计划，并返回已确认接纳的标识，而不声称任务已完成。既有可信模式选择不变。`collect_activity_objective_results` 只接受当前协调者最新配对原生接纳回执中的目标，重新验证当前关联及确切根 Session 标识，并返回可归属于匹配请求和单个已完成回合的有界输出。无关或合并输入、不完整的有界事件窗口、缺失回执及未完成回合都不能证明结果。
+常规有界责任流程采用确切且经过身份验证的提案确认、带来源归属的报告历史以及明确评审。既有 `pursue_activity_objective` 路径是在同一账本之上的目标级便捷入口。`list_coordination_workspaces` 回答新对话无法自行得知的冷启动问题：本机注册了哪些 Workspace、其绝对根路径，以及各自已有多少个根 Session。它只读，不输出任何 Session 标识，不读取 Session 内容，选择仍由所有者作出。
 
-直接目标路径不等同于经过身份验证的责任账本：回执在接纳后记录，回执前的崩溃或中断可能留下状态不确定的工作。不得重复不确定的派发、从报告推断用户接受，或将直接路径视为已通过重启资格认定。常规 Superagent 完成流程应使用责任历史和明确的所有者评审。
+`pursue_activity_objective` 为每个项目接收一项明确责任：绝对根路径、该目标自己的任务、预期结果与范围。它把确切责任、Activity、协调者及配置增量作为一个批准请求呈现，随后关联缺失的关联记录，为每个目标记录一条持久的提议、所有者授权、派发尝试与派发结算事实，并向每个目标投递一条提示。不同目标可承担不同工作。目标繁忙时会被拒绝；未确认接纳的提示会被结算，而不会留下歧义。`collect_activity_objective_results` 只接受当前协调者最新配对原生接纳回执中的目标，重新验证当前关联及确切根 Session 标识，把观察到的目标状态与任何可归属报告记录为持久责任事实，并返回可归属于匹配请求和单个已完成回合的有界输出。每个回合携带的运行时与时间上下文快照不会使该回合失去归属，而同一回合中的第二次人类来源输入会。无关输入、不完整的有界事件窗口、缺失回执及未完成回合都不能证明结果。
+
+直接目标路径写入与经过身份验证的面板路径相同的追加式责任事实，因此责任管理器会显示它派发的目标。但它仍不等同于该路径：所有者授权来自一次性批准或所有者选定的可信部署模式，而非由客户端读取的主体；事实格式不区分这两种授权机制；接纳回执在接纳之后才写入。在已记录的派发尝试与其结算之间发生进程停止时，会留下持久的“不确定”记录；不得重复该派发、从报告推断接受，也不得把任一路径视为对已运行工作的重启资格认定。当 Session 的批准策略拒绝提示时（默认的 `danger-full-access` 预设即会选择该策略），目标路径无法获得其一次性批准；Full Access 是文件系统与执行设置，不是协调权限。拒绝信息会说明该原因以及受支持的替代方式。
 
 ### 最小配置
 
@@ -102,6 +104,8 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 | [`src/index.ts`](src/index.ts) | 命令注册、输入校验与用户可见结果 |
 | [`src/responsibility-status.ts`](src/responsibility-status.ts) | 仅供目标 Session 使用并绑定实时 Session 与日志调用事件的状态工具 |
 | [`src/coordination-targets.ts`](src/coordination-targets.ts) | 供协调已保存 Activity 的 Session 使用的只读目标清单 |
+| [`src/coordination-workspaces.ts`](src/coordination-workspaces.ts) | 供任意实时根 Session 使用的只读 Workspace 清单 |
+| [`src/objective-dispatch.ts`](src/objective-dispatch.ts) | 目标级责任、所有者授权、持久派发事实与带归属的结果收集 |
 | [`src/delegation-command.ts`](src/delegation-command.ts) | 委派解析、生命周期与用户可见结果 |
 | [`src/next-actions.ts`](src/next-actions.ts) | 根据已保存结果和已注册提供方路由生成只读恢复提示 |
 | [`src/continuation-command.ts`](src/continuation-command.ts) | 解析明确的继续请求并复用现有提供方路径 |

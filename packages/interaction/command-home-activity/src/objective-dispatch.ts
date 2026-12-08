@@ -1,11 +1,16 @@
 /**
  * Objective-level authorization for a bounded Superagent task.
  *
- * The owner states an objective; this tool resolves the configuration delta and the durable
- * target Sessions and requires the existing one-shot approval or the separately
- * owner-configured trusted deployment mode. This path is distinct from the
- * authenticated responsibility ledger; an admission receipt is not owner acceptance.
- * It never fabricates a responsibility confirmation or a principal.
+ * The owner states an objective naming one bounded responsibility per project. This tool
+ * resolves the exact configuration delta and the durable target Sessions, renders those exact
+ * responsibilities for one approval, and then writes the same append-only responsibility facts
+ * the authenticated coordination route writes: proposal, owner authorization, dispatch attempt and
+ * dispatch settlement. A crash before settlement therefore leaves a durable uncertain dispatch
+ * instead of a silent gap.
+ *
+ * This path is not the authenticated Client route: the owner authorization is derived from the
+ * one-shot approval or the owner-selected trusted deployment mode rather than a Client-read
+ * principal. Neither an admission receipt nor a durable responsibility fact is owner acceptance.
  * @module @deepseek-ai/dsh-command-home-activity/objective-dispatch
  */
 
@@ -15,11 +20,13 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ActivityId, type Activity } from '@deepseek-ai/dsh-home-activity'
+import { activityResponsibilityRequestId } from '@deepseek-ai/dsh-home-activity/responsibilities'
+import type { ActivityResponsibilityId } from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { PromptContentPart, SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
-import type {} from '@deepseek-ai/dsh-user-approval'
+import type { PromptContentPart, SessionRequestId, SessionState } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { z } from 'zod'
 
 const PURSUE = 'pursue_activity_objective'
@@ -27,14 +34,42 @@ const COLLECT = 'collect_activity_objective_results'
 const MAX_TARGETS = 4
 const MAX_RESULT_CHARS = 6_000
 const MAX_REPORT_EVENTS = 4_096
+const MAX_LEDGER_SUMMARY = 4_000
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
+
+/** Review bounds tighter than the durable proposal schema, so one approval stays reviewable. */
+const REVIEW_LIMITS = {
+  task: 1_200,
+  expectedOutcome: 600,
+  scopeItems: 8,
+  scopeStatement: 300,
+} as const
 
 const OUTPUT = {
   schema: { type: 'string' as const },
   render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
 }
 
-interface Target {
+/** One project's exact bounded responsibility, before the target Session is resolved. */
+interface ResponsibilityDraft {
+  readonly path: string
+  readonly task: string
+  readonly expectedOutcome: string
+  readonly inScope: readonly string[]
+  readonly outOfScope: readonly string[]
+  readonly prerequisites: readonly string[]
+  readonly conflictingWork: readonly string[]
+}
+
+/** One resolved target Session with the responsibility authorized for it. */
+interface Target extends ResponsibilityDraft {
+  readonly title: string
+  readonly workspaceId: string
+  readonly sessionId: string
+}
+
+/** Resolved target Session identified by Workspace path, before its responsibility is attached. */
+interface ResolvedTarget {
   readonly title: string
   readonly path: string
   readonly workspaceId: string
@@ -50,6 +85,7 @@ const receiptSchema = z.object({
     path: z.string().min(1).max(1_024),
     workspaceId: z.string().min(1).max(128),
     sessionId: z.string().min(1).max(256),
+    responsibilityId: z.string().uuid(),
     requestId: z.string().uuid(),
     afterSeq: z.number().int().min(-1),
   })).min(1).max(MAX_TARGETS),
@@ -58,18 +94,34 @@ type ObjectiveReceipt = z.infer<typeof receiptSchema>
 type AcceptedTarget = ObjectiveReceipt['targets'][number]
 
 /** Register the objective dispatch and collection tools.
- * @param ctx - Application context with Activity, Workspace, Agent, approval, and Session services.
+ * @param ctx - Application context with Activity, association, responsibility, approval, and Session services.
  * @returns The disposer removing both registrations.
  */
 export function registerActivityObjectiveTools(ctx: Context): () => void {
   const pursue = ctx.tools.register(defineTool({
     name: PURSUE,
-    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta and the durable target root Sessions, presents the complete plan as ONE approval request, and only if the owner allows it applies the missing Activity associations and delivers one task prompt per target. It never fabricates a confirmation, never changes permissions, and never invents a target. Use it instead of asking the human to run configuration or linking commands.',
+    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta and the durable target root Sessions, presents one exact responsibility per project as ONE approval request, and only if the owner allows it links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. It never invents a target or grants authority beyond the reviewed responsibilities.',
     parameters: {
       activityName: { type: 'string', required: true, description: 'Exact saved Activity name that frames the objective.' },
       objective: { type: 'string', required: true, description: 'One-line objective, echoed in the approval review.' },
-      projectPaths: { type: 'array', required: true, description: 'Absolute project Workspace roots, at most four.' },
-      task: { type: 'string', required: true, description: 'The exact bounded task each target Session receives. Must be read-only in intent.' },
+      targets: {
+        type: 'array',
+        required: true,
+        description: 'One exact bounded responsibility per project Workspace root, at most four. Each entry names the absolute root and that target\'s own task and scope; different targets may carry different work.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            path: { type: 'string', required: true, description: 'Absolute project Workspace root that already contains exactly one stored root Session.' },
+            task: { type: 'string', required: true, description: `Single-line task for this target, at most ${REVIEW_LIMITS.task} characters.` },
+            expectedOutcome: { type: 'string', required: true, description: `Single-line outcome that would complete the task, at most ${REVIEW_LIMITS.expectedOutcome} characters.` },
+            inScope: { type: 'array', required: true, description: `At least one single-line in-scope statement, at most ${REVIEW_LIMITS.scopeItems}.` },
+            outOfScope: { type: 'array', description: `Optional single-line out-of-scope statements, at most ${REVIEW_LIMITS.scopeItems}.` },
+            prerequisites: { type: 'array', description: `Optional single-line prerequisites, at most ${REVIEW_LIMITS.scopeItems}.` },
+            conflictingWork: { type: 'array', description: `Optional single-line known conflicting or overlapping work, at most ${REVIEW_LIMITS.scopeItems}.` },
+          },
+        },
+      },
     },
     output: OUTPUT,
     async execute(args, exec) {
@@ -77,10 +129,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       exec.signal.throwIfAborted()
       const activity = requireActivity(ctx, args.activityName)
       const coordinator = requireCoordinatorWorkspace(ctx, agent)
-      const paths = stringList(args.projectPaths)
-      const targets = await resolveTargets(ctx, paths, agent.session.id)
+      const drafts = responsibilityDrafts(args.targets)
+      const targets = await attachAll(ctx, drafts, agent.session.id)
       const delta = configurationDelta(ctx, activity, coordinator.id, agent.session.id, targets)
-      const review = renderReview(args.objective, activity, coordinator.path, targets, delta, args.task)
+      const review = renderReview(args.objective, activity, coordinator.path, targets, delta)
       const reviewedFacts = JSON.stringify([activity, coordinator, targets, delta])
 
       // Trusted autonomy is an owner-selected deployment mode, never something the model can
@@ -94,9 +146,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           reason: review,
           signal: exec.signal,
         })
-        if (outcome !== 'allowed-once') {
-          return `${review}\n\nNot authorized (${outcome}). Nothing was linked and no Session was prompted.`
-        }
+        if (outcome !== 'allowed-once') return notAuthorized(review, outcome, ctx.approval.effectivePolicy(agent.session))
         authorization = 'owner-approval'
       }
 
@@ -106,36 +156,45 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       exec.signal.throwIfAborted()
       const currentActivity = requireActivity(ctx, args.activityName)
       const currentCoordinator = requireCoordinatorWorkspace(ctx, agent)
-      const currentTargets = await resolveTargets(ctx, paths, agent.session.id)
+      const currentTargets = await attachAll(ctx, drafts, agent.session.id)
       const currentDelta = configurationDelta(ctx, currentActivity, currentCoordinator.id, agent.session.id, currentTargets)
       if (reviewedFacts !== JSON.stringify([currentActivity, currentCoordinator, currentTargets, currentDelta])) {
-        return 'Nothing was linked or prompted: the reviewed Activity, target or configuration changed. Prepare a fresh objective.'
+        return 'Nothing was linked, recorded or prompted: the reviewed Activity, target or configuration changed. Prepare a fresh objective.'
       }
 
       const applied = await applyDelta(ctx, currentActivity, currentCoordinator.id, agent.session.id, currentTargets)
       const dispatched: AcceptedTarget[] = []
+      const recorded: string[] = []
       let interruption: string | undefined
       for (const target of currentTargets) {
-        try {
-          exec.signal.throwIfAborted()
-          validateReceiptTarget(ctx, currentActivity, currentCoordinator.id, agent.session.id, target)
-          const sessionId = SessionId(target.sessionId)
-          const state = await ctx.sessionController.state({ sessionId }, exec.signal)
-          if (state.running || (state.queue?.length ?? 0) > 0 || state.pendingInput.length > 0) {
-            interruption = `Target ${target.title} is busy; remaining prompts were not sent.`
-            break
-          }
-          const requestId = randomUUID() as SessionRequestId
-          const result = await ctx.sessionController.prompt({
-            requestId, sessionId, mode: 'queue',
-            content: [promptPart(renderTask(currentActivity, args.objective, args.task, target))],
-          }, exec.signal)
-          if (result.accepted !== true) throw new Error('Prompt admission not established')
-          dispatched.push({ ...target, requestId, afterSeq: state.cursor })
-        } catch {
-          interruption = `Delivery to ${target.title} is uncertain; inspect its Session before retrying. Remaining prompts were not sent.`
+        exec.signal.throwIfAborted()
+        const sessionId = SessionId(target.sessionId)
+        validateReceiptTarget(ctx, currentActivity, currentCoordinator.id, agent.session.id, target)
+        const state = await ctx.sessionController.state({ sessionId }, exec.signal)
+        if (state.running || (state.queue?.length ?? 0) > 0 || state.pendingInput.length > 0) {
+          interruption = `Target ${target.title} is busy; no responsibility was recorded for it and remaining prompts were not sent.`
           break
         }
+        const delivery = await deliver(ctx, currentActivity, agent, target, exec.signal)
+        if (delivery.kind === 'admission-unavailable') {
+          interruption = `No responsibility was recorded for ${target.title}: ${delivery.reason}. Remaining prompts were not sent.`
+          break
+        }
+        recorded.push(`${target.title} — responsibility ${delivery.responsibilityId}`)
+        if (delivery.kind === 'not-admitted') {
+          interruption = `Prompt admission was not established for ${target.title}; the responsibility records the rejection and remaining prompts were not sent.`
+          break
+        }
+        if (delivery.kind === 'uncertain') {
+          interruption = `Delivery to ${target.title} is uncertain; its responsibility records the attempt with an uncertain settlement. Inspect the exact target Session before retrying, and do not repeat the dispatch.`
+          break
+        }
+        dispatched.push({
+          ...target,
+          responsibilityId: delivery.responsibilityId,
+          requestId: delivery.requestId,
+          afterSeq: state.cursor,
+        })
       }
       const receipt: ObjectiveReceipt = {
         activityId: String(currentActivity.id),
@@ -147,11 +206,16 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         `Objective authorization (${authorization}): ${currentActivity.name}`,
         `Objective: ${args.objective}`,
         applied.length === 0 ? 'Configuration: already complete; nothing new was linked.' : `Configuration applied: ${applied.join('; ')}.`,
+        ...(recorded.length === 0 ? [] : ['Durable responsibilities recorded:', ...recorded.map(item => `- ${item}`)]),
+        // The interruption precedes the receipt because the receipt must stay the last line, which
+        // is what makes it recoverable through the same result whether or not every target admitted.
+        ...(interruption === undefined ? [] : [interruption]),
         'Prompt admission confirmed for:',
         ...dispatched.map(target => `- ${target.title} — ${target.sessionId}`),
-        ...(interruption === undefined ? [] : [interruption]),
         ...(dispatched.length === 0 ? ['No confirmed target admission.'] : [
-          'Collect the attributed results using exactly the confirmed Session ids above.',
+          interruption === undefined
+            ? 'Collect the attributed results using exactly the confirmed Session ids above.'
+            : 'Collect the admitted results using exactly the confirmed Session ids above; the interruption above is not part of the receipt.',
           RECEIPT_PREFIX + JSON.stringify(receipt),
         ]),
       ].join('\n')
@@ -160,7 +224,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 
   const collect = ctx.tools.register(defineTool({
     name: COLLECT,
-    description: 'Recover bounded assistant results attributable to the latest native objective dispatch receipt in this coordinating Session. Only its confirmed target Session ids are allowed. Results are self-reports, not independent verification. A missing, incomplete or ambiguous turn is reported as unavailable rather than replaced with unrelated conversation text.',
+    description: 'Recover bounded assistant results attributable to the latest native objective dispatch receipt in this coordinating Session. Only its confirmed target Session ids are allowed. It records the observed target state and any attributed report as durable responsibility facts, so the coordination panel shows them. Results are self-reports, not independent verification. A missing, incomplete or ambiguous turn is reported as unavailable rather than replaced with unrelated conversation text.',
     parameters: {
       sessionIds: { type: 'array', required: true, description: 'Exact target Session ids returned by pursue_activity_objective.' },
       timeoutMs: { type: 'number', description: 'Per-Session settle timeout in milliseconds; defaults to 120000.' },
@@ -194,9 +258,11 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         if (header?.id !== sessionId || header.origin === 'subagent' || header.cwd !== target.path) {
           throw new Error('The receipt target no longer matches its root Session.')
         }
+        const observed = await ctx.sessionController.state({ sessionId }, exec.signal)
+        const observationWarning = await recordObservation(ctx, activity.id, target, observed)
         const value = await ctx.sessionController.wait({ sessionId, timeoutMs, afterSeq: target.afterSeq, maxMessages: 1 }, exec.signal)
-        // Waiting alone is not report provenance. Recheck scope, then inspect a bounded
-        // native event slice for the exact admitted request and completed turn.
+        // Waiting alone does not show that the report belongs to the admitted request. Recheck
+        // scope, then inspect a bounded native event slice for that exact request and turn.
         validateReceiptTarget(ctx, activity, receipt.coordinatorWorkspaceId, agent.session.id, target)
         const handle = await ctx.sessionPersistence.open(sessionId, 'read', { signal: exec.signal })
         try {
@@ -204,8 +270,17 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             throw new Error('The receipt target no longer matches its root Session.')
           }
           const { events } = await handle.read(target.afterSeq + 1, MAX_REPORT_EVENTS, { signal: exec.signal })
-          const report = objectiveReport(events, target.requestId)
-          sections.push(`## ${target.title} — Session ${sessionId}\n${report ?? `No attributable completed result (${value.reason}); inspect the exact target before deciding whether more work is needed.`}`)
+          const report = objectiveReportDetail(events, target.requestId)
+          const lines = [`## ${target.title} — Session ${sessionId}`, `Observed state at collection: ${describeState(observed)}.`]
+          if (report === undefined) {
+            lines.push(`No attributable completed result (${value.reason}); inspect the exact target before deciding whether more work is needed.`)
+          } else {
+            const reportWarning = await recordReport(ctx, activity.id, target, report)
+            lines.push(formatReport(report))
+            if (reportWarning !== undefined) lines.push(reportWarning)
+          }
+          if (observationWarning !== undefined) lines.push(observationWarning)
+          sections.push(lines.join('\n'))
         } finally {
           await handle.close()
         }
@@ -215,6 +290,241 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
   return () => { pursue(); collect() }
+}
+
+/** Resolve every draft path to exactly one root Session and attach its responsibility. */
+async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], coordinatorId: SessionId): Promise<Target[]> {
+  const resolved = await resolveTargets(ctx, drafts.map(draft => draft.path), coordinatorId)
+  return resolved.map((target, index) => {
+    const draft = drafts[index]
+    if (draft === undefined) throw new Error('Every resolved target requires one responsibility.')
+    return { ...target, ...draft }
+  })
+}
+
+/** One bounded responsibility per project, validated before any target is resolved or shown.
+ * @param value - model-supplied per-project responsibility entries.
+ * @returns The drafts in the order supplied.
+ * @throws {Error} when an entry is missing, exceeds a review bound, or is not single-line.
+ */
+function responsibilityDrafts(value: readonly unknown[]): ResponsibilityDraft[] {
+  if (value.length === 0) throw new Error('Name at least one project with one bounded responsibility.')
+  if (value.length > MAX_TARGETS) throw new Error(`Name at most ${MAX_TARGETS} projects.`)
+  return value.map((entry, index) => {
+    if (typeof entry !== 'object' || entry === null) throw new Error(`Target ${index + 1} must be an object.`)
+    const record = entry as Record<string, unknown>
+    return {
+      path: singleLine(record.path, `Target ${index + 1} path`, 1_024),
+      task: singleLine(record.task, `Target ${index + 1} task`, REVIEW_LIMITS.task),
+      expectedOutcome: singleLine(record.expectedOutcome, `Target ${index + 1} expectedOutcome`, REVIEW_LIMITS.expectedOutcome),
+      inScope: scopeList(record.inScope, `Target ${index + 1} inScope`, true),
+      outOfScope: scopeList(record.outOfScope, `Target ${index + 1} outOfScope`, false),
+      prerequisites: scopeList(record.prerequisites, `Target ${index + 1} prerequisites`, false),
+      conflictingWork: scopeList(record.conflictingWork, `Target ${index + 1} conflictingWork`, false),
+    }
+  })
+}
+
+function singleLine(value: unknown, field: string, maximum: number): string {
+  if (typeof value !== 'string') throw new Error(`${field} must be a string.`)
+  const trimmed = value.trim()
+  if (trimmed === '') throw new Error(`${field} must not be empty.`)
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(trimmed)) throw new Error(`${field} must be one line without control or formatting characters; the review shows it verbatim.`)
+  if (trimmed.length > maximum) throw new Error(`${field} must not exceed ${maximum} characters; the review shows it verbatim.`)
+  return trimmed
+}
+
+function scopeList(value: unknown, field: string, required: boolean): string[] {
+  if (value === undefined || value === null) {
+    if (required) throw new Error(`${field} must name at least one statement.`)
+    return []
+  }
+  if (!Array.isArray(value)) throw new Error(`${field} must be an array of single-line statements.`)
+  const items = value.map((item, index) => singleLine(item, `${field}[${index + 1}]`, REVIEW_LIMITS.scopeStatement))
+  if (items.length === 0 && required) throw new Error(`${field} must name at least one statement.`)
+  if (items.length > REVIEW_LIMITS.scopeItems) throw new Error(`${field} must not exceed ${REVIEW_LIMITS.scopeItems} statements.`)
+  return items
+}
+
+/** What one target delivery established, after its durable facts were written. */
+type Delivery =
+  | {
+    readonly kind: 'accepted'
+    readonly responsibilityId: ActivityResponsibilityId
+    readonly requestId: string
+  }
+  | { readonly kind: 'not-admitted'; readonly responsibilityId: ActivityResponsibilityId }
+  | { readonly kind: 'uncertain'; readonly responsibilityId: ActivityResponsibilityId }
+  | { readonly kind: 'admission-unavailable'; readonly reason: string }
+
+/**
+ * Record the durable proposal and owner authorization, then attempt exactly one prompt.
+ * The attempt is settled for every reachable outcome, so an unsettled attempt means the
+ * process stopped between the two writes.
+ */
+async function deliver(
+  ctx: Context,
+  activity: Activity,
+  agent: Agent,
+  target: Target,
+  signal: AbortSignal,
+): Promise<Delivery> {
+  let responsibilityId: ActivityResponsibilityId
+  let requestId: string
+  try {
+    const recorded = await recordResponsibility(ctx, activity, agent, target)
+    responsibilityId = recorded.responsibilityId
+    requestId = recorded.requestId
+  } catch (error: unknown) {
+    return {
+      kind: 'admission-unavailable',
+      reason: `the durable responsibility could not be recorded, so no prompt was delivered (${error instanceof Error ? error.message : 'unknown error'})`,
+    }
+  }
+  let admitted: boolean
+  try {
+    const result = await ctx.sessionController.prompt({
+      requestId: requestId as SessionRequestId,
+      sessionId: SessionId(target.sessionId),
+      mode: 'queue',
+      content: [promptPart(renderTask(activity, target))],
+    }, signal)
+    admitted = result.accepted === true
+  } catch (_error: unknown) {
+    await settleQuietly(ctx, activity.id, responsibilityId, requestId, 'uncertain')
+    return { kind: 'uncertain', responsibilityId }
+  }
+  if (!admitted) {
+    await settleQuietly(ctx, activity.id, responsibilityId, requestId, 'not-admitted', 'Prompt admission was not established.')
+    return { kind: 'not-admitted', responsibilityId }
+  }
+  await settleQuietly(ctx, activity.id, responsibilityId, requestId, 'accepted')
+  return { kind: 'accepted', responsibilityId, requestId }
+}
+
+/** Write the durable proposal and its owner authorization before any prompt is delivered. */
+async function recordResponsibility(
+  ctx: Context,
+  activity: Activity,
+  agent: Agent,
+  target: Target,
+): Promise<{ responsibilityId: ActivityResponsibilityId; requestId: string }> {
+  const proposal = await ctx.homeActivityResponsibilities.createProposal({
+    activityId: activity.id,
+    requestId: activityResponsibilityRequestId(randomUUID()),
+    coordinatingSessionId: agent.session.id,
+    target: { workspaceId: WorkspaceId(target.workspaceId), sessionId: SessionId(target.sessionId) },
+    task: target.task,
+    inScope: target.inScope,
+    outOfScope: target.outOfScope,
+    expectedOutcome: target.expectedOutcome,
+    prerequisites: target.prerequisites,
+    conflictingWork: target.conflictingWork,
+  })
+  await ctx.homeActivityResponsibilities.confirm({
+    activityId: activity.id,
+    responsibilityId: proposal.responsibilityId,
+    requestId: activityResponsibilityRequestId(randomUUID()),
+    proposalFactId: proposal.id,
+    proposal: proposal.proposal,
+    // The one-shot approval, or the owner-selected trusted deployment mode, is the owner's
+    // authorization for exactly this proposal. Neither is a Client-read principal.
+    principal: { kind: 'owner' },
+  })
+  const requestId = randomUUID()
+  await ctx.homeActivityResponsibilities.beginDispatch({
+    activityId: activity.id,
+    responsibilityId: proposal.responsibilityId,
+    promptRequestId: activityResponsibilityRequestId(requestId),
+  })
+  return { responsibilityId: proposal.responsibilityId, requestId }
+}
+
+async function settleQuietly(
+  ctx: Context,
+  activityId: ActivityId,
+  responsibilityId: ActivityResponsibilityId,
+  requestId: string,
+  outcome: 'accepted' | 'not-admitted' | 'uncertain',
+  diagnostic?: string,
+): Promise<void> {
+  try {
+    await ctx.homeActivityResponsibilities.settleDispatch({
+      activityId,
+      responsibilityId,
+      promptRequestId: activityResponsibilityRequestId(requestId),
+      outcome,
+      ...(diagnostic === undefined ? {} : { diagnostic }),
+    })
+  } catch (_error: unknown) {
+    // The attempt stays unsettled, which is exactly what an incomplete durable record means.
+  }
+}
+
+/** Record the passive target state; an unavailable durable write is reported, not hidden.
+ * @returns a warning when the observation could not be recorded.
+ */
+async function recordObservation(
+  ctx: Context,
+  activityId: ActivityId,
+  target: AcceptedTarget,
+  state: SessionState,
+): Promise<string | undefined> {
+  try {
+    await ctx.homeActivityResponsibilities.recordObservation({
+      activityId,
+      responsibilityId: target.responsibilityId as ActivityResponsibilityId,
+      requestId: activityResponsibilityRequestId(randomUUID()),
+      observedAt: new Date().toISOString(),
+      observation: {
+        status: 'available',
+        cursor: state.cursor,
+        agentAvailable: state.active,
+        active: state.active,
+        running: state.running,
+        queueAvailable: state.queue !== null,
+        pendingInput: state.pendingInput,
+      },
+    })
+    return undefined
+  } catch (_error: unknown) {
+    return 'The target observation could not be recorded as a durable responsibility fact; this report is delivered from the Session log only.'
+  }
+}
+
+/** Record one attributed report unless the same admitted turn was already recorded.
+ * @returns a warning when the report could not be recorded.
+ */
+async function recordReport(
+  ctx: Context,
+  activityId: ActivityId,
+  target: AcceptedTarget,
+  report: ObjectiveReportDetail,
+): Promise<string | undefined> {
+  const responsibilityId = target.responsibilityId as ActivityResponsibilityId
+  try {
+    const history = ctx.homeActivityResponsibilities.get(activityId, responsibilityId)
+    if (history?.facts.some(fact => fact.kind === 'reported' && String(fact.promptRequestId) === target.requestId)) return undefined
+    await ctx.homeActivityResponsibilities.recordReport({
+      activityId,
+      responsibilityId,
+      requestId: activityResponsibilityRequestId(randomUUID()),
+      promptRequestId: activityResponsibilityRequestId(target.requestId),
+      sourceEventSeqs: report.sourceEventSeqs,
+      summary: report.ledgerSummary,
+      reportedAt: new Date().toISOString(),
+    })
+    return undefined
+  } catch (_error: unknown) {
+    return 'This report could not be recorded as a durable responsibility fact; it is delivered from the Session log only.'
+  }
+}
+
+function describeState(state: SessionState): string {
+  if (state.running) return 'running'
+  if ((state.queue?.length ?? 0) > 0) return 'queued'
+  if (state.pendingInput.length > 0) return `awaiting ${state.pendingInput.join(', ')}`
+  return 'idle'
 }
 
 /**
@@ -274,11 +584,16 @@ function requireCoordinatorWorkspace(ctx: Context, agent: Agent): { id: string; 
 /**
  * Resolve each project path to exactly one matching durable root Session.
  * Never infer intent from Workspace Session ordering.
+ * @param ctx - context with the Workspace registry, live Agents, and Session persistence.
+ * @param paths - absolute project Workspace roots named by the owner.
+ * @param coordinatorId - the coordinating root Session, never a target.
+ * @returns one resolved target per path, in the order supplied.
+ * @throws {Error} when a path is unknown, ambiguous, duplicated, or lacks exactly one root Session.
  */
-export async function resolveTargets(ctx: Context, paths: readonly string[], coordinatorId: SessionId): Promise<readonly Target[]> {
+export async function resolveTargets(ctx: Context, paths: readonly string[], coordinatorId: SessionId): Promise<readonly ResolvedTarget[]> {
   if (paths.length === 0) throw new Error('Name at least one project Workspace root.')
   if (paths.length > MAX_TARGETS) throw new Error(`Name at most ${MAX_TARGETS} project Workspace roots.`)
-  const targets: Target[] = []
+  const targets: ResolvedTarget[] = []
   const seen = new Set<string>()
   for (const path of paths) {
     const normalized = normalize(path)
@@ -353,7 +668,6 @@ function renderReview(
   coordinatorPath: string,
   targets: readonly Target[],
   delta: Delta,
-  task: string,
 ): string {
   return [
     'Superagent objective authorization',
@@ -361,25 +675,56 @@ function renderReview(
     `Activity: ${activity.name} (${String(activity.id)})`,
     `Saved Activity objective: ${activity.objective}`,
     `Coordinator: ${coordinatorPath}`,
-    'Targets (one task each):',
-    ...targets.map(target => `- ${target.title} — ${target.path} — Session ${target.sessionId}`),
-    `Task delivered to each target: ${task}`,
-    '',
+    `Responsibilities (${targets.length}), one exact prompt each:`,
+    ...targets.flatMap((target, index) => renderResponsibility(target, index)),
     'Configuration this applies if you allow it:',
     delta.workspaceLinks.length === 0 ? '- no new Workspace links' : `- link Workspaces: ${delta.workspaceLinks.join(', ')}`,
     delta.sessionLinks.length === 0 ? '- no new Session links' : `- link Sessions: ${delta.sessionLinks.join(', ')}`,
     '',
-    'Allowing runs exactly this: those idempotent Activity links, then one prompt per target above.',
+    'Allowing runs exactly this: those idempotent Activity links, one durable responsibility record per target, and one prompt per target above.',
     'It does not change permissions, start a new Session, or grant repository write access.',
     'Targets answer under their own Session permissions; a read-only task is instructed, not enforced.',
   ].join('\n')
 }
 
-function renderTask(activity: Activity, objective: string, task: string, target: Target): string {
+function renderResponsibility(target: Target, index: number): string[] {
+  return [
+    '',
+    `${index + 1}. ${target.title} — ${target.path} — Session ${target.sessionId}`,
+    `   Task: ${target.task}`,
+    `   Expected outcome: ${target.expectedOutcome}`,
+    `   In scope: ${target.inScope.join(' | ')}`,
+    ...(target.outOfScope.length === 0 ? [] : [`   Out of scope: ${target.outOfScope.join(' | ')}`]),
+    ...(target.prerequisites.length === 0 ? [] : [`   Prerequisites: ${target.prerequisites.join(' | ')}`]),
+    ...(target.conflictingWork.length === 0 ? [] : [`   Conflicting work: ${target.conflictingWork.join(' | ')}`]),
+  ]
+}
+
+function notAuthorized(review: string, outcome: string, policy: ApprovalPolicy): string {
+  const cause = policy === 'never'
+    ? 'This Session\'s approval policy rejects every approval prompt automatically, so the one-shot dispatch approval cannot be granted here. The default `danger-full-access` permission preset selects that policy: Full Access is a filesystem and execution setting, not coordination authority.'
+    : `The owner did not allow this objective (${outcome}).`
+  return [
+    review,
+    '',
+    'Coordination was not authorized. Nothing was linked, no responsibility was recorded, and no Session was prompted.',
+    cause,
+    'Supported alternatives:',
+    '- Choose a permission preset whose approval policy can ask, then authorize this objective once from the conversation.',
+    '- Have the owner select the trusted Superagent deployment mode (DSH_SUPERAGENT_AUTONOMY=trusted, or the owner-controlled marker file in the DSH home); it authorizes this tool without a per-objective approval.',
+    '- Use Coordinate Activity to review and confirm each responsibility individually in the Responsibility Manager; that route is authenticated by the owner\'s own interaction and does not depend on the approval policy.',
+  ].join('\n')
+}
+
+function renderTask(activity: Activity, target: Target): string {
   return [
     `Superagent objective from the owner — ${activity.name}`,
-    `Objective: ${objective}`,
-    `Your assignment as ${target.title}: ${task}`,
+    `Objective: ${target.task}`,
+    `Expected outcome: ${target.expectedOutcome}`,
+    `In scope: ${target.inScope.join(' | ')}`,
+    ...(target.outOfScope.length === 0 ? [] : [`Out of scope: ${target.outOfScope.join(' | ')}`]),
+    ...(target.prerequisites.length === 0 ? [] : [`Prerequisites: ${target.prerequisites.join(' | ')}`]),
+    ...(target.conflictingWork.length === 0 ? [] : [`Known conflicting work: ${target.conflictingWork.join(' | ')}`]),
     'Keep to this scope, do not change repository state, and report uncertainty explicitly.',
   ].join('\n')
 }
@@ -400,7 +745,7 @@ function validateReceiptTarget(
   activity: Activity,
   coordinatorWorkspaceId: string,
   coordinatorId: SessionId,
-  target: Target,
+  target: { readonly workspaceId: string; readonly sessionId: string; readonly path: string },
 ): void {
   const current = ctx.homeActivities.get(activity.id)
   const associations = ctx.homeActivityAssociations.get(activity.id)
@@ -416,6 +761,9 @@ function validateReceiptTarget(
 
 /** Recover only a successful native result paired with the newest pursue tool call.
  * Historical receipts are not a general Session read capability.
+ * @param events - coordinator Session events.
+ * @param coordinatorId - the calling coordinator Session identity.
+ * @returns the newest accepted receipt from this coordinator, or undefined.
  */
 export function latestObjectiveReceipt(events: readonly SessionEvent[], coordinatorId: SessionId): ObjectiveReceipt | undefined {
   const call = events.findLast(event => event.type === 'tool/call' && event.data.name === PURSUE)
@@ -438,10 +786,23 @@ export function latestObjectiveReceipt(events: readonly SessionEvent[], coordina
   }
 }
 
+/** One attributed target turn: the reported text plus the exact source events it came from. */
+export interface ObjectiveReportDetail {
+  /** Attributed report text bounded for the coordinator conversation, keeping its conclusion. */
+  readonly text: string
+  /** Trimmed assistant text, collapsed to one safe line for the durable responsibility ledger. */
+  readonly ledgerSummary: string
+  /** Exact user input, assistant message and turn end event sequences. */
+  readonly sourceEventSeqs: readonly number[]
+}
+
 /** Attribute a result to one admitted request in one completed, uncontaminated turn.
  * Refuse to substitute older, later or combined user requests.
+ * @param events - bounded native event slice read after the receipt cursor.
+ * @param requestId - exact Session prompt request id delivered to this target.
+ * @returns the attributed summary and its source events, or undefined when unattributable.
  */
-export function objectiveReport(events: readonly SessionEvent[], requestId: string): string | undefined {
+export function objectiveReportDetail(events: readonly SessionEvent[], requestId: string): ObjectiveReportDetail | undefined {
   const input = events.find(event => event.type === 'user/message' && event.data.source.kind === 'user'
     && 'rpcId' in event.data.source && String(event.data.source.rpcId) === requestId)
   if (input?.type !== 'user/message') return undefined
@@ -465,12 +826,46 @@ export function objectiveReport(events: readonly SessionEvent[], requestId: stri
     && event.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0))
   if (assistant?.type !== 'assistant/message') return undefined
   const summary = assistant.data.message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n').trim()
-  return `Target self-report (source events ${input.seq}, ${assistant.seq}, ${end.seq}; not independent verification):\n${bounded(summary, MAX_RESULT_CHARS)}`
+  return {
+    text: boundedReport(summary, MAX_RESULT_CHARS),
+    ledgerSummary: ledgerLine(summary),
+    sourceEventSeqs: [input.seq, assistant.seq, end.seq],
+  }
 }
 
-function bounded(value: string, maximum: number): string {
+/** Bound one report for the coordinator without discarding its conclusion. */
+function boundedReport(value: string, maximum: number): string {
   const characters = Array.from(value)
-  return characters.length <= maximum ? value : `${characters.slice(0, maximum - 1).join('')}…`
+  if (characters.length <= maximum) return value
+  const head = characters.slice(0, Math.ceil(maximum * 0.6)).join('')
+  const tail = characters.slice(-Math.floor(maximum * 0.35)).join('')
+  const omitted = characters.length - Array.from(head).length - Array.from(tail).length
+  return `${head}\n…[${omitted} characters omitted]…\n${tail}`
+}
+
+/** Collapse one assistant report to the single safe line the durable ledger accepts. */
+function ledgerLine(summary: string): string {
+  const collapsed = summary.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/gu, ' ').trim()
+  const characters = Array.from(collapsed)
+  return characters.length <= MAX_LEDGER_SUMMARY ? collapsed : `${characters.slice(0, MAX_LEDGER_SUMMARY - 1).join('')}…`
+}
+
+/** Render one attributed report for the coordinator conversation.
+ * @param report - attributed report text and source events.
+ * @returns The bounded attributed report text.
+ */
+export function formatReport(report: ObjectiveReportDetail): string {
+  return `Target self-report (source events ${report.sourceEventSeqs.join(', ')}; not independent verification):\n${report.text}`
+}
+
+/** Attribute a result to one admitted request in one completed, uncontaminated turn.
+ * @param events - bounded native event slice read after the receipt cursor.
+ * @param requestId - exact Session prompt request id delivered to this target.
+ * @returns the attributed report text, or undefined when unattributable.
+ */
+export function objectiveReport(events: readonly SessionEvent[], requestId: string): string | undefined {
+  const report = objectiveReportDetail(events, requestId)
+  return report === undefined ? undefined : formatReport(report)
 }
 
 function normalize(value: string): string {

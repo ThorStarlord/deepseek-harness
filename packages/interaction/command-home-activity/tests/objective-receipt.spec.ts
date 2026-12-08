@@ -1,13 +1,14 @@
 import { expect, it } from 'vitest'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
-import { latestObjectiveReceipt, objectiveReport, resolveTargets } from '../src/objective-dispatch.ts'
+import { latestObjectiveReceipt, objectiveReport, objectiveReportDetail, resolveTargets } from '../src/objective-dispatch.ts'
 
 const coordinator = SessionId('coordinator')
 const requestId = '12345678-1234-4234-8234-123456789abc'
+const responsibilityId = '87654321-4321-4321-8321-cba987654321'
 const receipt = {
   activityId: 'activity', coordinatorSessionId: coordinator, coordinatorWorkspaceId: 'coordinator-workspace',
-  targets: [{ title: 'Consumer', path: 'C:/Projects/Consumer', workspaceId: 'workspace', sessionId: 'target', requestId, afterSeq: 0 }],
+  targets: [{ title: 'Consumer', path: 'C:/Projects/Consumer', workspaceId: 'workspace', sessionId: 'target', responsibilityId, requestId, afterSeq: 0 }],
 }
 const event = (type: string, seq: number, data: object): SessionEvent => ({ type, seq, data, time: 0 } as SessionEvent)
 const call = event('tool/call', 1, { name: 'pursue_activity_objective', callId: 'call' })
@@ -79,11 +80,10 @@ it('never chooses a first root Session from an ambiguous Workspace and excludes 
     [foreign, { id: foreign, cwd: 'C:/Other' }],
     [coordinator, { id: coordinator, cwd: path }],
   ])
-  const ctx = {
-    workspaceRegistry: { list: () => rows },
-    agents: { get: () => undefined },
-    sessionPersistence: { stat: async (id: string) => ({ header: headers.get(SessionId(id)) }) },
-  } as unknown as Context
+  const ctx = new Context()
+  ctx.provide('workspaceRegistry', { list: () => rows } as never)
+  ctx.provide('agents', { get: () => undefined } as never)
+  ctx.provide('sessionPersistence', { stat: async (id: string) => ({ header: headers.get(SessionId(id)) }) } as never)
   await expect(resolveTargets(ctx, [path], coordinator)).resolves.toEqual([
     { title: 'Consumer', path, workspaceId: 'workspace', sessionId: target },
   ])
@@ -91,4 +91,47 @@ it('never chooses a first root Session from an ambiguous Workspace and excludes 
   await expect(resolveTargets(ctx, [path], coordinator)).rejects.toThrow('multiple root Sessions')
   rows.push({ ...rows[0]!, id: 'duplicate' })
   await expect(resolveTargets(ctx, [path], coordinator)).rejects.toThrow('ambiguous')
+})
+
+it('collapses an attributed report to the one safe line the durable ledger accepts', () => {
+  const events = [
+    event('turn/start', 1, { turn: 1 }),
+    event('user/message', 2, { source: { kind: 'user', rpcId: requestId } }),
+    event('assistant/message', 3, {
+      turn: 1,
+      message: {
+        source: { kind: 'model' },
+        content: [{ type: 'text', text: 'Branch main at 695766d.\n\n  Two files changed.\u200d\tHeader table follows.  ' }],
+      },
+    }),
+    event('turn/end', 4, { turn: 1, reason: { kind: 'completed' } }),
+  ]
+  const detail = objectiveReportDetail(events, requestId)
+  expect(detail?.ledgerSummary).toBe('Branch main at 695766d. Two files changed. Header table follows.')
+  expect(detail?.sourceEventSeqs).toEqual([2, 3, 4])
+  expect(detail?.ledgerSummary).not.toMatch(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u)
+  const long = objectiveReportDetail([
+    events[0]!, events[1]!,
+    event('assistant/message', 3, { turn: 1, message: { source: { kind: 'model' }, content: [{ type: 'text', text: 'x'.repeat(5_000) }] } }),
+    event('turn/end', 4, { turn: 1, reason: { kind: 'completed' } }),
+  ], requestId)
+  expect(Array.from(long?.ledgerSummary ?? '').length).toBe(4_000)
+  expect(long?.ledgerSummary.endsWith('…')).toBe(true)
+  expect(objectiveReport(events, requestId)).toContain('not independent verification')
+})
+
+it('keeps the conclusion of a long report while bounding the coordinator copy', () => {
+  const head = 'HEAD-MARKER '.repeat(100)
+  const tail = ' CONCLUSION-MARKER'
+  const detail = objectiveReportDetail([
+    event('turn/start', 1, { turn: 1 }),
+    event('user/message', 2, { source: { kind: 'user', rpcId: requestId } }),
+    event('assistant/message', 3, { turn: 1, message: { source: { kind: 'model' }, content: [{ type: 'text', text: head + 'x'.repeat(8_000) + tail }] } }),
+    event('turn/end', 4, { turn: 1, reason: { kind: 'completed' } }),
+  ], requestId)
+  expect(Array.from(detail?.text ?? '').length).toBeLessThan(6_500)
+  expect(detail?.text).toContain('characters omitted')
+  expect(detail?.text.endsWith(tail.trim())).toBe(true)
+  expect(detail?.text.startsWith('HEAD-MARKER')).toBe(true)
+  expect(detail?.ledgerSummary.endsWith('…')).toBe(true)
 })
