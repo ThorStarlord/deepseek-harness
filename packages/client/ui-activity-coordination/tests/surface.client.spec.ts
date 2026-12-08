@@ -1787,6 +1787,74 @@ describe('Activity coordination discovery', () => {
     expect(harness.subject.state.getSnapshot().historyShares).toEqual([{ responsibilityId, status: 'queued' }])
   })
 
+  it('shares the completed target report after an earlier status report was already added', async () => {
+    const targetPromptRequestId = brandString<ActivityResponsibilityRequestId>('target-prompt-late')
+    const dispatchAttempt: ActivityResponsibilityFact = {
+      id: brandString<ActivityResponsibilityFactId>('relay-dispatch-attempt-late'),
+      responsibilityId,
+      activityId: activity.id,
+      revision: 2,
+      requestId: brandString<ActivityResponsibilityRequestId>('relay-attempt-request-late'),
+      recordedAt: '2026-11-24T12:41:00.000Z',
+      kind: 'dispatch-attempted',
+      promptRequestId: targetPromptRequestId,
+      targetSessionId: sessionA,
+      source: 'session-controller.prompt',
+    }
+    const targetReport: ActivityResponsibilityFact = {
+      id: brandString<ActivityResponsibilityFactId>('relay-target-report-late'),
+      responsibilityId,
+      activityId: activity.id,
+      revision: 3,
+      requestId: brandString<ActivityResponsibilityRequestId>('relay-report-request-late'),
+      recordedAt: '2026-11-24T12:42:00.000Z',
+      kind: 'reported',
+      targetSessionId: sessionA,
+      promptRequestId: targetPromptRequestId,
+      sourceEventSeqs: [31],
+      summary: 'The target completed the bounded inspection and found one stale reference.',
+      reportedAt: '2026-11-24T12:41:59.000Z',
+      source: 'target-session-assistant-message',
+    }
+    const pendingHistory: ActivityResponsibilityHistory = { ...responsibilityHistory, facts: [proposalFact, dispatchAttempt] }
+    const completedHistory: ActivityResponsibilityHistory = {
+      ...responsibilityHistory,
+      facts: [proposalFact, dispatchAttempt, targetReport],
+    }
+    const report = statusReport('report-before-completion', sessionA, 29)
+    let messages: readonly string[] = []
+    const harness = surface({ coordinatorEvidenceMessages: () => messages })
+    harness.remote.responsibilities
+      .mockResolvedValueOnce({ ok: true, value: { items: [pendingHistory], statusReports: [report] } })
+      .mockResolvedValueOnce({ ok: true, value: { items: [pendingHistory], statusReports: [report] } })
+      .mockResolvedValue({ ok: true, value: { items: [completedHistory], statusReports: [report] } })
+    harness.remote.reconcileResponsibility.mockResolvedValue({
+      ok: true,
+      value: {
+        history: completedHistory,
+        report: targetReport,
+        observed: { cursor: 31, active: false, running: false, queueAvailable: true, pendingInput: [] },
+        reportState: 'reported',
+      },
+    })
+    await harness.subject.open()
+    harness.subject.selectActivity(activity.id)
+    await vi.waitFor(() => expect(harness.subject.state.getSnapshot().histories).toEqual([pendingHistory]))
+
+    await harness.subject.addStatusReportToConversation(responsibilityId, report.id)
+    expect(harness.session.prompt).toHaveBeenCalledTimes(1)
+    messages = [responsibilityHistoryMessage(activity, pendingHistory, [report], coordinatorSessionId, 'Selected evidence.')]
+
+    await harness.subject.reconcileAndAddCompletedReport(responsibilityId)
+
+    expect(harness.session.prompt).toHaveBeenCalledTimes(2)
+    const part = harness.session.prompt.mock.calls[1]?.[0][0]
+    const text = part?.type === 'text' ? part.text : ''
+    expect(text).toContain('user-selected-activity-responsibility-history')
+    expect(text).toContain('The target completed the bounded inspection')
+    expect(harness.subject.state.getSnapshot().historyShares).toEqual([{ responsibilityId, status: 'queued' }])
+  })
+
   it('does not queue responsibility content when passive reconciliation has no completed report', async () => {
     const harness = surface()
     const dispatched = dispatchedHistory()

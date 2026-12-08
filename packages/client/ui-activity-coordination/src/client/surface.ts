@@ -206,6 +206,8 @@ interface SelectedHistoryEvidence {
   readonly workspaceId: string
   readonly sessionId: string
   readonly reportIds: readonly string[]
+  /** Fact identities the shared record already carried; `null` when the record cannot prove them. */
+  readonly factIds: readonly string[] | null
 }
 
 const EMPTY_PROPOSAL_DRAFT: ActivityResponsibilityDraft = {
@@ -1205,8 +1207,10 @@ export class ActivityCoordinationSurface {
       this.options.coordinatorSessionId,
       activityId,
     )
+    const history = histories.find(item => item.id === responsibilityId)
     const selected = evidence.find(item => item.responsibilityId === responsibilityId
-      && (reportId === undefined || item.reportIds.includes(reportId)))
+      && (reportId === undefined || item.reportIds.includes(reportId))
+      && (history === undefined || evidenceCoversFacts(item, history.facts)))
     if (selected === undefined) return false
     this.state.set(applyRecordedShares(state, histories, reports, [selected]))
     return true
@@ -1464,9 +1468,41 @@ function parseSelectedHistoryEvidence(
       workspaceId: target.workspaceId,
       sessionId: target.sessionId,
       reportIds,
+      factIds: parseSharedFactIds(responsibility.facts),
     })
   }
   return evidence
+}
+
+/** Read the fact identities a shared record carried, or `null` when none can prove them.
+ * @param value - the `facts` member of a parsed responsibility record.
+ * @returns every fact id, or `null` when the member is absent or malformed.
+ */
+function parseSharedFactIds(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null
+  const ids: string[] = []
+  for (const fact of value) {
+    if (!isRecord(fact) || typeof fact.id !== 'string') return null
+    ids.push(fact.id)
+  }
+  return ids
+}
+
+/** Decide whether a shared record already carries every fact of the current history.
+ *
+ * A record that cannot prove its facts counts as covering them, so an older or unreadable
+ * message keeps suppressing a repeat share instead of inviting a duplicate.
+ * @param evidence - one parsed share recorded in the coordinator conversation.
+ * @param facts - current durable facts of the same responsibility.
+ * @returns true when sharing again would add no fact.
+ */
+function evidenceCoversFacts(
+  evidence: SelectedHistoryEvidence,
+  facts: readonly ActivityResponsibilityHistory['facts'][number][],
+): boolean {
+  if (evidence.factIds === null) return true
+  const shared = new Set(evidence.factIds)
+  return facts.every(fact => shared.has(fact.id))
 }
 
 function applyRecordedShares(
@@ -1482,7 +1518,13 @@ function applyRecordedShares(
       && item.proposal.proposal.target.workspaceId === selected.workspaceId
       && item.proposal.proposal.target.sessionId === selected.sessionId)
     if (history === undefined) continue
-    historyShares = upsertHistoryShare(historyShares, { responsibilityId: history.id, status: 'queued' })
+    if (evidenceCoversFacts(selected, history.facts)) {
+      historyShares = upsertHistoryShare(historyShares, { responsibilityId: history.id, status: 'queued' })
+    } else {
+      // The conversation carries an earlier record of this responsibility but not its newer
+      // facts, so the responsibility may be shared again while the reports stay deduplicated.
+      historyShares = historyShares.filter(share => share.responsibilityId !== history.id || share.status !== 'queued')
+    }
     for (const reportId of selected.reportIds) {
       const report = reports.find(item => item.id === reportId && item.activityId === history.activityId
         && item.responsibilityId === history.id && item.targetSessionId === selected.sessionId)
