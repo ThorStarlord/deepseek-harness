@@ -27,7 +27,7 @@ kind: "package-reference"
 
 将此 Web Client 包与其声明的依赖项及 Host `home-activity` 服务一同挂载。在 root Session 中，标题栏的**协调活动**或 `/coordinate` 会打开协调面板；已完成的助手消息也会提供**提出责任建议**操作。
 
-请协调者通过 `configure_activity_coordination` 准备配置。在面板中选择**Review prepared setup（评审已准备的配置）**，检查 Activity 目标、协调者、项目路径以及确切的已存储 Session 列表，然后明确选择**Apply this exact configuration（应用此确切配置）**。Client 从当前 Session 窗口读取配对的原生工具结果，而非助手转述；Host 的所有者命令路径会重新验证提案。应用只创建或关联配置，不会发送任务。重新打开面板可刷新目录。若原生结果缺失、不完整或已被替代，请重新准备配置。命令结果不确定不代表可以重试；应先检查已保存的 Activity 和命令状态。
+请协调者通过 `configure_activity_coordination` 准备配置。在面板中选择**Review prepared setup（评审已准备的配置）**，检查 Activity 目标、协调者、项目路径以及确切的已存储 Session 列表，然后明确选择**Apply this exact configuration（应用此确切配置）**。Client 从当前 Session 历史读取配对的原生工具结果；有界窗口已将其逐出时，会继续加载更早历史，而不依赖助手转述；Host 的所有者命令路径会重新验证提案。应用只创建或关联配置，不会发送任务。重新打开面板可刷新目录。若原生结果缺失、不完整或已被替代，请重新准备配置。命令结果不确定不代表可以重试；应先检查已保存的 Activity 和命令状态。
 
 此前选定、当前可见且关联协调者的 Activity 可以自动重新打开。新的 Client 可从仍在协调对话已加载窗口中的已选历史消息恢复范围。这是导航偏好，不是授权或完整的 Host 重启证据；恢复不会选择目标、提交证据或派发任务。Workspace 路径和报告数量有助于区分目标和查找返回的报告。
 
@@ -83,13 +83,13 @@ Client 根据已保存的 Activity 引用和当前 Workspace 成员关系推导�
 
 #### 模型可见内容
 
-用户明确将 Activity 上下文、目标报告或责任历史消息排队后，消息会包含一条仅用于格式的请求：如果所选证据支持一项有界责任，协调器可以在回复开头放置一个标记建议块。回复须保持在 Client 的 4,000 字符来源限制内。
+用户明确将 Activity 上下文、目标报告或责任历史消息排队后，消息会包含一条仅用于格式的请求：如果所选证据支持一项有界责任，协调器可以在回复开头放置一个标记建议块。回复须保持在 Client 的 32,000 字符来源限制内。
 
 ```dsh-activity-responsibility-proposal
 {"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"Auteur","proposal":{"task":"Inspect the selected Session and report a bounded next step.","inScope":["Read recent Session evidence"],"outOfScope":["Do not modify repository files"],"expectedOutcome":"An attributed report with uncertainty.","prerequisites":[],"conflictingWork":[]}}
 ```
 
-`target` 是可选的，只能携带同一对话中 Host `list_activity_targets` 工具列出的确切 Workspace 标题（当两个标题完全相同时改用确切 Workspace 路径）。它绝不是 Activity、Workspace 或 Session 身份标识，也不授予任何权限：Client 会先按规范化后的确切路径、再按唯一的规范化标题，把它解析到当前关联的候选；共享或过期的名称解析不到任何目标，改由用户选择。用户仍需自行选择并确认目标。
+`target` 是可选的，只能携带同一对话中 Host `list_activity_targets` 工具列出的确切 Workspace 标题；标题有歧义或该 Workspace 关联多个 Session 时，改用确切 Workspace 路径。它绝不是 Activity、Workspace 或 Session 身份标识，也不授予任何权限：Client 会先按规范化后的确切路径、再按唯一的规范化标题，把它解析到当前关联的 Workspace；共享或过期的名称解析不到任何目标。匹配 Workspace 只用于选择 Activity，用户仍需自行选择并确认确切 Session。
 
 Client 只从所选的模型生成助手消息中读取一个完整代码块。任务最多 4,000 个字符，预期结果最多 2,000 个字符；每个列表最多包含 32 个单行条目，每项最多 1,000 个字符；`inScope` 至少需要一项。它既接受文档规定的 `proposal` 成员，也接受普通模型回复常产生的扁平对象，因为两者都不存在歧义。
 

@@ -178,7 +178,13 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       }
       const activity = ctx.homeActivities.get(ActivityId(receipt.activityId))
       if (activity === undefined) throw new Error('The receipt Activity is no longer available.')
-      const targets = requested.map(id => receipt.targets.find(target => target.sessionId === id)!)
+      const targets = requested.map((id) => {
+        const target = receipt.targets.find(item => item.sessionId === id)
+        if (target === undefined) {
+          throw new Error('Collect only confirmed Session ids from the latest native objective receipt in this coordinator.')
+        }
+        return target
+      })
       for (const target of targets) validateReceiptTarget(ctx, activity, receipt.coordinatorWorkspaceId, agent.session.id, target)
       const timeoutMs = typeof args.timeoutMs === 'number' ? Math.min(Math.max(args.timeoutMs, 5_000), 300_000) : 120_000
       const sections: string[] = []
@@ -290,7 +296,9 @@ export async function resolveTargets(ctx: Context, paths: readonly string[], coo
     }
     const sessionId = candidates[0]
     if (sessionId === undefined) throw new Error(`Workspace "${workspace.title}" has no matching stored root Session.`)
-    if (candidates.length !== 1) throw new Error(`Workspace "${workspace.title}" has multiple root Sessions. Use the explicit responsibility target selector.`)
+    if (candidates.length !== 1) {
+      throw new Error(`Workspace "${workspace.title}" has multiple root Sessions. Open Coordinate Activity and use its target Session picker, or name a Workspace with exactly one root Session.`)
+    }
     if (targets.some(target => target.sessionId === sessionId)) throw new Error('The same Session cannot be a target twice.')
     targets.push({ title: workspace.title, path: workspace.path, workspaceId: String(workspace.id), sessionId: String(sessionId) })
   }
@@ -302,7 +310,13 @@ interface Delta {
   readonly sessionLinks: readonly string[]
 }
 
-function configurationDelta(ctx: Context, activity: Activity, coordinatorWorkspaceId: string, coordinatorId: SessionId, targets: readonly Target[]): Delta {
+function configurationDelta(
+  ctx: Context,
+  activity: Activity,
+  coordinatorWorkspaceId: string,
+  coordinatorId: SessionId,
+  targets: readonly Target[],
+): Delta {
   const associations = ctx.homeActivityAssociations.get(activity.id)
   return {
     workspaceLinks: [coordinatorWorkspaceId, ...targets.map(target => target.workspaceId)]
@@ -312,7 +326,13 @@ function configurationDelta(ctx: Context, activity: Activity, coordinatorWorkspa
   }
 }
 
-async function applyDelta(ctx: Context, activity: Activity, coordinatorWorkspaceId: string, coordinatorId: SessionId, targets: readonly Target[]): Promise<string[]> {
+async function applyDelta(
+  ctx: Context,
+  activity: Activity,
+  coordinatorWorkspaceId: string,
+  coordinatorId: SessionId,
+  targets: readonly Target[],
+): Promise<string[]> {
   const applied: string[] = []
   for (const workspaceId of [coordinatorWorkspaceId, ...targets.map(target => target.workspaceId)]) {
     if (await ctx.homeActivityAssociations.linkWorkspace(activity.id, WorkspaceId(workspaceId))) {
@@ -375,7 +395,13 @@ function promptPart(text: string): PromptContentPart {
 /** Current Activity links are necessary but not sufficient: callers must already hold
  * the exact native objective receipt (or the just-authorized target plan).
  */
-function validateReceiptTarget(ctx: Context, activity: Activity, coordinatorWorkspaceId: string, coordinatorId: SessionId, target: Target): void {
+function validateReceiptTarget(
+  ctx: Context,
+  activity: Activity,
+  coordinatorWorkspaceId: string,
+  coordinatorId: SessionId,
+  target: Target,
+): void {
   const current = ctx.homeActivities.get(activity.id)
   const associations = ctx.homeActivityAssociations.get(activity.id)
   const workspace = ctx.workspaceRegistry.get(WorkspaceId(target.workspaceId))

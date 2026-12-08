@@ -366,6 +366,7 @@ describe('ActivityResponsibilityDialog', () => {
       responsibilityPhase: 'draft',
       responsibilityDraft: baseDraft,
     })} />)
+    expect(current.getByText('Auteur repository orientation')).toBeTruthy()
     for (const draft of invalidDrafts) {
       current.rerender(<Dialog state={state({
         selectedActivityId: activityId,
@@ -623,6 +624,7 @@ function candidate() {
   return {
     key: candidateKey,
     target: { workspaceId, sessionId },
+    sessionTitle: 'Auteur repository orientation',
     workspace: { workspaceId, title: 'Harness', path: 'C:/Projects/Harness', sessionIds: [sessionId], createdAt: '2026-11-24T12:00:00.000Z', updatedAt: '2026-11-24T12:00:00.000Z' },
   }
 }

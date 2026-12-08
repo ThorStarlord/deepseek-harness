@@ -33,8 +33,11 @@ export type ConfigurationApplyResult = {
 }
 
 export interface ConfigurationReviewActions {
-  readonly read: () => PreparedConfigurationReview | undefined
+  /** Read the latest native proposal, loading older Session history when the visible window has evicted it. */
+  readonly read: () => PreparedConfigurationReview | undefined | Promise<PreparedConfigurationReview | undefined>
   readonly apply: (review: PreparedConfigurationReview) => Promise<ConfigurationApplyResult>
+  /** Display-only title for a stored Session; the exact id in the proposal remains authoritative. */
+  readonly sessionTitle?: (sessionId: string) => string | undefined
 }
 
 type Entries = ReturnType<SessionBinding['eventSource']['getSnapshot']>['entries']

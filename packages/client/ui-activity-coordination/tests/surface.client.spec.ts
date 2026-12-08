@@ -85,6 +85,9 @@ describe('Activity coordination discovery', () => {
     }
     expect(candidatesFor(duplicateLinks, [workspaceA], coordinatorSessionId).map(candidate => candidate.target.sessionId))
       .toEqual([sessionA, sessionB])
+    const titled = candidatesFor(catalogItem, workspaces, coordinatorSessionId, id =>
+      id === sessionA ? 'Auteur repository orientation' : id === sessionB ? '   ' : undefined)
+    expect(titled.map(candidate => candidate.sessionTitle)).toEqual(['Auteur repository orientation', undefined, undefined])
   })
 
   it('reopens a previously selected linked Activity without selecting targets or submitting evidence, and forgets unavailable scope', async () => {
@@ -697,13 +700,15 @@ describe('Activity coordination discovery', () => {
     await resolved.subject.proposeResponsibility()
     expect(resolved.remote.propose).toHaveBeenCalledTimes(1)
 
-    // Two linked Sessions share the Harness Workspace: a Workspace-level name must not pick one.
+    // Two linked Sessions share the Harness Workspace: the Workspace-level hint resolves the
+    // Activity, but the owner still chooses the exact Session from the unselected list.
     const ambiguous = surface({ sourceMessageText: structuredProposalMessage({ ...validStructuredProposal(), target: 'Harness' }) })
     await ambiguous.subject.openProposalFromMessage(messageId)
     const ambiguousState = ambiguous.subject.state.getSnapshot()
     expect(ambiguousState.proposalImport.status).toBe('imported')
     expect(ambiguousState.proposalImport.targetHint).toBe('Harness')
-    expect(ambiguousState.proposalImport.targetUnresolved).toBe(true)
+    expect(ambiguousState.proposalImport.targetUnresolved).not.toBe(true)
+    expect(ambiguousState.selectedActivityId).toBe(activity.id)
     expect(ambiguousState.responsibilityDraft.targetKey).toBeNull()
     expect(ambiguousState.responsibilityDraft.task).toBe(validStructuredProposal().proposal.task)
 

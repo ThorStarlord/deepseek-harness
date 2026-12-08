@@ -181,7 +181,7 @@ function renderActivityTargets(coordinated: readonly CoordinatedActivity[]): str
     'How to propose a responsibility:',
     '- Propose at most one responsibility at a time, for exactly one target.',
     '- Set "target" to the exact Workspace title shown above; the Client resolves it to exactly one currently linked Workspace.',
-    '- An exact Workspace path is printed only for a title shared by two linked Workspaces; use that path for that target.',
+    '- Use the exact Workspace path when the title is shared or the Workspace has multiple linked Sessions; the human still chooses the exact Session.',
     '- Reply with exactly one Markdown code block tagged dsh-activity-responsibility-proposal. Its content must be this JSON object:',
     '{"recordType":"activity-responsibility-proposal","schemaVersion":1,"target":"<exact Workspace title>","proposal":{"task":"...","inScope":["..."],"outOfScope":["..."],"expectedOutcome":"...","prerequisites":["..."],"conflictingWork":["..."]}}',
     '- Every string is single-line. task holds at most 4000 characters, expectedOutcome at most 2000, and each list holds at most 32 items of at most 1000 characters each; inScope requires at least one item.',

@@ -133,7 +133,10 @@ export function ActivityResponsibilityDialog({
                       onChange={() => { selectProposalTarget(candidate.key) }}
                     />
                     <span className={css.targetCopy}>
-                      <span className={css.workspace}>{candidate.workspace.title}</span>
+                      {candidate.sessionTitle !== undefined && <span className={css.sessionTitle}>{candidate.sessionTitle}</span>}
+                      <span className={candidate.sessionTitle === undefined ? css.workspace : css.sessionId}>
+                        {candidate.workspace.title}
+                      </span>
                       <span className={css.sessionId}>{candidate.workspace.path}</span>
                       <span className={css.sessionId}>{candidate.target.workspaceId}</span>
                       <span className={css.sessionId}>{candidate.target.sessionId}</span>

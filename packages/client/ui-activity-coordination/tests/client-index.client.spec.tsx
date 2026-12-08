@@ -96,6 +96,8 @@ describe('Activity coordination plugin entrypoints', () => {
       session: {
         beginSubmission: vi.fn(async () => ({ ok: true as const, value: undefined })),
         prompt: vi.fn(async () => ({ ok: true as const, value: undefined })),
+        getSnapshot: () => ({ hasMore: false }),
+        loadOlder: vi.fn(async () => undefined),
       },
       eventSource: { getSnapshot: () => ({ entries: [{ type: 'event', event: {
         type: kind,
@@ -104,7 +106,7 @@ describe('Activity coordination plugin entrypoints', () => {
       } }] }) },
     })
     entries.set(session('root-a'), makeBinding('assistant/message', [{ type: 'text', text: modelText }]))
-    entries.set(session('root-long'), makeBinding('assistant/message', [{ type: 'text', text: 'a'.repeat(4_001) }]))
+    entries.set(session('root-long'), makeBinding('assistant/message', [{ type: 'text', text: 'a'.repeat(32_001) }]))
     entries.set(session('root-user'), makeBinding('assistant/message', [{ type: 'text', text: modelText }], 'user'))
     entries.set(session('root-empty'), makeBinding('assistant/message', [{ type: 'image', image: 'hidden' }]))
     entries.set(session('root-event'), makeBinding('user/message', [{ type: 'text', text: modelText }]))
@@ -170,7 +172,7 @@ describe('Activity coordination plugin entrypoints', () => {
     const longDialog = injectedValue(dialogEntry, session('root-long'), isCoordinationInjected)
     injectedValue(actionEntry, session('root-long'), isActionInjected).openProposal(assistantMessage)
     await vi.waitFor(() => expect(longDialog.hooks.coordination.getSnapshot().phase).toBe('ready'))
-    expect(longDialog.hooks.coordination.getSnapshot().sourceMessage?.text).toHaveLength(4_000)
+    expect(longDialog.hooks.coordination.getSnapshot().sourceMessage?.text).toHaveLength(32_000)
     expect(longDialog.hooks.coordination.getSnapshot().sourceMessage?.truncated).toBe(true)
 
     for (const invalidSession of ['root-user', 'root-empty', 'root-event', 'root-missing']) {
@@ -189,7 +191,7 @@ describe('Activity coordination plugin entrypoints', () => {
     expect(headerDialog.hooks.coordination.getSnapshot().mode).toBe('context')
     expect(activityRemote.discover).not.toHaveBeenCalled()
     expect(activityRemote.dispatchConfirmed).not.toHaveBeenCalled()
-    expect(headerDialog.configuration.read()).toBeUndefined()
+    await expect(headerDialog.configuration.read()).resolves.toBeUndefined()
     const commandLine = '/activity config apply ' + JSON.stringify({
       recordType: 'activity-configuration-proposal', schemaVersion: 1, planDigest: 'sha256:' + 'a'.repeat(64),
       intent: { activityName: 'Projects', objective: 'Coordinate projects', projectPaths: ['C:/Projects/One'] },
@@ -203,7 +205,7 @@ describe('Activity coordination plugin entrypoints', () => {
         source: { callId: 'config-call' }, content: [{ type: 'text', text: commandLine }],
       } } } },
     ] }) } })
-    const prepared = headerDialog.configuration.read()
+    const prepared = await headerDialog.configuration.read()
     if (prepared === undefined) throw new Error('Expected the native configuration result')
     expect(commandExecute).not.toHaveBeenCalled()
     expect(await headerDialog.configuration.apply({ ...prepared, command: '/activity list' })).toEqual({ status: 'refused' })

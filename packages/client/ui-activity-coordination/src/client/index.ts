@@ -71,6 +71,7 @@ export function apply(ctx: ClientContext): void {
               workspace.path === cwd && workspace.sessionIds.includes(sessionId),
             )?.workspaceId
         },
+        sessionTitle: session => ctx.sessions.list.getSnapshot().byId[session]?.displayTitle,
         responsibilityHistoryPreamble: translate('responsibility.history.reentryContext'),
         sourceMessage: messageId => sourceMessageFrom(ctx.sessions.binding(sessionId), messageId),
       })
@@ -85,15 +86,29 @@ export function apply(ctx: ClientContext): void {
   }, 'ui-activity-coordination: per-session surfaces')
 
   const configurationFor = (sessionId: SessionId): ConfigurationReviewActions => {
-    const read = () => {
+    const read = async () => {
       if (ctx.sessions.subagentAddress(sessionId) !== undefined) return undefined
       const binding = ctx.sessions.binding(sessionId)
-      return binding === undefined ? undefined : preparedConfiguration(binding.eventSource.getSnapshot().entries, sessionId)
+      if (binding === undefined) return undefined
+      let current = preparedConfiguration(binding.eventSource.getSnapshot().entries, sessionId)
+      let loaded = binding.eventSource.getSnapshot().entries.length
+      // The Client event window is bounded. A long coordinating conversation can evict the
+      // native preparation result before the owner opens the panel, so page history until the
+      // result is visible or older history is exhausted.
+      while (current === undefined && binding.session.getSnapshot().hasMore) {
+        await binding.session.loadOlder()
+        const next = binding.eventSource.getSnapshot().entries.length
+        if (next <= loaded) break
+        loaded = next
+        current = preparedConfiguration(binding.eventSource.getSnapshot().entries, sessionId)
+      }
+      return current
     }
     return {
       read,
+      sessionTitle: id => ctx.sessions.list.getSnapshot().byId[id as SessionId]?.displayTitle,
       async apply(review) {
-        const current = read()
+        const current = await read()
         if (current === undefined || current.eventSeq !== review.eventSeq || current.command !== review.command) {
           return { status: 'refused' }
         }
@@ -213,7 +228,7 @@ function sourceMessageFrom(binding: SessionBinding | undefined, messageId: Messa
   return {
     id: messageId,
     eventSeq: entry.event.seq,
-    text: characters.slice(0, 4_000).join(''),
-    truncated: characters.length > 4_000,
+    text: characters.slice(0, 32_000).join(''),
+    truncated: characters.length > 32_000,
   }
 }

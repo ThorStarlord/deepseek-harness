@@ -16,7 +16,7 @@ const proposal = {
   intent: { activityName: 'Two projects', objective: 'Compare work', projectPaths: ['C:/Projects/One'] },
   resolved: { activityName: 'Two projects', objective: 'Compare work', activityId: null, coordinatorSessionId: sessionId,
     coordinatorWorkspaceId: 'coordinator-workspace', coordinatorWorkspacePath: 'C:/Coordination',
-    projects: [{ title: 'One', path: 'C:/Projects/One', workspaceId: 'workspace-one', sessionIds: ['target-session'] }] },
+    projects: [{ title: 'One', path: 'C:/Projects/One', workspaceId: 'workspace-one', sessionIds: ['target-session', 'second-session'] }] },
 }
 const line = '/activity config apply ' + JSON.stringify(proposal)
 const t = makeTranslate(en, commonEn)
@@ -39,17 +39,26 @@ it('requires a paired successful native tool result and ignores superseded prepa
   expect(read([result])).toBeUndefined()
   expect(read([call, result])?.command).toBe(line)
   expect(read([call, result, next])).toBeUndefined()
-  expect(read([call, { ...result, event: { ...result.event, data: { message: { ...result.event.data.message, isError: true } } } }])).toBeUndefined()
+  expect(read([call, {
+    ...result,
+    event: { ...result.event, data: { message: { ...result.event.data.message, isError: true } } },
+  }])).toBeUndefined()
 })
 
 it('reviews without executing and applies once only after the explicit action', async () => {
   const review = parsePreparedConfiguration(line, sessionId, 5)!
   const apply = vi.fn(async () => ({ status: 'applied' as const, message: 'Applied.' }))
-  const ui = render(<ConfigurationReview actions={{ read: () => review, apply }} busy={false} t={t} />)
+  const ui = render(<ConfigurationReview actions={{
+    read: () => review,
+    apply,
+    sessionTitle: id => id === 'target-session' ? 'Auteur repository orientation' : undefined,
+  }} busy={false} t={t} />)
   expect(apply).not.toHaveBeenCalled()
   fireEvent.click(ui.getByRole('button', { name: en['configuration.review'] }))
-  expect(ui.getByText('Two projects')).toBeTruthy()
+  await waitFor(() => expect(ui.getByText('Two projects')).toBeTruthy())
   expect(ui.getByText('Compare work')).toBeTruthy()
+  expect(ui.getByText('Auteur repository orientation')).toBeTruthy()
+  expect(ui.getByText(en['configuration.multipleSessions'].replace('{count}', '2'))).toBeTruthy()
   expect(ui.getByText('target-session', { exact: true })).toBeTruthy()
   expect(apply).not.toHaveBeenCalled()
   fireEvent.click(ui.getByRole('button', { name: en['configuration.apply'] }))

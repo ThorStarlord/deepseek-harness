@@ -14,17 +14,25 @@ export function ConfigurationReview({ actions, busy, t }: {
 }) {
   const [review, setReview] = useState<PreparedConfigurationReview>()
   const [searched, setSearched] = useState(false)
+  const [inspecting, setInspecting] = useState(false)
   const [applying, setApplying] = useState(false)
   const [result, setResult] = useState<ConfigurationApplyResult>()
   const inFlight = useRef(false)
-  const inspect = () => {
+  const inspect = async () => {
     if (inFlight.current) return
+    inFlight.current = true
     setSearched(true)
-    const current = actions.read()
-    // Re-inspecting the identical preparation is not permission to retry a settled or uncertain command.
-    if (current?.eventSeq === review?.eventSeq && current?.command === review?.command) return
-    setResult(undefined)
-    setReview(current)
+    setInspecting(true)
+    try {
+      const current = await actions.read()
+      // Re-inspecting the identical preparation is not permission to retry a settled or uncertain command.
+      if (current?.eventSeq === review?.eventSeq && current?.command === review?.command) return
+      setResult(undefined)
+      setReview(current)
+    } finally {
+      inFlight.current = false
+      setInspecting(false)
+    }
   }
   const apply = async () => {
     if (review === undefined || inFlight.current || result !== undefined || busy) return
@@ -43,7 +51,9 @@ export function ConfigurationReview({ actions, busy, t }: {
     <section className={css.objective} aria-label={t('configuration.heading')}>
       <h3>{t('configuration.heading')}</h3>
       <p>{t('configuration.description')}</p>
-      <Button variant="outline" disabled={busy || applying} onClick={inspect}>{t('configuration.review')}</Button>
+      <Button variant="outline" disabled={busy || applying || inspecting} onClick={() => { void inspect() }}>
+        {inspecting ? t('configuration.reviewing') : t('configuration.review')}
+      </Button>
       {searched && review === undefined && <p role="status">{t('configuration.unavailable')}</p>}
       {review !== undefined && (
         <div className={css.form}>
@@ -68,8 +78,19 @@ export function ConfigurationReview({ actions, busy, t }: {
                   <p>{project.path}</p>
                   <p>{project.workspaceId ?? t('configuration.create')}</p>
                   <p>{t('configuration.sessions')}</p>
+                  {project.sessionIds.length > 1 && (
+                    <p className={css.trust}>{t('configuration.multipleSessions', { count: project.sessionIds.length })}</p>
+                  )}
                   {project.sessionIds.length === 0 ? <p>{t('configuration.noSessions')}</p> : (
-                    <ul>{project.sessionIds.map(id => <li className={css.sessionId} key={id}>{id}</li>)}</ul>
+                    <ul>{project.sessionIds.map((id) => {
+                      const title = actions.sessionTitle?.(id)
+                      return (
+                        <li key={id}>
+                          {title !== undefined && <><span className={css.sessionTitle}>{title}</span>{' · '}</>}
+                          <span className={css.sessionId}>{id}</span>
+                        </li>
+                      )
+                    })}</ul>
                   )}
                 </li>
               ))}
@@ -79,15 +100,17 @@ export function ConfigurationReview({ actions, busy, t }: {
             <summary>{t('configuration.exact')}</summary>
             <ScrollableEvidence className={css.messageText}>{review.review}</ScrollableEvidence>
           </details>
-          <Button variant="primary" disabled={busy || applying || result !== undefined} onClick={() => { void apply() }}>
-            {applying ? t('configuration.applying') : t('configuration.apply')}
-          </Button>
-          {result !== undefined && (
-            <div role={result.status === 'applied' ? 'status' : 'alert'}>
-              <p>{t(`configuration.${result.status}`)}</p>
-              {result.message !== undefined && <ScrollableEvidence className={css.messageText}>{result.message}</ScrollableEvidence>}
-            </div>
-          )}
+          <div className={css.applyBar}>
+            <Button variant="primary" disabled={busy || applying || result !== undefined} onClick={() => { void apply() }}>
+              {applying ? t('configuration.applying') : t('configuration.apply')}
+            </Button>
+            {result !== undefined && (
+              <div role={result.status === 'applied' ? 'status' : 'alert'}>
+                <p>{t(`configuration.${result.status}`)}</p>
+                {result.message !== undefined && <ScrollableEvidence className={css.messageText}>{result.message}</ScrollableEvidence>}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </section>
