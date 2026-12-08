@@ -551,6 +551,17 @@ export class ActivityCoordinationSurface {
     const target = current.candidates.find(candidate => candidate.key === current.responsibilityDraft.targetKey)
     const source = current.sourceMessage
     if (activity === undefined || target === undefined || source === null) return
+    // Re-resolve the source before writing: the message may have been superseded,
+    // truncated, or removed since the panel opened. A stale draft is never recorded
+    // against a different message, and the user keeps the draft and reopens it.
+    const currentSource = this.options.sourceMessage(source.id)
+    if (currentSource === undefined
+      || currentSource.eventSeq !== source.eventSeq
+      || currentSource.text !== source.text
+      || currentSource.truncated !== source.truncated) {
+      this.state.set({ ...current, failure: 'source' })
+      return
+    }
     const item = current.activities.find(entry => entry.activity.id === activity.id)
     const coordinatorWorkspaceId = this.options.coordinatorWorkspaceId()
     if (item === undefined || coordinatorWorkspaceId === undefined || !this.isCoordinatorLinked(item)) {

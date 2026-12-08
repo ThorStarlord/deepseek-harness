@@ -1,16 +1,23 @@
 // Keyless assembled-Web evidence for Activity-scoped discovery, confirmed delivery, and deliberate history reentry.
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { Peer } from '@deepseek-ai/dsh-client-connection'
+import { LlmAdapter, ToolCallId, createAssistantMessage, createToolResultMessage, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { ActivityCoordinationDispatchResult, ActivityCoordinationReconcileResult } from '@deepseek-ai/dsh-home-activity/coordination-types'
+import type { ActivityResponsibilityProposedFact, ActivityResponsibilityStatusReport } from '@deepseek-ai/dsh-home-activity/responsibility-types'
+import type { SessionCreateValue, SessionPromptValue } from '@deepseek-ai/dsh-api-session-controller/types'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
-import { ToolCallId, createAssistantMessage, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
-import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import {
-  launchWebScaffold, readPersistedEvents, seedSession, type WebScaffold,
+  launchWebScaffold, readPersistedEvents, seedSession, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
 
@@ -539,3 +546,525 @@ describe('web e2e: Activity cross-Session coordination', () => {
     expect(countDeliveryInputs(targetEventsAfterReentry[1] ?? [])).toBe(0)
   }, 120_000)
 })
+
+
+// Candidate: deterministic provider transport only. Every Activity admission,
+// Session event, file operation and target report must come from the shipped
+// Host composition. This is a Gateway/runtime test, not a browser UX claim.
+type DevelopmentStep = (options: GenerateOptions) => readonly StreamChunk[]
+
+class DevelopmentAdapter extends LlmAdapter {
+  readonly requests: GenerateOptions[] = []
+  readonly steps: DevelopmentStep[] = []
+
+  override providerRetryPolicy() {
+    return resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'Activity causal execution candidate')
+  }
+
+  override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+    return Promise.resolve([{ provider, id: 'fixture', name: 'Activity fixture' }])
+  }
+
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    return Promise.resolve({ provider, id: model, name: 'Activity fixture', contextWindow: 128_000 })
+  }
+
+  override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    this.requests.push(options)
+    const step = this.steps.shift()
+    if (step === undefined) throw new Error('Unscripted Activity model request: ' + options.provider)
+    for (const chunk of step(options)) {
+      options.signal?.throwIfAborted()
+      yield chunk
+    }
+  }
+}
+
+function developmentText(text: string): readonly StreamChunk[] {
+  return [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    { type: 'text-delta', index: 0, text },
+    { type: 'block-end', index: 0, block: { type: 'text', text } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: text.length } },
+    { type: 'finish', reason: { kind: 'stop' } },
+  ]
+}
+
+function developmentCall(name: string, args: object): readonly StreamChunk[] {
+  const id = ToolCallId(randomUUID())
+  const argumentsJson = JSON.stringify(args)
+  return [
+    { type: 'block-start', index: 0, blockType: 'tool-call' },
+    { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: argumentsJson },
+    { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: argumentsJson } },
+    { type: 'usage', usage: { inputTokens: 10, outputTokens: 5 } },
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ]
+}
+
+function developmentGit(cwd: string, ...args: string[]): string {
+  return execFileSync('git', [
+    '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', ...args,
+  ], { cwd, encoding: 'utf8' })
+}
+
+function consumerSource(expected: number): string {
+  return [
+    "import { readFileSync } from 'node:fs'",
+    "const limits = JSON.parse(readFileSync(new URL('../contract/limits.json', import.meta.url), 'utf8'))",
+    'const expectedRetries = ' + String(expected),
+    'if (limits.maxRetries !== expectedRetries) throw new Error("retry contract mismatch")',
+    'export const retries = limits.maxRetries',
+    '',
+  ].join('\n')
+}
+
+function consumerPackage(maxRetries: number): string {
+  return [
+    '{',
+    '  "name": "consumer",',
+    '  "dsh": {',
+    '    "limits": {',
+    '      "maxRetries": ' + String(maxRetries),
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n')
+}
+
+function verifyPublishedSource(): string {
+  return [
+    "import { readFileSync } from 'node:fs'",
+    "const limits = JSON.parse(readFileSync(new URL('../contract/limits.json', import.meta.url), 'utf8'))",
+    "const published = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))",
+    'if (published.dsh.limits.maxRetries !== limits.maxRetries) {',
+    '  throw new Error("published configuration inconsistent: advertised " + published.dsh.limits.maxRetries + ", contract " + limits.maxRetries)',
+    '}',
+    '',
+  ].join('\n')
+}
+
+/** The last captured number for one pattern: the current turn's tool output, not an earlier replay. */
+function lastCapturedNumber(pattern: RegExp, text: string): number {
+  const matches = [...text.matchAll(new RegExp(pattern.source, 'gu'))]
+  const last = matches.at(-1)?.[1]
+  return last === undefined ? Number.NaN : Number(last)
+}
+
+function deliveredInput(events: readonly SessionEvent[], requestId: string) {
+  return events.filter((event): event is Extract<SessionEvent, { type: 'user/message' }> => event.type === 'user/message'
+    && event.data.source.kind === 'user' && 'rpcId' in event.data.source && String(event.data.source.rpcId) === requestId)
+}
+
+function completedTurns(events: readonly SessionEvent[]): number {
+  return events.filter(event => event.type === 'turn/end').length
+}
+
+it('causally executes and recovers two dependent repository responsibilities through the real Host Gateway', async () => {
+  // Run only the keyless replay lane. These three isolated provider routes
+  // must be the sole model transports used; no provider credentials are needed.
+  expect(webSnapshotMode()).toBe('replay')
+  expect(process.env.DSH_PERMISSION_MODE ?? 'workspace-write').toBe('workspace-write')
+  const scaffold = await launchWebScaffold({ compareReplaySession: false })
+  const ctx = scaffold.ctx
+  try {
+    const coordinatorPath = join(scaffold.workspaceCwd, 'coordinator')
+    const contractPath = join(scaffold.workspaceCwd, 'contract')
+    const consumerPath = join(scaffold.workspaceCwd, 'consumer')
+    await Promise.all([coordinatorPath, contractPath, consumerPath].map(path => mkdir(path)))
+    await writeFile(join(contractPath, 'limits.json'), '{\n  "maxRetries": 2\n}\n')
+    await writeFile(join(consumerPath, 'read-limits.mjs'), consumerSource(2))
+    // The consumer baseline ships its published configuration and a checker that
+    // compares it with the shared contract, so an implementation that updates only
+    // the runtime check leaves a real, detectable inconsistency behind.
+    await writeFile(join(consumerPath, 'package.json'), consumerPackage(2))
+    await writeFile(join(consumerPath, 'verify-published.mjs'), verifyPublishedSource())
+    for (const path of [contractPath, consumerPath]) {
+      developmentGit(path, 'init', '-q')
+      developmentGit(path, 'add', '.')
+      developmentGit(path, 'commit', '-q', '-m', 'fixture baseline')
+    }
+    const runConsumer = () => spawnSync(process.execPath, ['read-limits.mjs'], { cwd: consumerPath, encoding: 'utf8' })
+    const runVerifier = () => spawnSync(process.execPath, ['verify-published.mjs'], { cwd: consumerPath, encoding: 'utf8' })
+    expect(runConsumer().status).toBe(0)
+    expect(runVerifier().status).toBe(0)
+
+    const peer = new Peer(ctx, { principal: { kind: 'owner' } })
+    async function invoke<T>(namespace: string, method: string, request: object): Promise<T> {
+      return await ctx.typertGateway.invoke({ peer, namespace, method, args: { request } }) as T
+    }
+
+    const activity = await ctx.homeActivities.create({
+      name: 'Evolve shared retry contract',
+      objective: 'Raise maxRetries and repair the dependent consumer.',
+      boundaries: { inScope: ['Update the contract and consumer.'], outOfScope: ['Do not commit, publish or change permissions.'] },
+    })
+
+    async function newTarget(path: string, role: string) {
+      const workspace = await ctx.workspaceRegistry.create(path, role)
+      const provider = 'activity-causal-' + role
+      const adapter = new DevelopmentAdapter()
+      ctx.llm.registerAdapter([provider], adapter)
+      const { sessionId } = await invoke<SessionCreateValue>('session', 'create', { workspaceId: workspace.id })
+      await invoke('session', 'selectModel', { sessionId, provider, model: 'fixture' })
+      if (!workspace.sessionIds.includes(sessionId)) await workspace.attachSession(sessionId)
+      await ctx.homeActivityAssociations.linkWorkspace(activity.id, workspace.id)
+      await ctx.homeActivityAssociations.linkSession(activity.id, sessionId)
+      return { workspaceId: workspace.id, sessionId, provider, adapter, cwd: workspace.path }
+    }
+
+    const coordinator = await newTarget(coordinatorPath, 'coordinator')
+    const contract = await newTarget(contractPath, 'contract')
+    const consumer = await newTarget(consumerPath, 'consumer')
+    type Target = typeof contract
+
+    function currentEvents(target: Target): readonly SessionEvent[] {
+      const agent = ctx.agents.get(target.sessionId)
+      if (agent === undefined) throw new Error('Target Agent not available: ' + target.sessionId)
+      expect(agent.session.header.cwd).toBe(target.cwd)
+      return agent.session.snapshotEvents()
+    }
+
+    async function completed(target: Target, before: number) {
+      await expect.poll(() => completedTurns(currentEvents(target)), { timeout: 30_000 }).toBe(before + 1)
+      const agent = ctx.agents.get(target.sessionId)
+      if (agent === undefined) throw new Error('Completed Agent unavailable')
+      await agent.whenIdle()
+      await ctx.sessions.flush(agent.session)
+      const events = await readPersistedEvents(scaffold, target.sessionId)
+      expect(events.filter(event => event.type === 'turn/end').at(-1)?.data).toMatchObject({ reason: { kind: 'completed' } })
+      return events
+    }
+
+    async function recommend(input: string, step: DevelopmentStep) {
+      const before = completedTurns(currentEvents(coordinator))
+      coordinator.adapter.steps.push(step)
+      const receipt = await invoke<SessionPromptValue>('session', 'prompt', {
+        sessionId: coordinator.sessionId, requestId: randomUUID(), mode: 'queue',
+        content: [{ type: 'text', text: input }],
+      })
+      expect(receipt.accepted).toBe(true)
+      const events = await completed(coordinator, before)
+      const source = events.findLast(event => event.type === 'assistant/message' && event.data.message.source.kind === 'model')
+      if (source?.type !== 'assistant/message') throw new Error('No actual coordinator model recommendation')
+      const task = source.data.message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
+      expect(task.length).toBeGreaterThan(0)
+      return { task, seq: source.seq }
+    }
+
+    async function propose(target: Target, recommendation: { task: string; seq: number }, prerequisite?: string) {
+      return await invoke<ActivityResponsibilityProposedFact>('homeActivityCoordination', 'propose', {
+        activityId: activity.id, requestId: randomUUID(),
+        coordinatingSessionId: coordinator.sessionId, coordinatingWorkspaceId: coordinator.workspaceId,
+        sourceEventSeq: recommendation.seq,
+        target: { sessionId: target.sessionId, workspaceId: target.workspaceId },
+        task: recommendation.task,
+        inScope: [recommendation.task], outOfScope: ['Do not change unrelated files or permissions.'],
+        expectedOutcome: 'The requested repository change is made and reported.',
+        prerequisites: prerequisite === undefined ? [] : [prerequisite], conflictingWork: [],
+      })
+    }
+
+    /** Dispatch one consumer edit through the confirmed path, after prior work in that Session. */
+    async function dispatchEdit(target: Target, proposal: ActivityResponsibilityProposedFact,
+      file: string, content: string, summary: string): Promise<ActivityResponsibilityStatusReport> {
+      return await dispatchAndRecover(target, proposal, file, content, summary, { priorWork: true })
+    }
+
+    /** Dispatch a review responsibility whose finding is derived from the reads it performs. */
+    async function dispatchReview(target: Target, proposal: ActivityResponsibilityProposedFact,
+      files: readonly string[],
+      derive: (messages: unknown) => string): Promise<ActivityResponsibilityStatusReport> {
+      const before = completedTurns(currentEvents(target))
+      const priorRequests = target.adapter.requests.length
+      const priorUserInputs = currentEvents(target).filter(event => event.type === 'user/message' && event.data.source.kind === 'user').length
+      const lastSeqBefore = currentEvents(target).at(-1)?.seq ?? 0
+      expect(ctx.homeActivityResponsibilities.get(activity.id, proposal.responsibilityId)?.facts.map(fact => fact.kind)).toEqual(['proposed'])
+      for (const file of files) {
+        target.adapter.steps.push(() => developmentCall('read', { file_path: file }))
+      }
+      let reported = ''
+      target.adapter.steps.push((options) => {
+        const summary = derive(options.messages)
+        reported = summary
+        return developmentCall('report_activity_responsibility_status', {
+          activityId: activity.id, responsibilityId: proposal.responsibilityId, status: 'ready', summary,
+        })
+      })
+      target.adapter.steps.push(() => developmentText(reported))
+      const request = {
+        activityId: activity.id, responsibilityId: proposal.responsibilityId,
+        proposalFactId: proposal.id, proposal: proposal.proposal, confirmationRequestId: randomUUID(),
+      }
+      const admitted = await invoke<ActivityCoordinationDispatchResult>('homeActivityCoordination', 'dispatchConfirmed', request)
+      expect(admitted).toMatchObject({ outcome: 'accepted', recorded: true })
+      const events = await completed(target, before)
+      expect(deliveredInput(events, admitted.promptRequestId)).toHaveLength(1)
+      expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user'))
+        .toHaveLength(priorUserInputs + 1)
+      const calls = events.filter(event => event.type === 'tool/call' && event.seq > lastSeqBefore)
+      expect(calls.map(call => call.data.name))
+        .toEqual([...files.map(() => 'read'), 'report_activity_responsibility_status'])
+      for (const call of calls) {
+        const results = events.filter((event): event is Extract<SessionEvent, { type: 'tool/result' }> =>
+          event.type === 'tool/result' && event.data.message.toolCallId === call.data.callId)
+        expect(results).toHaveLength(1)
+        expect(results[0]?.data.message.isError).toBe(false)
+      }
+      expect(target.adapter.requests).toHaveLength(priorRequests + files.length + 2)
+      const recovered = await invoke<ActivityCoordinationReconcileResult>('homeActivityCoordination', 'reconcileResponsibility', {
+        activityId: activity.id, responsibilityId: proposal.responsibilityId,
+        workspaceId: target.workspaceId, sessionId: target.sessionId,
+      })
+      expect(recovered.reportState).toBe('reported')
+      const report = recovered.statusReports?.[0]
+      if (report === undefined) throw new Error('No recovered review report')
+      return report
+    }
+
+    async function dispatchAndRecover(target: Target, proposal: ActivityResponsibilityProposedFact,
+      file: string, content: string, summary: string,
+      options: { readonly priorWork?: boolean } = {}): Promise<ActivityResponsibilityStatusReport> {
+      const before = completedTurns(currentEvents(target))
+      const priorRequests = target.adapter.requests.length
+      const priorUserInputs = currentEvents(target).filter(event => event.type === 'user/message' && event.data.source.kind === 'user').length
+      const lastSeqBefore = currentEvents(target).at(-1)?.seq ?? 0
+      if (options.priorWork !== true) {
+        expect(before).toBe(0)
+        expect(priorRequests).toBe(0)
+        expect(currentEvents(target).filter(event => event.type === 'tool/call')).toEqual([])
+      }
+      expect(ctx.homeActivityResponsibilities.get(activity.id, proposal.responsibilityId)?.facts.map(fact => fact.kind)).toEqual(['proposed'])
+      target.adapter.steps.push(
+        (options) => {
+          expect(options.provider).toBe(target.provider)
+          expect(options.tools?.map(tool => tool.name)).toEqual(expect.arrayContaining([
+            'read', 'write', 'report_activity_responsibility_status',
+          ]))
+          const delivered = JSON.stringify(options.messages)
+          expect(delivered).toContain(proposal.proposal.task)
+          expect(delivered).toContain(proposal.responsibilityId)
+          expect(delivered).toContain(activity.id)
+          return developmentCall('read', { file_path: file })
+        },
+        () => developmentCall('write', { file_path: file, content }),
+        () => developmentCall('report_activity_responsibility_status', {
+          activityId: activity.id, responsibilityId: proposal.responsibilityId, status: 'ready', summary,
+        }),
+        () => developmentText(summary),
+      )
+      const request = {
+        activityId: activity.id, responsibilityId: proposal.responsibilityId,
+        proposalFactId: proposal.id, proposal: proposal.proposal, confirmationRequestId: randomUUID(),
+      }
+      // The ONLY target prompt must be the native prompt reached by this
+      // authenticated confirmation. No target followup or ledger-store calls.
+      const admitted = await invoke<ActivityCoordinationDispatchResult>('homeActivityCoordination', 'dispatchConfirmed', request)
+      expect(admitted).toMatchObject({ outcome: 'accepted', recorded: true })
+      expect(admitted.history.facts.map(fact => fact.kind)).toEqual([
+        'proposed', 'confirmed', 'dispatch-attempted', 'dispatch-settled',
+      ])
+      const events = await completed(target, before)
+      const inputs = deliveredInput(events, admitted.promptRequestId)
+      expect(inputs).toHaveLength(1)
+      expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(priorUserInputs + 1)
+      const input = inputs[0]
+      if (input === undefined) throw new Error('Missing correlated delivery input')
+      const calls = events.filter(event => event.type === 'tool/call' && event.seq > lastSeqBefore)
+      expect(calls.map(call => call.data.name)).toEqual(['read', 'write', 'report_activity_responsibility_status'])
+      for (const call of calls) {
+        expect(call.seq).toBeGreaterThan(input.seq)
+        const results = events.filter((event): event is Extract<SessionEvent, { type: 'tool/result' }> =>
+          event.type === 'tool/result' && event.data.message.toolCallId === call.data.callId)
+        expect(results).toHaveLength(1)
+        const result = results[0]
+        if (result === undefined) throw new Error('Missing result for ' + call.data.name)
+        expect(result.data.message.isError).toBe(false)
+        expect(result.seq).toBeGreaterThan(call.seq)
+      }
+      const statusCall = calls[2]
+      if (statusCall === undefined) throw new Error('No actual status-tool call')
+      const recovered = await invoke<ActivityCoordinationReconcileResult>('homeActivityCoordination', 'reconcileResponsibility', {
+        activityId: activity.id, responsibilityId: proposal.responsibilityId,
+        workspaceId: target.workspaceId, sessionId: target.sessionId,
+      })
+      expect(recovered.reportState).toBe('reported')
+      const finalAssistant = events.findLast(event => event.type === 'assistant/message')
+      const turnEnd = events.findLast(event => event.type === 'turn/end')
+      if (finalAssistant === undefined || turnEnd === undefined) throw new Error('Missing completed target turn evidence')
+      expect(recovered.report).toMatchObject({
+        targetSessionId: target.sessionId, promptRequestId: admitted.promptRequestId, summary,
+        sourceEventSeqs: [input.seq, finalAssistant.seq, turnEnd.seq],
+      })
+      expect(recovered.statusReports).toHaveLength(1)
+      const status = recovered.statusReports?.[0]
+      expect(status).toMatchObject({
+        targetSessionId: target.sessionId, promptRequestId: admitted.promptRequestId,
+        sourceEventSeq: statusCall.seq, source: 'target-session-status-tool', status: 'ready', summary,
+      })
+      if (status === undefined) throw new Error('No recovered status-tool report')
+      expect(target.adapter.steps).toHaveLength(0)
+      expect(target.adapter.requests).toHaveLength(priorRequests + 4)
+
+      // Repeating the same confirmed request must not start another target turn.
+      const replay = await invoke<ActivityCoordinationDispatchResult>('homeActivityCoordination', 'dispatchConfirmed', request)
+      expect(replay).toMatchObject({ outcome: 'accepted', promptRequestId: admitted.promptRequestId })
+      expect(replay.history.facts.filter(fact => fact.kind === 'dispatch-attempted')).toHaveLength(1)
+      const targetAgent = ctx.agents.get(target.sessionId)
+      if (targetAgent === undefined) throw new Error('Target disappeared during repeat confirmation')
+      await targetAgent.whenIdle()
+      await ctx.sessions.flush(targetAgent.session)
+      const afterReplay = await readPersistedEvents(scaffold, target.sessionId)
+      expect(deliveredInput(afterReplay, admitted.promptRequestId)).toHaveLength(1)
+      expect(completedTurns(afterReplay)).toBe(before + 1)
+      expect(target.adapter.requests).toHaveLength(priorRequests + 4)
+      return status
+    }
+
+    const first = await recommend('Recommend the next contract change, raising maxRetries from 2 to 3.',
+      (options) => {
+        expect(JSON.stringify(options.messages)).toContain('raising maxRetries from 2 to 3')
+        return developmentText('Raise maxRetries to 3 in limits.json.')
+      })
+    const firstProposal = await propose(contract, first)
+    expect(developmentGit(contractPath, 'diff')).toBe('')
+    expect(developmentGit(consumerPath, 'diff')).toBe('')
+    const firstReport = await dispatchAndRecover(contract, firstProposal, 'limits.json',
+      '{\n  "maxRetries": 3\n}\n', 'Contract changed: maxRetries=3.')
+    expect(JSON.parse(await readFile(join(contractPath, 'limits.json'), 'utf8'))).toEqual({ maxRetries: 3 })
+    const firstDiff = developmentGit(contractPath, 'diff', '--unified=0')
+    expect(firstDiff).toContain('+  "maxRetries": 3')
+    expect(developmentGit(consumerPath, 'diff')).toBe('')
+    const broken = runConsumer()
+    expect(broken.status).not.toBe(0)
+    expect(broken.stderr).toContain('retry contract mismatch')
+    expect(consumer.adapter.requests).toHaveLength(0)
+
+    // The recovered target report is deliberately shared with the coordinator.
+    // The deterministic second recommendation depends on that actual input,
+    // not on a pre-written second proposal or a fabricated target report.
+    const second = await recommend('Review recovered target report ' + firstReport.id + ': ' + firstReport.summary,
+      (options) => {
+        const messages = JSON.stringify(options.messages)
+        expect(messages).toContain(firstReport.id)
+        expect(messages).toContain(firstReport.summary)
+        const observed = /Contract changed: maxRetries=(\d+)/u.exec(messages)?.[1]
+        if (observed === undefined) throw new Error('Recovered report did not identify the new contract value')
+        return developmentText('Update read-limits.mjs to expect maxRetries=' + observed + '.')
+      })
+    const expected = Number(/maxRetries=(\d+)/u.exec(second.task)?.[1])
+    expect(expected).toBe(3)
+    const secondProposal = await propose(consumer, second, 'Recovered contract report ' + firstReport.id + ': ' + firstReport.summary)
+    expect(secondProposal.source.eventSeq).toBe(second.seq)
+    expect(secondProposal.proposal.prerequisites[0]).toContain(firstReport.id)
+    expect(developmentGit(consumerPath, 'diff')).toBe('')
+    await dispatchAndRecover(consumer, secondProposal, 'read-limits.mjs', consumerSource(expected),
+      'Consumer repaired: expectedRetries=' + String(expected) + '.')
+    expect(developmentGit(contractPath, 'diff', '--unified=0')).toBe(firstDiff)
+    expect(developmentGit(consumerPath, 'diff', '--unified=0')).toContain('+const expectedRetries = 3')
+    expect(await readFile(join(consumerPath, 'read-limits.mjs'), 'utf8')).toBe(consumerSource(3))
+    expect(runConsumer().status).toBe(0)
+    expect(coordinator.adapter.steps).toHaveLength(0)
+    expect(coordinator.adapter.requests).toHaveLength(2)
+    expect(currentEvents(coordinator).filter(event => event.type === 'tool/call')).toEqual([])
+
+    // The second responsibility updated only the runtime check, so the consumer's
+    // published configuration is now genuinely inconsistent with the contract.
+    expect(runVerifier().status).not.toBe(0)
+    expect(runVerifier().stderr).toContain('published configuration inconsistent')
+
+    // A separate review Session inspects the returned implementation with real tools
+    // in the same Workspace as the consumer it reviews.
+    const reviewProvider = 'activity-causal-review'
+    const reviewAdapter = new DevelopmentAdapter()
+    ctx.llm.registerAdapter([reviewProvider], reviewAdapter)
+    const reviewCreated = await invoke<SessionCreateValue>('session', 'create', { workspaceId: consumer.workspaceId })
+    const reviewSessionId = reviewCreated.sessionId
+    await invoke('session', 'selectModel', { sessionId: reviewSessionId, provider: reviewProvider, model: 'fixture' })
+    await ctx.homeActivityAssociations.linkSession(activity.id, reviewSessionId)
+    const review: Target = {
+      workspaceId: consumer.workspaceId, sessionId: reviewSessionId, provider: reviewProvider,
+      adapter: reviewAdapter, cwd: consumerPath,
+    }
+    // The coordinator assigns an independent review responsibility over the
+    // returned implementation, through the same Activity mechanism as any other.
+    const reviewTask = await recommend(
+      'The consumer implementation responsibility is complete. Recommend one independent review responsibility over the returned implementation.',
+      (options) => {
+        expect(JSON.stringify(options.messages)).toContain('independent review')
+        return developmentText('Independently review the consumer implementation and report whether its published configuration matches the shared contract.')
+      })
+    const reviewProposal = await propose(review, reviewTask)
+    const reviewReport = await dispatchReview(review, reviewProposal,
+      ['read-limits.mjs', 'package.json'],
+      (messages) => {
+        // The finding is derived from what the reads actually returned.
+        const seen = JSON.stringify(messages)
+        const runtime = lastCapturedNumber(/expectedRetries = (\d+)/u, seen)
+        const published = lastCapturedNumber(/\\"maxRetries\\":\s*(\d+)/u, seen)
+        if (!Number.isFinite(runtime) || !Number.isFinite(published)) {
+          throw new Error('The review could not observe both values from the returned file contents.')
+        }
+        return runtime === published
+          ? 'Review: consumer implementation is consistent; runtime expects ' + String(runtime) + ' and the published configuration advertises ' + String(published) + '.'
+          : 'Finding: the published configuration advertises maxRetries=' + String(published)
+            + ' while the runtime check requires ' + String(runtime) + '. The published configuration is stale.'
+      })
+    expect(reviewReport.summary).toContain('published configuration advertises')
+
+    // The recovered review report, with its identity, reaches the coordinator
+    // conversation as attributed evidence rather than as a test constant.
+    expect(reviewReport.id).toBeDefined()
+    const correction = await recommend('Recovered review report ' + reviewReport.id + ': ' + reviewReport.summary,
+      (options) => {
+        const messages = JSON.stringify(options.messages)
+        expect(messages).toContain(reviewReport.id as unknown as string)
+        expect(messages).toContain(reviewReport.summary)
+        const required = /requires (\d+)/u.exec(reviewReport.summary)?.[1]
+        if (required === undefined) throw new Error('The recovered review report did not identify the required value')
+        return developmentText('Update the consumer published configuration to maxRetries=' + required + '.')
+      })
+    const requiredValue = Number(/maxRetries=(\d+)/u.exec(correction.task)?.[1])
+    expect(requiredValue).toBe(3)
+    const correctionProposal = await propose(consumer, correction, 'Recovered review report ' + reviewReport.id + ': ' + reviewReport.summary)
+    expect(JSON.stringify(correctionProposal.proposal.prerequisites)).toContain(reviewReport.summary)
+    const correctionReport = await dispatchEdit(consumer, correctionProposal, 'package.json', consumerPackage(requiredValue),
+      'Published configuration corrected to match the contract.')
+    expect(correctionReport.summary).toContain('corrected')
+
+    // Independent functional verification of the corrected repository pair.
+    expect(JSON.parse(await readFile(join(consumerPath, 'package.json'), 'utf8')))
+      .toEqual({ name: 'consumer', dsh: { limits: { maxRetries: 3 } } })
+    expect(developmentGit(consumerPath, 'diff', '--unified=0')).toContain('+      "maxRetries": 3')
+    expect(runConsumer().status).toBe(0)
+    expect(runVerifier().status).toBe(0)
+    expect(JSON.parse(await readFile(join(contractPath, 'limits.json'), 'utf8'))).toEqual({ maxRetries: 3 })
+
+    // Changed evidence: a consistent configuration must not produce a corrective finding.
+    const consistentTask = await recommend('The consumer has been corrected. Recommend whether another review is warranted.',
+      (options) => {
+        expect(JSON.stringify(options.messages)).toContain('corrected')
+        return developmentText('Re-review the consumer implementation after the correction.')
+      })
+    const reReviewProposal = await propose(review, consistentTask)
+    const reReviewReport = await dispatchReview(review, reReviewProposal, ['read-limits.mjs', 'package.json'],
+      (messages) => {
+        const seen = JSON.stringify(messages)
+        const runtime = lastCapturedNumber(/expectedRetries = (\d+)/u, seen)
+        const published = lastCapturedNumber(/\\"maxRetries\\":\s*(\d+)/u, seen)
+        if (runtime !== published) throw new Error('The corrected implementation must be consistent')
+        return 'Review: consumer implementation is consistent; runtime expects ' + String(runtime)
+          + ' and the published configuration advertises ' + String(published) + '.'
+      })
+    expect(reReviewReport.summary).toContain('is consistent')
+    expect(reReviewReport.summary).not.toContain('stale')
+    // No corrective responsibility follows a consistent review.
+    expect(ctx.homeActivityResponsibilities.list(activity.id).filter(history =>
+      history.facts.some(fact => fact.kind === 'proposed' && fact.proposal.task.startsWith('Update the consumer published configuration')))).toHaveLength(1)
+
+  } finally {
+    await scaffold.close()
+  }
+}, 180_000)
