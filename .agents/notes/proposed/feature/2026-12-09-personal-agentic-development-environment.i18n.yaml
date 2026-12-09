@@ -1,0 +1,40 @@
+# Bilingual-pair consistency record for 2026-12-09-personal-agentic-development-environment.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-12-09-personal-agentic-development-environment.md
+/agent-note-personal-agentic-development-environment:
+  en: 12c39145859d0300
+  zh: 8e35a83815a84cf3
+/agent-note-personal-agentic-development-environment/problem:
+  en: fc464c0683dd8084
+  zh: 922444c4649ee05b
+/agent-note-personal-agentic-development-environment/proposal:
+  en: 025b4d82968f9b64
+  zh: a51d8b30bdcf3e55
+/agent-note-personal-agentic-development-environment/proposal/owner-experience:
+  en: e9811698d6533c9f
+  zh: 7b0037e2e006278a
+/agent-note-personal-agentic-development-environment/proposal/levels-of-supervision:
+  en: 04cead9774381ebf
+  zh: 39e37c8c093539b9
+/agent-note-personal-agentic-development-environment/proposal/responsibility-architecture:
+  en: dfd5028e3606eb4f
+  zh: a3dd51f8e11ad8dc
+/agent-note-personal-agentic-development-environment/proposal/successor-development-milestones:
+  en: 17702e2b283872e0
+  zh: cd2daff05f917da6
+/agent-note-personal-agentic-development-environment/proposal/utilization-and-developmental-learning:
+  en: 08d4a9c48986710a
+  zh: 3076d526a9b04b2b
+/agent-note-personal-agentic-development-environment/proposal/parallel-development-tracks:
+  en: d6093f5a227b0741
+  zh: 9d68cc7ad2d4fbf9
+/agent-note-personal-agentic-development-environment/alternatives-considered:
+  en: d8fb1e0c3fc912ca
+  zh: f0118b4bb8587e35
+/agent-note-personal-agentic-development-environment/acceptance-criteria:
+  en: e57000f699f77c3f
+  zh: 5978766612799966
+/agent-note-personal-agentic-development-environment/risks:
+  en: ee7817064ecdf6c5
+  zh: dca0b80517c3901e

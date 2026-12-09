@@ -56,6 +56,10 @@ Sensemaking Skill 应保持一个规范来源。DSH 可以使用共享 `.agents/
 
 所有者确认的 Windows 试点通过现有 DSH 集成执行了多模型委派。完成试点证明了连接能力，但不证明不同 provider 共享会话、认证、权限策略、工作区隔离或权限。
 
+## 后续开发提案
+
+[个人 agentic 开发环境](../.agents/notes/proposed/feature/2026-12-09-personal-agentic-development-environment.zh.md)描述拟议的所有者体验及后续成果。[ECC 与 ECC2 能力集成计划](../.agents/notes/proposed/feature/2026-12-09-ecc-ecc2-capability-integration.zh.md)细化路线图中的工程和开发运营机会。两者仍为提案；Superagent v1 保留自身完成范围及现有权限与 Dark Factory 界限。
+
 ## Dev Note
 
 待解问题：真实使用后 A/B/C 哪种关系适合、已安装的原生 host 版本能否以相同方式使用共享 Skill 目录、哪些执行事实能够成为持久语义证据，以及未来任何整合是否值得迁移现有 Dark Factory 状态。路线图记录了这些决策，但没有选定集成关系。

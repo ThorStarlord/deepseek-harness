@@ -108,6 +108,10 @@ The order of repository selection, worktree ownership, and branch integration fo
 
 Choose one user or maintainer outcome from this roadmap only when repository evidence supports it. Inspect the current package owner and its documented behavior first. Check the candidate source and license when external material matters. Separate existing mechanisms from the actual gap, and state integrations, permissions, and source attribution before choosing a design. Define a small, observable acceptance result and the relevant repository-prescribed verification. If authority, dependency, or user value is unresolved, record that decision boundary instead of implementing an assumption.
 
+### Successor product and capability integration
+
+The owner endorsed planning the [personal agentic development environment](2026-12-09-personal-agentic-development-environment.md) and [ECC and ECC2 capability integration program](2026-12-09-ecc-ecc2-capability-integration.md) while Superagent v1 remains the primary construction track. These proposals develop the existing capability families and roadmap candidates ([PR #74](https://github.com/ThorStarlord/deepseek-harness/pull/74), [PR #81](https://github.com/ThorStarlord/deepseek-harness/pull/81)), not replace them or add v1 completion conditions. Engineering intelligence, development operations, knowledge and learning, heterogeneous supervision and sustained mission or portfolio work are revisable successor outcomes. Prefer native composition and selective adaptation, with optional federation where external ownership warrants it. Planning endorsement is not implementation, merge, release or expanded execution authority.
+
 ## Alternatives considered
 
 **Import one framework as the product architecture.** Rejected because the candidate repositories have different runtimes, permissions, persistence, maturity, and licensing. DSH already supplies useful execution infrastructure, and adopting a complete framework would couple unrelated product decisions.
