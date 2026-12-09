@@ -8,12 +8,14 @@ const processTimeoutMs = 120_000
 const binScript = fileURLToPath(new URL('./fixtures/loader/driver.ts', import.meta.url))
 const configPath = fileURLToPath(new URL('./fixtures/loader/code-review.patch.yml', import.meta.url))
 const tsconfigPath = fileURLToPath(new URL('../../../../tsconfig.json', import.meta.url))
+const eccPatch = fileURLToPath(new URL('../../../../apps/cli/config/examples/ecc-engineering/engineering.patch.yml', import.meta.url))
+const eccSkills = fileURLToPath(new URL('../../../../apps/cli/config/examples/ecc-engineering/skills', import.meta.url))
 
 describe('read-only code review production composition', () => {
-  it('reviews live Git state through AgentLoop, loads project and user Skills, and preserves the repository', async () => {
+  it.each([false, true])('reviews live Git state through AgentLoop and preserves the repository (ECC opt-in: %s)', async (eccEnabled) => {
     let repositoryRoot = ''
     const { stdout, stderr } = await runLoaderSmoke({
-      label: 'code-review-read-only',
+      label: eccEnabled ? 'code-review-ecc-read-only' : 'code-review-read-only',
       tempDirPrefix: 'dsh-code-review-loader-',
       binScript,
       libBinScript: binScript,
@@ -24,6 +26,8 @@ describe('read-only code review production composition', () => {
         DSH_AGENTS_HOME: 'fixture-agent-home',
         DSH_PERMISSION_MODE: 'read-only',
         DSH_TELEMETRY_DISABLED: '1',
+        DSH_TEST_ECC_PATCH: eccEnabled ? eccPatch : '',
+        DSH_ECC_ENGINEERING_SKILLS: eccEnabled ? eccSkills : '',
       },
       inspect: async (cwd) => {
         repositoryRoot = join(cwd, 'repository')
@@ -63,6 +67,11 @@ describe('read-only code review production composition', () => {
     expect(result.deniedCommandResult?.text).toContain('stopped with error')
     expect(result.parentOutput).toContain('PROJECT REVIEW SKILL LOADED')
     expect(result.parentOutput).toContain('USER EVIDENCE SKILL LOADED')
+    if (eccEnabled) {
+      expect(result.parentOutput).toContain('ECC SPECIALIST LOADED; src/draft.ts:2 returns a negative discount')
+    } else {
+      expect(result.parentOutput).not.toContain('ECC SPECIALIST LOADED')
+    }
     expect(result.parentOutput).toContain('Repository:')
     expect(result.parentOutput).toContain('Committed HEAD:')
     expect(result.parentOutput).toContain('Working tree changed during review: yes')
@@ -79,7 +88,7 @@ describe('read-only code review production composition', () => {
     expect(completed?.runId).toBeDefined()
     expect(completed?.cwd).toBe(repositoryRoot)
     expect(completed?.tools).toEqual(['skill'])
-    expect(completed?.skillSources).toEqual(['project', 'user'])
+    expect(completed?.skillSources).toEqual(eccEnabled ? ['project', 'user', 'ecc'] : ['project', 'user'])
     expect(completed?.attemptedTools).toEqual([])
     expect(completed?.deniedTools).toEqual([])
     expect(denied?.sessionId).toBeDefined()
@@ -88,6 +97,7 @@ describe('read-only code review production composition', () => {
     expect(denied?.cwd).toBe(repositoryRoot)
     expect(denied?.mode).toBe('deny-tools')
     expect(denied?.tools).toEqual(['skill'])
+    expect(denied?.skillSources).toEqual(eccEnabled ? ['project', 'user', 'ecc'] : ['project', 'user'])
     expect(denied?.attemptedTools).toEqual([
       'bash', 'pwsh', 'write', 'edit', 'apply_patch', 'subagent', 'coordinate_repositories',
       'set_sandbox_mode', 'request_sandbox_escalation',
