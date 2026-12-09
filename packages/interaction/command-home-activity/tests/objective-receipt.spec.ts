@@ -8,7 +8,10 @@ const requestId = '12345678-1234-4234-8234-123456789abc'
 const responsibilityId = '87654321-4321-4321-8321-cba987654321'
 const receipt = {
   activityId: 'activity', coordinatorSessionId: coordinator, coordinatorWorkspaceId: 'coordinator-workspace',
-  targets: [{ title: 'Consumer', path: 'C:/Projects/Consumer', workspaceId: 'workspace', sessionId: 'target', responsibilityId, requestId, afterSeq: 0 }],
+  targets: [{
+    title: 'Consumer', path: 'C:/Projects/Consumer', workspaceId: 'workspace', sessionId: 'target',
+    responsibilityId, requestId, afterSeq: 0, changeKind: 'read-only', allowedPaths: [], verification: [],
+  }],
 }
 const event = (type: string, seq: number, data: object): SessionEvent => ({ type, seq, data, time: 0 } as SessionEvent)
 const call = event('tool/call', 1, { name: 'pursue_activity_objective', callId: 'call' })
@@ -118,7 +121,7 @@ it('keeps the report when the turn carries harness context snapshots', () => {
 })
 
 
-it('never chooses a first root Session from an ambiguous Workspace and excludes child, foreign and coordinator Sessions', async () => {
+it('selects the newest idle root Session and excludes child, foreign and coordinator Sessions', async () => {
   const path = 'C:/Projects/Consumer'
   const target = SessionId('target')
   const other = SessionId('other')
@@ -126,21 +129,23 @@ it('never chooses a first root Session from an ambiguous Workspace and excludes 
   const foreign = SessionId('foreign')
   const rows = [{ id: 'workspace', title: 'Consumer', path, sessionIds: [child, coordinator, foreign, target] }]
   const headers = new Map([
-    [target, { id: target, cwd: path }],
-    [other, { id: other, cwd: path }],
-    [child, { id: child, cwd: path, origin: 'subagent' }],
-    [foreign, { id: foreign, cwd: 'C:/Other' }],
-    [coordinator, { id: coordinator, cwd: path }],
+    [target, { id: target, cwd: path, createdAt: 1 }],
+    [other, { id: other, cwd: path, createdAt: 2 }],
+    [child, { id: child, cwd: path, origin: 'subagent', createdAt: 3 }],
+    [foreign, { id: foreign, cwd: 'C:/Other', createdAt: 3 }],
+    [coordinator, { id: coordinator, cwd: path, createdAt: 4 }],
   ])
   const ctx = new Context()
   ctx.provide('workspaceRegistry', { list: () => rows } as never)
   ctx.provide('agents', { get: () => undefined } as never)
   ctx.provide('sessionPersistence', { stat: async (id: string) => ({ header: headers.get(SessionId(id)) }) } as never)
   await expect(resolveTargets(ctx, [path], coordinator)).resolves.toEqual([
-    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: target },
+    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: target, rootSessionCount: 1 },
   ])
   rows[0]!.sessionIds.push(other)
-  await expect(resolveTargets(ctx, [path], coordinator)).rejects.toThrow('multiple root Sessions')
+  await expect(resolveTargets(ctx, [path], coordinator)).resolves.toEqual([
+    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: other, rootSessionCount: 2 },
+  ])
   rows.push({ ...rows[0]!, id: 'duplicate' })
   await expect(resolveTargets(ctx, [path], coordinator)).rejects.toThrow('ambiguous')
 })

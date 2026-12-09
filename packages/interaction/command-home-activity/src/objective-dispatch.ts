@@ -38,6 +38,9 @@ const MAX_REPORT_EVENTS = 4_096
 const MAX_LEDGER_SUMMARY = 4_000
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 
+/** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
+const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
+
 /** Review bounds tighter than the durable proposal schema, so one approval stays reviewable. */
 const REVIEW_LIMITS = {
   task: 1_200,
@@ -57,6 +60,9 @@ const OUTPUT = {
   render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
 }
 
+/** How much repository change one approved objective authorizes. */
+type ChangeKind = 'read-only' | 'analysis' | 'implementation'
+
 /** One project's exact bounded responsibility, before the target Session is resolved. */
 interface ResponsibilityDraft {
   readonly path: string
@@ -66,6 +72,9 @@ interface ResponsibilityDraft {
   readonly outOfScope: readonly string[]
   readonly prerequisites: readonly string[]
   readonly conflictingWork: readonly string[]
+  readonly changeKind: ChangeKind
+  readonly allowedPaths: readonly string[]
+  readonly verification: readonly string[]
 }
 
 /** One resolved target Session with the responsibility authorized for it. */
@@ -73,6 +82,7 @@ interface Target extends ResponsibilityDraft {
   readonly title: string
   readonly workspaceId: string
   readonly sessionId: string
+  readonly rootSessionCount: number
 }
 
 /** Resolved target Session identified by Workspace path, before its responsibility is attached. */
@@ -81,6 +91,7 @@ interface ResolvedTarget {
   readonly path: string
   readonly workspaceId: string
   readonly sessionId: string | null
+  readonly rootSessionCount: number
 }
 
 /** One resolved Workspace whose planned Session identity is known only after an approved create. */
@@ -88,6 +99,7 @@ interface PlannedTarget extends ResponsibilityDraft {
   readonly title: string
   readonly workspaceId: string
   readonly sessionId: string | null
+  readonly rootSessionCount: number
 }
 
 const receiptSchema = z.object({
@@ -102,6 +114,9 @@ const receiptSchema = z.object({
     responsibilityId: z.string().uuid(),
     requestId: z.string().uuid(),
     afterSeq: z.number().int().min(-1),
+    changeKind: z.enum(['read-only', 'analysis', 'implementation']).default('read-only'),
+    allowedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
+    verification: z.array(z.string().min(1).max(300)).max(8).default([]),
   })).min(1).max(MAX_TARGETS),
 })
 type ObjectiveReceipt = z.infer<typeof receiptSchema>
@@ -114,10 +129,11 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
 export function registerActivityObjectiveTools(ctx: Context): () => void {
   const pursue = ctx.tools.register(defineTool({
     name: PURSUE,
-    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing the single existing root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. It never invents a target or grants authority beyond the reviewed responsibilities. Use it instead of investigating several registered project Workspaces directly in this conversation.',
+    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. It never invents a target or grants authority beyond the reviewed responsibilities. Use it instead of investigating several registered project Workspaces directly in this conversation.',
     parameters: {
       activityName: { type: 'string', required: true, description: 'Short exact Activity name derived from the objective; an existing Activity with exactly this name is reused, otherwise it is created with this objective.' },
       objective: { type: 'string', required: true, description: 'One-line objective, echoed in the approval review and recorded when the Activity is created.' },
+      changeKind: { type: 'string', description: 'One of read-only, analysis, or implementation. Defaults to read-only. implementation authorizes repository file changes only inside each target\'s allowedPaths and requires at least one allowed path per target; analysis allows artifact/receipt creation only. The owner sees this authority in the one approval.' },
       targets: {
         type: 'array',
         required: true,
@@ -126,13 +142,15 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           type: 'object',
           additionalProperties: false,
           properties: {
-            path: { type: 'string', required: true, description: 'Absolute project Workspace root. Its single existing root Session is reused; when it has none, one is created on approval.' },
+            path: { type: 'string', required: true, description: 'Absolute project Workspace root. Its newest idle root Session is reused; when it has none, one is created on approval.' },
             task: { type: 'string', required: true, description: `Single-line task for this target, at most ${REVIEW_LIMITS.task} characters.` },
             expectedOutcome: { type: 'string', required: true, description: `Single-line outcome that would complete the task, at most ${REVIEW_LIMITS.expectedOutcome} characters.` },
             inScope: { type: 'array', required: true, description: `At least one single-line in-scope statement, at most ${REVIEW_LIMITS.scopeItems}.` },
             outOfScope: { type: 'array', description: `Optional single-line out-of-scope statements, at most ${REVIEW_LIMITS.scopeItems}.` },
             prerequisites: { type: 'array', description: `Optional single-line prerequisites, at most ${REVIEW_LIMITS.scopeItems}.` },
             conflictingWork: { type: 'array', description: `Optional single-line known conflicting or overlapping work, at most ${REVIEW_LIMITS.scopeItems}.` },
+            allowedPaths: { type: 'array', description: 'Optional repository-relative paths or globs this target may modify. Required, with at least one entry, when changeKind is implementation; analysis uses these only for artifacts.' },
+            verification: { type: 'array', description: 'Optional repository-relative checks or commands the target should run and report.' },
           },
         },
       },
@@ -143,11 +161,14 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       exec.signal.throwIfAborted()
       const activityName = singleLine(args.activityName, 'Activity name', 120)
       const objective = singleLine(args.objective, 'Objective', 2_000)
+      const changeKind = objectiveChangeKind(args.changeKind)
       const existingActivity = findActivity(ctx, activityName)
       const coordinator = requireCoordinatorWorkspace(ctx, agent)
-      const drafts = responsibilityDrafts(args.targets)
+      const drafts = responsibilityDrafts(args.targets, changeKind)
       const targets = await attachAll(ctx, drafts, agent.session.id)
-      const delta = configurationDelta(ctx, existingActivity, activityName, objective, coordinator.id, agent.session.id, targets)
+      const delta = configurationDelta(
+        ctx, existingActivity, activityName, objective, changeKind, coordinator.id, agent.session.id, targets,
+      )
       const review = renderReview(objective, activityName, existingActivity, coordinator.path, targets, delta)
       const reviewedFacts = JSON.stringify([existingActivity ?? null, coordinator, targets, delta])
 
@@ -174,7 +195,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       const currentCoordinator = requireCoordinatorWorkspace(ctx, agent)
       const currentTargets = await attachAll(ctx, drafts, agent.session.id)
       const currentDelta = configurationDelta(
-        ctx, currentActivity, activityName, objective, currentCoordinator.id, agent.session.id, currentTargets,
+        ctx, currentActivity, activityName, objective, changeKind, currentCoordinator.id, agent.session.id, currentTargets,
       )
       if (reviewedFacts !== JSON.stringify([currentActivity ?? null, currentCoordinator, currentTargets, currentDelta])) {
         return 'Nothing was linked, recorded or prompted: the reviewed Activity, target or configuration changed. Prepare a fresh objective.'
@@ -231,6 +252,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         }
         dispatched.push({
           ...target,
+          allowedPaths: [...target.allowedPaths],
+          verification: [...target.verification],
           responsibilityId: delivery.responsibilityId,
           requestId: delivery.requestId,
           afterSeq: state.cursor,
@@ -326,10 +349,19 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           const report = objectiveReportDetail(events, target.requestId)
           const lines = [`## ${target.title} — Session ${sessionId}`, `Observed state at collection: ${describeState(observed)}.`]
           if (report === undefined) {
-            lines.push(`No attributable completed result (${value.reason}); inspect the exact target before deciding whether more work is needed.`)
+            const after = await ctx.sessionController.state({ sessionId }, exec.signal)
+            lines.push(after.running || (after.queue?.length ?? 0) > 0 || after.pendingInput.length > 0
+              ? 'Target is still running; no completed result yet. Call collect again after it settles; do not inspect or replace its work.'
+              : `No attributable completed result (${value.reason}); inspect the exact target before deciding whether more work is needed.`)
           } else {
             const reportWarning = await recordReport(ctx, activity.id, target, report)
             lines.push(formatReport(report))
+            if (target.changeKind === 'implementation') {
+              lines.push('Implementation is a target self-report, not independent verification. Inspect the exact working tree and the listed verification before declaring the objective accomplished.')
+            }
+            if (target.changeKind === 'read-only' && events.some(event => event.type === 'tool/call' && WRITE_TOOL_NAMES.has(event.data.name))) {
+              lines.push('Authority warning: a strictly read-only target invoked a file-write tool. Inspect the target working tree and do not treat the objective as accomplished without resolving this.')
+            }
             if (reportWarning !== undefined) lines.push(reportWarning)
           }
           if (observationWarning !== undefined) lines.push(observationWarning)
@@ -382,15 +414,17 @@ async function materializeTargets(
 
 /** One bounded responsibility per project, validated before any target is resolved or shown.
  * @param value - model-supplied per-project responsibility entries.
+ * @param changeKind - authority shared by every target in this objective.
  * @returns The drafts in the order supplied.
  * @throws {Error} when an entry is missing, exceeds a review bound, or is not single-line.
  */
-function responsibilityDrafts(value: readonly unknown[]): ResponsibilityDraft[] {
+function responsibilityDrafts(value: readonly unknown[], changeKind: ChangeKind): ResponsibilityDraft[] {
   if (value.length === 0) throw new Error('Name at least one project with one bounded responsibility.')
   if (value.length > MAX_TARGETS) throw new Error(`Name at most ${MAX_TARGETS} projects.`)
   return value.map((entry, index) => {
     if (typeof entry !== 'object' || entry === null) throw new Error(`Target ${index + 1} must be an object.`)
     const record = entry as Record<string, unknown>
+    const allowedPaths = allowedPathList(record.allowedPaths, `Target ${index + 1} allowedPaths`, changeKind === 'implementation')
     return {
       path: singleLine(record.path, `Target ${index + 1} path`, 1_024),
       task: singleLine(record.task, `Target ${index + 1} task`, REVIEW_LIMITS.task),
@@ -399,8 +433,37 @@ function responsibilityDrafts(value: readonly unknown[]): ResponsibilityDraft[] 
       outOfScope: scopeList(record.outOfScope, `Target ${index + 1} outOfScope`, false),
       prerequisites: scopeList(record.prerequisites, `Target ${index + 1} prerequisites`, false),
       conflictingWork: scopeList(record.conflictingWork, `Target ${index + 1} conflictingWork`, false),
+      changeKind,
+      allowedPaths,
+      verification: scopeList(record.verification, `Target ${index + 1} verification`, false),
     }
   })
+}
+
+/** Resolve the shared authority from the model's optional choice; read-only is the safe default. */
+function objectiveChangeKind(value: unknown): ChangeKind {
+  if (value === undefined || value === null) return 'read-only'
+  if (value === 'read-only' || value === 'analysis' || value === 'implementation') return value
+  throw new Error('changeKind must be read-only, analysis, or implementation.')
+}
+
+/** Validate repository-relative implementation paths; absolute paths and traversal are refused. */
+function allowedPathList(value: unknown, field: string, required: boolean): string[] {
+  if (value === undefined || value === null) {
+    if (required) throw new Error(`${field} must name at least one repository-relative path.`)
+    return []
+  }
+  if (!Array.isArray(value)) throw new Error(`${field} must be an array of repository-relative paths.`)
+  const items = value.map((item, index) => singleLine(item, `${field}[${index + 1}]`, 512))
+  if (items.length === 0 && required) throw new Error(`${field} must name at least one repository-relative path.`)
+  if (items.length > 16) throw new Error(`${field} must not exceed 16 paths.`)
+  for (const item of items) {
+    if (item.startsWith('/') || /^[A-Za-z]:/u.test(item) || item.split(/[\\/]/u).includes('..')) {
+      throw new Error(`${field} must contain repository-relative paths without parent traversal; "${item}" is not one.`)
+    }
+    if (item === '.' || item === './') throw new Error(`${field} must name a narrower path than the repository root.`)
+  }
+  return items
 }
 
 function singleLine(value: unknown, field: string, maximum: number): string {
@@ -659,13 +722,14 @@ function requireCoordinatorWorkspace(ctx: Context, agent: Agent): { id: string; 
 }
 
 /**
- * Resolve each project path to its single reusable root Session, or to a planned creation.
- * Never infer intent from Workspace Session ordering and never guess among several Sessions.
+ * Resolve each project path to one reusable root Session, or to a planned creation.
+ * Multiple root Sessions are ordinary; select the newest idle one so the owner never
+ * has to administer Session choice. The approval review names the exact selected identity.
  * @param ctx - context with the Workspace registry, live Agents, and Session persistence.
  * @param paths - absolute project Workspace roots named by the owner.
  * @param coordinatorId - the coordinating root Session, never a target.
  * @returns one resolved target per path, in the order supplied.
- * @throws {Error} when a path is unknown, ambiguous, duplicated, or holds more than one root Session.
+ * @throws {Error} when a path is unknown, duplicated, or resolves to no reusable root Session.
  */
 export async function resolveTargets(ctx: Context, paths: readonly string[], coordinatorId: SessionId): Promise<readonly ResolvedTarget[]> {
   if (paths.length === 0) throw new Error('Name at least one project Workspace root.')
@@ -680,24 +744,32 @@ export async function resolveTargets(ctx: Context, paths: readonly string[], coo
     const workspace = matches[0]
     if (workspace === undefined) throw new Error(`No registered Workspace has the path "${path}".`)
     if (matches.length > 1) throw new Error(`Workspace path "${path}" is ambiguous.`)
-    const candidates: SessionId[] = []
+    const candidates: { readonly id: SessionId; readonly createdAt: number; readonly busy: boolean }[] = []
     for (const id of new Set(workspace.sessionIds)) {
       if (id === coordinatorId) continue
       const header = ctx.agents.get(id)?.session.header ?? (await ctx.sessionPersistence.stat(id))?.header
-      if (header?.id === id && header.origin !== 'subagent' && header.cwd === workspace.path) candidates.push(id)
+      if (header?.id !== id || header.origin === 'subagent' || header.cwd !== workspace.path) continue
+      candidates.push({
+        id,
+        createdAt: header.createdAt,
+        busy: ctx.agents.get(id)?.status === 'running',
+      })
     }
-    if (candidates.length > 1) {
-      throw new Error(`Workspace "${workspace.title}" has multiple root Sessions. Open Coordinate Activity and use its target Session picker, or name a Workspace with at most one root Session.`)
-    }
-    const sessionId = candidates[0]
-    if (sessionId !== undefined && targets.some(target => target.sessionId === sessionId)) {
+    // Prefer an idle Session, then the newest. This is a deterministic reuse policy,
+    // not an inferred intent: the owner sees and authorizes the exact selected ID.
+    const selected = [...candidates].sort((left, right) => {
+      if (left.busy !== right.busy) return left.busy ? 1 : -1
+      return right.createdAt - left.createdAt
+    })[0]
+    if (selected !== undefined && targets.some(target => target.sessionId === selected.id)) {
       throw new Error('The same Session cannot be a target twice.')
     }
     targets.push({
       title: workspace.title,
       path: workspace.path,
       workspaceId: String(workspace.id),
-      sessionId: sessionId === undefined ? null : String(sessionId),
+      sessionId: selected === undefined ? null : String(selected.id),
+      rootSessionCount: candidates.length,
     })
   }
   return targets
@@ -707,6 +779,7 @@ interface Delta {
   readonly createActivity: boolean
   readonly activityName: string
   readonly activityObjective: string
+  readonly changeKind: ChangeKind
   readonly workspaceLinks: readonly string[]
   readonly sessionLinks: readonly string[]
   readonly createSessionWorkspaceIds: readonly string[]
@@ -717,6 +790,7 @@ function configurationDelta(
   activity: Activity | undefined,
   activityName: string,
   objective: string,
+  changeKind: ChangeKind,
   coordinatorWorkspaceId: string,
   coordinatorId: SessionId,
   targets: readonly PlannedTarget[],
@@ -729,6 +803,7 @@ function configurationDelta(
     createActivity: activity === undefined,
     activityName,
     activityObjective: activity?.objective ?? objective,
+    changeKind,
     workspaceLinks: [coordinatorWorkspaceId, ...targets.map(target => target.workspaceId)]
       .filter(id => !associations.workspaceIds.includes(WorkspaceId(id))),
     sessionLinks: [String(coordinatorId), ...existingSessionIds]
@@ -778,6 +853,7 @@ function renderReview(
       : `Activity: ${activity.name} (${String(activity.id)})`,
     ...(activity === undefined ? [] : [`Saved Activity objective: ${activity.objective}`]),
     `Coordinator: ${coordinatorPath}`,
+    changeAuthorityLine(delta.changeKind),
     `Responsibilities (${targets.length}), one exact prompt each:`,
     ...targets.flatMap((target, index) => renderResponsibility(target, index)),
     'Configuration this applies if you allow it:',
@@ -787,16 +863,39 @@ function renderReview(
     delta.sessionLinks.length === 0 ? '- no new Session links' : `- link Sessions: ${delta.sessionLinks.join(', ')}`,
     '',
     'Allowing runs exactly this: that Activity state, those idempotent Activity links, one durable responsibility record per target, and one prompt per target above.',
-    'It creates only the listed root Sessions, using the current default permission preset for new Sessions. It does not change existing Session permissions, repository permissions, or grant repository write access.',
-    'An existing single root Session in a project Workspace is reused; a Workspace with more than one is refused rather than guessed.',
-    'Targets answer under their own Session permissions; a read-only task is instructed, not enforced.',
+    delta.changeKind === 'implementation'
+      ? 'The authorization covers only each target\'s listed paths and scope. Targets must preserve pre-existing uncommitted changes and may not commit, push, merge, deploy, publish, or change permissions.'
+      : delta.changeKind === 'analysis'
+        ? 'The authorization covers only analysis artifacts and receipts under each target\'s listed paths. Product code, tests, configuration, and unrelated files remain out of scope.'
+        : 'Targets are instructed not to create, modify, or delete repository files; their own Session permissions are unchanged.',
+    'It creates only the listed root Sessions, using the current default permission preset for new Sessions. It does not change existing Session permissions or repository permissions.',
+    'An existing idle root Session is reused; when several exist, the newest idle one is selected and named above.',
+    'Targets answer under their own Session permissions; these instructions do not grant permissions beyond them.',
   ].join('\n')
 }
 
+/** Describe the exact authority the owner is being asked to grant. */
+function changeAuthorityLine(kind: ChangeKind): string {
+  if (kind === 'implementation') {
+    return 'Change authority: implementation. Targets may modify repository files only inside their listed allowed paths and scope, and may run the listed verification. No commit, push, merge, deploy, publish, or permission change.'
+  }
+  if (kind === 'analysis') {
+    return 'Change authority: analysis artifacts only. Targets may create or update artifacts and receipts only inside their listed allowed paths; product code, tests, configuration, and unrelated files remain out of scope.'
+  }
+  return 'Change authority: strictly read-only. Targets are instructed not to create, modify, or delete repository files.'
+}
+
 function renderResponsibility(target: PlannedTarget, index: number): string[] {
+  const session = target.sessionId === null
+    ? 'new root Session created on allow'
+    : `Session ${target.sessionId}${target.rootSessionCount > 1 ? ` (newest of ${target.rootSessionCount} reusable root Sessions)` : ''}`
+  const pathLabel = target.changeKind === 'implementation' ? 'Authorized paths' : 'Artifact paths'
   return [
     '',
-    `${index + 1}. ${target.title} — ${target.path} — ${target.sessionId === null ? 'new root Session created on allow' : `Session ${target.sessionId}`}`,
+    `${index + 1}. ${target.title} — ${target.path} — ${session}`,
+    `   Change kind: ${target.changeKind}`,
+    ...(target.allowedPaths.length === 0 ? [] : [`   ${pathLabel}: ${target.allowedPaths.join(' | ')}`]),
+    ...(target.verification.length === 0 ? [] : [`   Verification: ${target.verification.join(' | ')}`]),
     `   Task: ${target.task}`,
     `   Expected outcome: ${target.expectedOutcome}`,
     `   In scope: ${target.inScope.join(' | ')}`,
@@ -823,6 +922,23 @@ function notAuthorized(review: string, outcome: string, policy: ApprovalPolicy):
 }
 
 function renderTask(activity: Activity, target: Target): string {
+  const authority = target.changeKind === 'implementation'
+    ? [
+      'Change authority: implementation.',
+      `Authorized paths: ${target.allowedPaths.join(' | ')}`,
+      ...(target.verification.length === 0 ? [] : [`Verification to run: ${target.verification.join(' | ')}`]),
+      'You may modify repository files only within those paths and this scope. Preserve pre-existing uncommitted changes; do not revert, stash, clean, or overwrite unrelated files. Run the listed verification where applicable. Do not commit, push, merge, deploy, publish, or change permissions. Report the exact files changed, commands run, and results.',
+    ]
+    : target.changeKind === 'analysis'
+      ? [
+        'Change authority: analysis artifacts only.',
+        ...(target.allowedPaths.length === 0 ? [] : [`Artifact paths: ${target.allowedPaths.join(' | ')}`]),
+        'You may create or update analysis artifacts and receipts only under those paths. Do not modify product code, tests, configuration, or unrelated files. Do not commit, push, merge, deploy, publish, or change permissions.',
+      ]
+      : [
+        'Change authority: strictly read-only.',
+        'Do not create, modify, or delete repository files. Report findings and uncertainty only.',
+      ]
   return [
     `Superagent objective from the owner — ${activity.name}`,
     `Objective: ${target.task}`,
@@ -831,7 +947,8 @@ function renderTask(activity: Activity, target: Target): string {
     ...(target.outOfScope.length === 0 ? [] : [`Out of scope: ${target.outOfScope.join(' | ')}`]),
     ...(target.prerequisites.length === 0 ? [] : [`Prerequisites: ${target.prerequisites.join(' | ')}`]),
     ...(target.conflictingWork.length === 0 ? [] : [`Known conflicting work: ${target.conflictingWork.join(' | ')}`]),
-    'Keep to this scope, do not change repository state, and report uncertainty explicitly.',
+    ...authority,
+    'Work under this Session\'s own runtime, permissions, and repository context; this authorization does not grant new permissions.',
   ].join('\n')
 }
 

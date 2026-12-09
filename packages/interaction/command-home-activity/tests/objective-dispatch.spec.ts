@@ -66,6 +66,8 @@ interface TargetInput {
   readonly outOfScope: string[]
   readonly prerequisites: string[]
   readonly conflictingWork: string[]
+  readonly allowedPaths?: string[]
+  readonly verification?: string[]
 }
 
 /** Minimal structural view of the receipt the pursue result ends with. */
@@ -77,6 +79,9 @@ interface ReceiptTarget {
   readonly responsibilityId: string
   readonly requestId: string
   readonly afterSeq: number
+  readonly changeKind?: string
+  readonly allowedPaths?: string[]
+  readonly verification?: string[]
 }
 
 interface Receipt {
@@ -271,6 +276,8 @@ function target(workspace: FakeWorkspace, task: string, options: {
   outOfScope?: string[]
   prerequisites?: string[]
   conflictingWork?: string[]
+  allowedPaths?: string[]
+  verification?: string[]
 } = {}): TargetInput {
   return {
     path: workspace.path,
@@ -280,6 +287,8 @@ function target(workspace: FakeWorkspace, task: string, options: {
     outOfScope: options.outOfScope ?? [],
     prerequisites: options.prerequisites ?? [],
     conflictingWork: options.conflictingWork ?? [],
+    ...(options.allowedPaths === undefined ? {} : { allowedPaths: options.allowedPaths }),
+    ...(options.verification === undefined ? {} : { verification: options.verification }),
   }
 }
 
@@ -525,8 +534,8 @@ it('settles an uncertain delivery and tells the coordinator not to repeat it', a
   expect(history?.facts.find(fact => fact.kind === 'dispatch-settled')).toMatchObject({ outcome: 'uncertain' })
 })
 
-it('refuses duplicate paths and an ambiguous multi-root Workspace before approval', async () => {
-  const test = await harness()
+it('refuses duplicate paths and reuses the newest idle root Session when several exist', async () => {
+  const test = await harness({ approval: 'allowed-once' })
   const duplicate = target(test.consumerWorkspace, 'Survey the consumer module')
 
   await expect(invoke(test, PURSUE, pursueArgs(test, 'Survey both projects', [duplicate, { ...duplicate }])))
@@ -538,12 +547,61 @@ it('refuses duplicate paths and an ambiguous multi-root Workspace before approva
   const extra = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.apiWorkspace.path } })
   test.apiWorkspace.sessionIds.push(extra.id)
 
-  await expect(invoke(test, PURSUE, pursueArgs(test, 'Survey the API module', [
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the API module', [
     target(test.apiWorkspace, 'Survey the API module'),
-  ]))).rejects.toThrow('multiple root Sessions')
+  ]))
+  expect(test.approvalReasons[0]).toContain('newest of 2 reusable root Sessions')
+  expect(test.prompts).toHaveLength(1)
+  expect(test.prompts[0]?.sessionId).toBe(extra.id)
+  expect(receiptOf(result).targets[0]?.sessionId).toBe(String(extra.id))
+  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toHaveLength(1)
+})
+
+it('dispatches an explicitly authorized implementation with paths and verification', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const inputs = [
+    target(test.consumerWorkspace, 'Repair the consumer contributor guide', {
+      allowedPaths: ['CONTRIBUTING.md', 'tests/test_repo_contract.py'],
+      verification: ['python -m pytest tests/test_repo_contract.py -q'],
+    }),
+    target(test.apiWorkspace, 'Correct the API agent guide', {
+      allowedPaths: ['docs/AGENTS.md'],
+      verification: ['python -m pytest tests/test_docs_identity.py -q'],
+    }),
+  ]
+
+  const result = await invoke(test, PURSUE, {
+    activityName: test.activity.name,
+    objective: 'Repair the repository identity documentation and add focused regression checks.',
+    changeKind: 'implementation',
+    targets: inputs,
+  })
+
+  expect(test.approvalReasons[0]).toContain('Change authority: implementation')
+  expect(test.approvalReasons[0]).toContain('Authorized paths: CONTRIBUTING.md | tests/test_repo_contract.py')
+  expect(test.approvalReasons[0]).toContain('Verification: python -m pytest tests/test_repo_contract.py -q')
+  expect(test.prompts).toHaveLength(2)
+  for (const prompt of test.prompts) {
+    expect(prompt.text).toContain('Change authority: implementation')
+    expect(prompt.text).toContain('You may modify repository files only within those paths')
+    expect(prompt.text).not.toContain('strictly read-only')
+  }
+  const receipt = receiptOf(result)
+  expect(receipt.targets).toHaveLength(2)
+  expect(receipt.targets.every(target => target.changeKind === 'implementation')).toBe(true)
+  expect(receipt.targets[0]?.allowedPaths).toEqual(['CONTRIBUTING.md', 'tests/test_repo_contract.py'])
+})
+
+it('refuses implementation without an explicit allowed path before approval', async () => {
+  const test = await harness()
+  await expect(invoke(test, PURSUE, {
+    activityName: test.activity.name,
+    objective: 'Change the repository without naming a path.',
+    changeKind: 'implementation',
+    targets: [target(test.consumerWorkspace, 'Unscoped implementation')],
+  })).rejects.toThrow('must name at least one repository-relative path')
   expect(test.approvalRequests).toEqual([])
   expect(test.prompts).toEqual([])
-  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toEqual([])
 })
 
 it('collects one attributed report, records it once, and rejects ids outside the receipt', async () => {

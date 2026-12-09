@@ -133,7 +133,7 @@ function render(targets: readonly WorkspaceTarget[], unreadable: readonly Unread
   }
   lines.push(
     '',
-    'An objective target may have one existing root Session, which is reused, or no root Session, in which case the objective route creates one. A Workspace with more than one requires the owner to choose the exact Session in Coordinate Activity.',
+    'An objective target may have one existing root Session, which is reused, or no root Session, in which case the objective route creates one. When several root Sessions exist, the objective route reuses the newest idle one and names its exact identity in the approval review; the owner can use Coordinate Activity to target a different Session explicitly.',
     'For an objective that spans these Workspaces, call pursue_activity_objective with one bounded responsibility per Workspace instead of investigating several repositories directly in this conversation. It reuses the single existing root Session and creates one when none exists.',
     'Choose the Workspace whose registered purpose matches the objective. Do not target this conversation, and do not read Harness storage to identify a Session.',
   )

@@ -40,7 +40,8 @@ const OBJECTIVE_COORDINATION_GUIDANCE = [
   'Multi-repository objectives:',
   'When the owner asks for investigation or development across more than one registered project Workspace, coordinate the work instead of investigating each repository directly in this conversation.',
   'Call list_coordination_workspaces to identify the exact registered Workspace roots, then call pursue_activity_objective with one bounded responsibility per project. It presents the Activity, the existing or newly created root Sessions, the links, and the exact responsibilities as one owner approval; on allow it creates the missing root Sessions and Activity, dispatches one prompt per target, and records durable responsibility facts.',
-  'After dispatch, call collect_activity_objective_results with exactly the Session ids in its receipt, then consolidate the attributed target reports and state uncertainty. Do not create child agents for the individual repositories and do not perform their investigations in this conversation.',
+  'Choose changeKind deliberately: read-only for investigations, analysis for artifact-only work, and implementation only when the owner explicitly requests repository changes. Implementation requires each target\'s repository-relative allowedPaths and should list verification; it authorizes edits only inside that scope and still forbids commit, push, merge, deploy, publish, and permission changes.',
+  'After dispatch, call collect_activity_objective_results with exactly the Session ids in its receipt, then consolidate the attributed target reports and state uncertainty. For implementation, inspect the exact target working trees and run or confirm the listed verification before declaring the objective accomplished. Do not create child agents for the individual repositories and do not perform their investigations in this conversation.',
 ].join('\n')
 
 export const name = 'command-home-activity'
