@@ -720,6 +720,14 @@ it('collects one attributed report, records it once, and rejects ids outside the
   expect(verified).toContain('does not record owner acceptance')
   expect(historyKinds(test)).toContain('verification-recorded')
 
+  await expect(invoke(test, VERIFY, {
+    sessionId: sent.sessionId,
+    result: 'passed',
+    source: 'git diff',
+    summary: 'A path outside the authorized read-only scope.',
+    changedPaths: ['src/outside.ts'],
+  })).rejects.toThrow('outside the authorized paths')
+
   await expect(invoke(test, COLLECT, { sessionIds: [String(test.secondaryCoordinator.session.id)] }))
     .rejects.toThrow('No receipt among the most recent 8')
   await expect(invoke(test, COLLECT, { sessionIds: [sent.sessionId] }, test.secondaryCoordinator))

@@ -10,7 +10,7 @@ const receipt = {
   activityId: 'activity', coordinatorSessionId: coordinator, coordinatorWorkspaceId: 'coordinator-workspace',
   targets: [{
     title: 'Consumer', path: 'C:/Projects/Consumer', workspaceId: 'workspace', sessionId: 'target',
-    responsibilityId, requestId, afterSeq: 0, changeKind: 'read-only', allowedPaths: [], verification: [],
+    responsibilityId, requestId, afterSeq: 0, changeKind: 'read-only', allowedPaths: [], verification: [], baselineDirtyPaths: [],
   }],
 }
 const event = (type: string, seq: number, data: object): SessionEvent => ({ type, seq, data, time: 0 } as SessionEvent)
@@ -140,11 +140,11 @@ it('selects the newest idle root Session and excludes child, foreign and coordin
   ctx.provide('agents', { get: () => undefined } as never)
   ctx.provide('sessionPersistence', { stat: async (id: string) => ({ header: headers.get(SessionId(id)) }) } as never)
   await expect(resolveTargets(ctx, [path], coordinator)).resolves.toEqual([
-    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: target, rootSessionCount: 1, selection: 'newest' },
+    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: target, rootSessionCount: 1, selection: 'newest', alternatives: [] },
   ])
   rows[0]!.sessionIds.push(other)
   await expect(resolveTargets(ctx, [path], coordinator)).resolves.toEqual([
-    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: other, rootSessionCount: 2, selection: 'newest' },
+    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: other, rootSessionCount: 2, selection: 'newest', alternatives: [target] },
   ])
   rows.push({ ...rows[0]!, id: 'duplicate' })
   await expect(resolveTargets(ctx, [path], coordinator)).rejects.toThrow('ambiguous')
