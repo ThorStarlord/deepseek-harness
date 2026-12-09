@@ -590,6 +590,12 @@ it('dispatches an explicitly authorized implementation with paths and verificati
   expect(receipt.targets).toHaveLength(2)
   expect(receipt.targets.every(target => target.changeKind === 'implementation')).toBe(true)
   expect(receipt.targets[0]?.allowedPaths).toEqual(['CONTRIBUTING.md', 'tests/test_repo_contract.py'])
+  const history = test.ctx.homeActivityResponsibilities.list(test.activity.id)
+    .find(item => item.proposal.proposal.task === 'Repair the consumer contributor guide')
+  expect(history?.proposal.proposal.inScope).toContain('Authority: implementation; only the listed paths may change')
+  expect(history?.proposal.proposal.inScope).toContain('Authorized implementation path: CONTRIBUTING.md')
+  expect(history?.proposal.proposal.inScope).toContain('Enforcement boundary: instruction within the target Session; path-level filesystem enforcement is not added')
+  expect(history?.proposal.proposal.outOfScope).toContain('No commit, push, merge, deploy, publish, or permission change')
 })
 
 it('refuses implementation without an explicit allowed path before approval', async () => {

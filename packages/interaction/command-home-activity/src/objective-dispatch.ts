@@ -543,6 +543,23 @@ async function deliver(
   return { kind: 'accepted', responsibilityId, requestId }
 }
 
+/** Make the authorized scope and its enforcement boundary explicit in the durable proposal. */
+function durableAuthorization(target: Target): { inScope: string[]; outOfScope: string[] } {
+  const inScope = [...target.inScope]
+  const outOfScope = [...target.outOfScope]
+  if (target.changeKind === 'implementation') {
+    inScope.push('Authority: implementation; only the listed paths may change')
+    for (const path of target.allowedPaths) inScope.push(`Authorized implementation path: ${path}`)
+    inScope.push('Enforcement boundary: instruction within the target Session; path-level filesystem enforcement is not added')
+    outOfScope.push('No commit, push, merge, deploy, publish, or permission change')
+  } else if (target.changeKind === 'analysis') {
+    inScope.push('Authority: analysis artifacts only')
+    for (const path of target.allowedPaths) inScope.push(`Authorized analysis path: ${path}`)
+    inScope.push('Enforcement boundary: instruction within the target Session; product code remains out of scope')
+  }
+  return { inScope, outOfScope }
+}
+
 /** Write the durable proposal and its owner authorization before any prompt is delivered. */
 async function recordResponsibility(
   ctx: Context,
@@ -550,14 +567,15 @@ async function recordResponsibility(
   agent: Agent,
   target: Target,
 ): Promise<{ responsibilityId: ActivityResponsibilityId; requestId: string }> {
+  const authorization = durableAuthorization(target)
   const proposal = await ctx.homeActivityResponsibilities.createProposal({
     activityId: activity.id,
     requestId: activityResponsibilityRequestId(randomUUID()),
     coordinatingSessionId: agent.session.id,
     target: { workspaceId: WorkspaceId(target.workspaceId), sessionId: SessionId(target.sessionId) },
     task: target.task,
-    inScope: target.inScope,
-    outOfScope: target.outOfScope,
+    inScope: authorization.inScope,
+    outOfScope: authorization.outOfScope,
     expectedOutcome: target.expectedOutcome,
     prerequisites: target.prerequisites,
     conflictingWork: target.conflictingWork,
@@ -869,6 +887,7 @@ function renderReview(
         ? 'The authorization covers only analysis artifacts and receipts under each target\'s listed paths. Product code, tests, configuration, and unrelated files remain out of scope.'
         : 'Targets are instructed not to create, modify, or delete repository files; their own Session permissions are unchanged.',
     'It creates only the listed root Sessions, using the current default permission preset for new Sessions. It does not change existing Session permissions or repository permissions.',
+    'The approved authority, allowed paths, and instruction-only enforcement boundary are recorded with each responsibility. Detected changes remain target self-reports until the coordinator inspects the working tree.',
     'An existing idle root Session is reused; when several exist, the newest idle one is selected and named above.',
     'Targets answer under their own Session permissions; these instructions do not grant permissions beyond them.',
   ].join('\n')
