@@ -125,10 +125,19 @@ async function harness(options: { approval?: 'allowed-once' | 'rejected'; policy
     return created
   }
   const prompts: PromptRecord[] = []
+  const creations: string[] = []
   const unreachable = new Set<string>()
   ctx.provide('sessionController', {
     async state(request: { sessionId: SessionId }) {
       return stateOf(request.sessionId)
+    },
+    async create(request: { workspaceId?: string }) {
+      const workspace = request.workspaceId === undefined ? undefined : workspaces.get(request.workspaceId)
+      if (workspace === undefined) throw new Error('The fake Session Controller needs one registered Workspace.')
+      const session = ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: workspace.path } })
+      workspace.sessionIds.push(session.id)
+      creations.push(workspace.id)
+      return { sessionId: session.id }
     },
     async prompt(request: { requestId: string; sessionId: SessionId; content: readonly { type: string; text: string }[] }) {
       if (unreachable.has(request.sessionId)) throw new Error('target Session is unreachable')
@@ -145,9 +154,11 @@ async function harness(options: { approval?: 'allowed-once' | 'rejected'; policy
   } as never)
 
   const approvalRequests: string[] = []
+  const approvalReasons: string[] = []
   ctx.provide('approval', {
-    async request(request: { toolName: string }) {
+    async request(request: { toolName: string; reason?: string }) {
       approvalRequests.push(request.toolName)
+      if (request.reason !== undefined) approvalReasons.push(request.reason)
       return options.approval ?? 'rejected'
     },
     effectivePolicy() {
@@ -243,7 +254,9 @@ async function harness(options: { approval?: 'allowed-once' | 'rejected'; policy
     apiWorkspace,
     registeredTools,
     approvalRequests,
+    approvalReasons,
     prompts,
+    creations,
     stateOf,
     unreachable,
     storedEvents,
@@ -424,6 +437,46 @@ it('dispatches two exact responsibilities under trusted autonomy and links both 
     .toEqual(histories.map(history => String(history.id)).sort())
   expect(new Set(receipt.targets.map(entry => entry.requestId)))
     .toEqual(new Set(test.prompts.map(prompt => prompt.requestId)))
+})
+
+it('creates the missing Activity and one root Session per empty target Workspace under one approval', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  test.consumerWorkspace.sessionIds = []
+  test.apiWorkspace.sessionIds = []
+  const activityName = 'Cold-start development survey'
+  const inputs = [
+    target(test.consumerWorkspace, 'Survey the consumer project'),
+    target(test.apiWorkspace, 'Survey the API project'),
+  ]
+
+  const result = await invoke(test, PURSUE, {
+    activityName,
+    objective: 'Investigate both projects and recommend what to develop next.',
+    targets: inputs,
+  })
+
+  expect(result).toContain(`Objective authorization (owner-approval): ${activityName}`)
+  expect(test.approvalRequests).toEqual([PURSUE])
+  expect(test.approvalReasons[0]).toContain(`will create "${activityName}"`)
+  expect(test.approvalReasons[0]).toContain('create one new root Session in Workspace Consumer project')
+  expect(test.approvalReasons[0]).toContain('create one new root Session in Workspace API project')
+  expect(test.creations).toHaveLength(2)
+  expect(test.prompts).toHaveLength(2)
+
+  const activity = test.ctx.homeActivities.list().find(item => item.name === activityName)
+  if (activity === undefined) throw new Error('The approved objective did not create its Activity.')
+  const links = test.ctx.homeActivityAssociations.get(activity.id)
+  expect(links.workspaceIds).toHaveLength(3)
+  expect(links.sessionIds).toHaveLength(3)
+  expect(test.ctx.homeActivityResponsibilities.list(activity.id)).toHaveLength(2)
+
+  const receipt = receiptOf(result)
+  expect(receipt.activityId).toBe(String(activity.id))
+  expect(receipt.targets).toHaveLength(2)
+  for (const dispatched of receipt.targets) {
+    expect(test.prompts.some(prompt => String(prompt.sessionId) === dispatched.sessionId)).toBe(true)
+    expect(links.sessionIds.map(String)).toContain(dispatched.sessionId)
+  }
 })
 
 it('records and dispatches only the first target when the second target Session is busy', async () => {

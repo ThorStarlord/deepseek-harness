@@ -33,6 +33,15 @@ import { registerActivityCoordinationTargetsTool } from './coordination-targets.
 import { registerActivityCoordinationWorkspacesTool } from './coordination-workspaces.ts'
 import { registerActivityCoordinationResponsibilitiesTool } from './coordination-responsibilities.ts'
 import { registerActivityObjectiveTools } from './objective-dispatch.ts'
+import type {} from '@deepseek-ai/dsh-system-prompt'
+
+/** Stable model guidance for an objective spanning more than one registered project Workspace. */
+const OBJECTIVE_COORDINATION_GUIDANCE = [
+  'Multi-repository objectives:',
+  'When the owner asks for investigation or development across more than one registered project Workspace, coordinate the work instead of investigating each repository directly in this conversation.',
+  'Call list_coordination_workspaces to identify the exact registered Workspace roots, then call pursue_activity_objective with one bounded responsibility per project. It presents the Activity, the existing or newly created root Sessions, the links, and the exact responsibilities as one owner approval; on allow it creates the missing root Sessions and Activity, dispatches one prompt per target, and records durable responsibility facts.',
+  'After dispatch, call collect_activity_objective_results with exactly the Session ids in its receipt, then consolidate the attributed target reports and state uncertainty. Do not create child agents for the individual repositories and do not perform their investigations in this conversation.',
+].join('\n')
 
 export const name = 'command-home-activity'
 export const inject = [
@@ -145,6 +154,24 @@ export function apply(ctx: Context): void {
   ctx.effect(() => registerActivityCoordinationWorkspacesTool(ctx), 'Activity coordination Workspace discovery')
   ctx.effect(() => registerActivityCoordinationResponsibilitiesTool(ctx), 'Activity responsibility recovery view')
   ctx.effect(() => registerActivityObjectiveTools(ctx), 'Activity objective dispatch and result collection')
+  ctx.inject(['systemPrompt'], (scope) => {
+    scope.effect(() => scope.systemPrompt.context({
+      name: 'activity:objective-coordination',
+      order: scope.systemPrompt.getContextOrder('SUBAGENT_DELEGATION') + 1,
+      text: (context) => {
+        const agent = context.agent
+        if (agent === undefined || agent.session.header.origin === 'subagent') return ''
+        try {
+          const workspaces = ctx.workspaceRegistry.list()
+          const own = workspaces.filter(workspace => workspace.sessionIds.includes(agent.session.id))
+          const projects = workspaces.filter(workspace => !own.includes(workspace) && workspace.path !== agent.session.header.cwd)
+          return projects.length >= 2 ? OBJECTIVE_COORDINATION_GUIDANCE : ''
+        } catch (_error: unknown) {
+          return ''
+        }
+      },
+    }), 'Activity objective coordination guidance')
+  })
 }
 
 async function execute(

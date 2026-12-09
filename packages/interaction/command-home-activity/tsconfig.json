@@ -16,6 +16,7 @@
     { "path": "../../skill/skill" },
     { "path": "../../subagent/subagent" },
     { "path": "../../core/session" },
+    { "path": "../../core/system-prompt" },
     { "path": "../../session/session-persistence" },
     { "path": "../../workspace/workspace" }
   ]

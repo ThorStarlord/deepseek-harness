@@ -46,6 +46,12 @@ const REVIEW_LIMITS = {
   scopeStatement: 300,
 } as const
 
+/** Descriptive boundaries for an Activity this objective creates; they grant no authority. */
+const NEW_ACTIVITY_BOUNDARIES = Object.freeze({
+  inScope: Object.freeze(['Carry out the authorized objective through the linked project Sessions.']),
+  outOfScope: Object.freeze(['Do not modify repositories, permissions, or external state beyond the authorized target responsibilities.']),
+})
+
 const OUTPUT = {
   schema: { type: 'string' as const },
   render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
@@ -74,7 +80,14 @@ interface ResolvedTarget {
   readonly title: string
   readonly path: string
   readonly workspaceId: string
-  readonly sessionId: string
+  readonly sessionId: string | null
+}
+
+/** One resolved Workspace whose planned Session identity is known only after an approved create. */
+interface PlannedTarget extends ResponsibilityDraft {
+  readonly title: string
+  readonly workspaceId: string
+  readonly sessionId: string | null
 }
 
 const receiptSchema = z.object({
@@ -101,10 +114,10 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
 export function registerActivityObjectiveTools(ctx: Context): () => void {
   const pursue = ctx.tools.register(defineTool({
     name: PURSUE,
-    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta and the durable target root Sessions, presents one exact responsibility per project as ONE approval request, and only if the owner allows it links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. It never invents a target or grants authority beyond the reviewed responsibilities.',
+    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing the single existing root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. It never invents a target or grants authority beyond the reviewed responsibilities. Use it instead of investigating several registered project Workspaces directly in this conversation.',
     parameters: {
-      activityName: { type: 'string', required: true, description: 'Exact saved Activity name that frames the objective.' },
-      objective: { type: 'string', required: true, description: 'One-line objective, echoed in the approval review.' },
+      activityName: { type: 'string', required: true, description: 'Short exact Activity name derived from the objective; an existing Activity with exactly this name is reused, otherwise it is created with this objective.' },
+      objective: { type: 'string', required: true, description: 'One-line objective, echoed in the approval review and recorded when the Activity is created.' },
       targets: {
         type: 'array',
         required: true,
@@ -113,7 +126,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           type: 'object',
           additionalProperties: false,
           properties: {
-            path: { type: 'string', required: true, description: 'Absolute project Workspace root that already contains exactly one stored root Session.' },
+            path: { type: 'string', required: true, description: 'Absolute project Workspace root. Its single existing root Session is reused; when it has none, one is created on approval.' },
             task: { type: 'string', required: true, description: `Single-line task for this target, at most ${REVIEW_LIMITS.task} characters.` },
             expectedOutcome: { type: 'string', required: true, description: `Single-line outcome that would complete the task, at most ${REVIEW_LIMITS.expectedOutcome} characters.` },
             inScope: { type: 'array', required: true, description: `At least one single-line in-scope statement, at most ${REVIEW_LIMITS.scopeItems}.` },
@@ -128,13 +141,15 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     async execute(args, exec) {
       const agent = requireLiveRoot(ctx, exec.agent)
       exec.signal.throwIfAborted()
-      const activity = requireActivity(ctx, args.activityName)
+      const activityName = singleLine(args.activityName, 'Activity name', 120)
+      const objective = singleLine(args.objective, 'Objective', 2_000)
+      const existingActivity = findActivity(ctx, activityName)
       const coordinator = requireCoordinatorWorkspace(ctx, agent)
       const drafts = responsibilityDrafts(args.targets)
       const targets = await attachAll(ctx, drafts, agent.session.id)
-      const delta = configurationDelta(ctx, activity, coordinator.id, agent.session.id, targets)
-      const review = renderReview(args.objective, activity, coordinator.path, targets, delta)
-      const reviewedFacts = JSON.stringify([activity, coordinator, targets, delta])
+      const delta = configurationDelta(ctx, existingActivity, activityName, objective, coordinator.id, agent.session.id, targets)
+      const review = renderReview(objective, activityName, existingActivity, coordinator.path, targets, delta)
+      const reviewedFacts = JSON.stringify([existingActivity ?? null, coordinator, targets, delta])
 
       // Trusted autonomy is an owner-selected deployment mode, never something the model can
       // assert: it is read from the Host process environment, which only the owner controls.
@@ -155,28 +170,52 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       // Trusted mode is still an owner deployment choice; it does not excuse ambiguity.
       requireLiveRoot(ctx, agent)
       exec.signal.throwIfAborted()
-      const currentActivity = requireActivity(ctx, args.activityName)
+      const currentActivity = findActivity(ctx, activityName)
       const currentCoordinator = requireCoordinatorWorkspace(ctx, agent)
       const currentTargets = await attachAll(ctx, drafts, agent.session.id)
-      const currentDelta = configurationDelta(ctx, currentActivity, currentCoordinator.id, agent.session.id, currentTargets)
-      if (reviewedFacts !== JSON.stringify([currentActivity, currentCoordinator, currentTargets, currentDelta])) {
+      const currentDelta = configurationDelta(
+        ctx, currentActivity, activityName, objective, currentCoordinator.id, agent.session.id, currentTargets,
+      )
+      if (reviewedFacts !== JSON.stringify([currentActivity ?? null, currentCoordinator, currentTargets, currentDelta])) {
         return 'Nothing was linked, recorded or prompted: the reviewed Activity, target or configuration changed. Prepare a fresh objective.'
       }
 
-      const applied = await applyDelta(ctx, currentActivity, currentCoordinator.id, agent.session.id, currentTargets)
+      // The approval covers this creation and the creation of one root Session in each target
+      // Workspace that had none. Both are idempotent on retry: an Activity keeps its exact name,
+      // and an already-created Session is found as the single root Session next time.
+      const activity = currentActivity ?? await ctx.homeActivities.create({
+        name: activityName,
+        objective,
+        boundaries: {
+          inScope: [...NEW_ACTIVITY_BOUNDARIES.inScope],
+          outOfScope: [...NEW_ACTIVITY_BOUNDARIES.outOfScope],
+        },
+      })
+      let targetSessions: Target[]
+      try {
+        targetSessions = await materializeTargets(ctx, currentTargets, agent.session.id)
+      } catch (error: unknown) {
+        return [
+          `No prompt was sent: the approved Activity "${activity.name}" (${activity.id}) is saved, but every target Session could not be established.`,
+          `Cause: ${error instanceof Error ? error.message : 'unknown failure'}`,
+          'Inspect the registered Workspaces before preparing a fresh objective; any Session already created is reusable, and no responsibility was recorded.',
+        ].join('\n')
+      }
+
+      const applied = await applyDelta(ctx, activity, currentCoordinator.id, agent.session.id, targetSessions)
       const dispatched: AcceptedTarget[] = []
       const recorded: string[] = []
       let interruption: string | undefined
-      for (const target of currentTargets) {
+      for (const target of targetSessions) {
         exec.signal.throwIfAborted()
         const sessionId = SessionId(target.sessionId)
-        validateReceiptTarget(ctx, currentActivity, currentCoordinator.id, agent.session.id, target)
+        validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, target)
         const state = await ctx.sessionController.state({ sessionId }, exec.signal)
         if (state.running || (state.queue?.length ?? 0) > 0 || state.pendingInput.length > 0) {
           interruption = `Target ${target.title} is busy; no responsibility was recorded for it and remaining prompts were not sent.`
           break
         }
-        const delivery = await deliver(ctx, currentActivity, agent, target, exec.signal)
+        const delivery = await deliver(ctx, activity, agent, target, exec.signal)
         if (delivery.kind === 'admission-unavailable') {
           interruption = `No responsibility was recorded for ${target.title}: ${delivery.reason}. Remaining prompts were not sent.`
           break
@@ -198,14 +237,14 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         })
       }
       const receipt: ObjectiveReceipt = {
-        activityId: String(currentActivity.id),
+        activityId: String(activity.id),
         coordinatorSessionId: String(agent.session.id),
         coordinatorWorkspaceId: currentCoordinator.id,
         targets: dispatched,
       }
       return [
-        `Objective authorization (${authorization}): ${currentActivity.name}`,
-        `Objective: ${args.objective}`,
+        `Objective authorization (${authorization}): ${activity.name}`,
+        `Objective: ${objective}`,
         applied.length === 0 ? 'Configuration: already complete; nothing new was linked.' : `Configuration applied: ${applied.join('; ')}.`,
         ...(recorded.length === 0 ? [] : ['Durable responsibilities recorded:', ...recorded.map(item => `- ${item}`)]),
         // The interruption precedes the receipt because the receipt must stay the last line, which
@@ -306,14 +345,39 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
   return () => { pursue(); collect() }
 }
 
-/** Resolve every draft path to exactly one root Session and attach its responsibility. */
-async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], coordinatorId: SessionId): Promise<Target[]> {
+/** Resolve every draft path to exactly one reused root Session or one planned creation. */
+async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], coordinatorId: SessionId): Promise<PlannedTarget[]> {
   const resolved = await resolveTargets(ctx, drafts.map(draft => draft.path), coordinatorId)
   return resolved.map((target, index) => {
     const draft = drafts[index]
     if (draft === undefined) throw new Error('Every resolved target requires one responsibility.')
     return { ...target, ...draft }
   })
+}
+
+/** Create one ordinary root Session only for each target the owner approved without an existing one. */
+async function materializeTargets(
+  ctx: Context,
+  planned: readonly PlannedTarget[],
+  coordinatorId: SessionId,
+): Promise<Target[]> {
+  const targets: Target[] = []
+  for (const target of planned) {
+    if (target.sessionId !== null) {
+      targets.push({ ...target, sessionId: target.sessionId })
+      continue
+    }
+    const created = await ctx.sessionController.create({ workspaceId: WorkspaceId(target.workspaceId) })
+    if (created.sessionId === coordinatorId) {
+      throw new Error(`The new root Session in "${target.title}" resolved to the coordinating Session.`)
+    }
+    const header = ctx.agents.get(created.sessionId)?.session.header ?? (await ctx.sessionPersistence.stat(created.sessionId))?.header
+    if (header?.id !== created.sessionId || header.origin === 'subagent' || header.cwd !== target.path) {
+      throw new Error(`The new root Session in "${target.title}" does not match its Workspace root.`)
+    }
+    targets.push({ ...target, sessionId: String(created.sessionId) })
+  }
+  return targets
 }
 
 /** One bounded responsibility per project, validated before any target is resolved or shown.
@@ -578,12 +642,11 @@ function requireLiveRoot(ctx: Context, agent: Agent | undefined): Agent {
   return agent
 }
 
-function requireActivity(ctx: Context, name: string): Activity {
+/** Find the single saved Activity with this exact name, or none when the plan may create it. */
+function findActivity(ctx: Context, name: string): Activity | undefined {
   const matches = ctx.homeActivities.list().filter(item => item.name === name)
-  const activity = matches[0]
-  if (activity === undefined) throw new Error(`No saved Activity is named "${name}".`)
-  if (matches.length > 1) throw new Error('The Activity name is ambiguous; choose the exact Activity in coordination.')
-  return activity
+  if (matches.length > 1) throw new Error('The Activity name is ambiguous; choose a distinct name for this objective.')
+  return matches[0]
 }
 
 function requireCoordinatorWorkspace(ctx: Context, agent: Agent): { id: string; path: string } {
@@ -596,13 +659,13 @@ function requireCoordinatorWorkspace(ctx: Context, agent: Agent): { id: string; 
 }
 
 /**
- * Resolve each project path to exactly one matching durable root Session.
- * Never infer intent from Workspace Session ordering.
+ * Resolve each project path to its single reusable root Session, or to a planned creation.
+ * Never infer intent from Workspace Session ordering and never guess among several Sessions.
  * @param ctx - context with the Workspace registry, live Agents, and Session persistence.
  * @param paths - absolute project Workspace roots named by the owner.
  * @param coordinatorId - the coordinating root Session, never a target.
  * @returns one resolved target per path, in the order supplied.
- * @throws {Error} when a path is unknown, ambiguous, duplicated, or lacks exactly one root Session.
+ * @throws {Error} when a path is unknown, ambiguous, duplicated, or holds more than one root Session.
  */
 export async function resolveTargets(ctx: Context, paths: readonly string[], coordinatorId: SessionId): Promise<readonly ResolvedTarget[]> {
   if (paths.length === 0) throw new Error('Name at least one project Workspace root.')
@@ -623,35 +686,54 @@ export async function resolveTargets(ctx: Context, paths: readonly string[], coo
       const header = ctx.agents.get(id)?.session.header ?? (await ctx.sessionPersistence.stat(id))?.header
       if (header?.id === id && header.origin !== 'subagent' && header.cwd === workspace.path) candidates.push(id)
     }
-    const sessionId = candidates[0]
-    if (sessionId === undefined) throw new Error(`Workspace "${workspace.title}" has no matching stored root Session.`)
-    if (candidates.length !== 1) {
-      throw new Error(`Workspace "${workspace.title}" has multiple root Sessions. Open Coordinate Activity and use its target Session picker, or name a Workspace with exactly one root Session.`)
+    if (candidates.length > 1) {
+      throw new Error(`Workspace "${workspace.title}" has multiple root Sessions. Open Coordinate Activity and use its target Session picker, or name a Workspace with at most one root Session.`)
     }
-    if (targets.some(target => target.sessionId === sessionId)) throw new Error('The same Session cannot be a target twice.')
-    targets.push({ title: workspace.title, path: workspace.path, workspaceId: String(workspace.id), sessionId: String(sessionId) })
+    const sessionId = candidates[0]
+    if (sessionId !== undefined && targets.some(target => target.sessionId === sessionId)) {
+      throw new Error('The same Session cannot be a target twice.')
+    }
+    targets.push({
+      title: workspace.title,
+      path: workspace.path,
+      workspaceId: String(workspace.id),
+      sessionId: sessionId === undefined ? null : String(sessionId),
+    })
   }
   return targets
 }
 
 interface Delta {
+  readonly createActivity: boolean
+  readonly activityName: string
+  readonly activityObjective: string
   readonly workspaceLinks: readonly string[]
   readonly sessionLinks: readonly string[]
+  readonly createSessionWorkspaceIds: readonly string[]
 }
 
 function configurationDelta(
   ctx: Context,
-  activity: Activity,
+  activity: Activity | undefined,
+  activityName: string,
+  objective: string,
   coordinatorWorkspaceId: string,
   coordinatorId: SessionId,
-  targets: readonly Target[],
+  targets: readonly PlannedTarget[],
 ): Delta {
-  const associations = ctx.homeActivityAssociations.get(activity.id)
+  const associations: { readonly workspaceIds: readonly WorkspaceId[]; readonly sessionIds: readonly SessionId[] } = activity === undefined
+    ? { workspaceIds: [], sessionIds: [] }
+    : ctx.homeActivityAssociations.get(activity.id)
+  const existingSessionIds = targets.flatMap(target => target.sessionId === null ? [] : [target.sessionId])
   return {
+    createActivity: activity === undefined,
+    activityName,
+    activityObjective: activity?.objective ?? objective,
     workspaceLinks: [coordinatorWorkspaceId, ...targets.map(target => target.workspaceId)]
       .filter(id => !associations.workspaceIds.includes(WorkspaceId(id))),
-    sessionLinks: [String(coordinatorId), ...targets.map(target => target.sessionId)]
+    sessionLinks: [String(coordinatorId), ...existingSessionIds]
       .filter(id => !associations.sessionIds.includes(SessionId(id))),
+    createSessionWorkspaceIds: targets.filter(target => target.sessionId === null).map(target => target.workspaceId),
   }
 }
 
@@ -678,33 +760,43 @@ async function applyDelta(
 
 function renderReview(
   objective: string,
-  activity: Activity,
+  activityName: string,
+  activity: Activity | undefined,
   coordinatorPath: string,
-  targets: readonly Target[],
+  targets: readonly PlannedTarget[],
   delta: Delta,
 ): string {
+  const createdSessions = delta.createSessionWorkspaceIds.map((workspaceId) => {
+    const target = targets.find(item => item.workspaceId === workspaceId)
+    return `- create one new root Session in Workspace ${target?.title ?? workspaceId} (${target?.path ?? 'unknown path'})`
+  })
   return [
     'Superagent objective authorization',
     `Objective: ${objective}`,
-    `Activity: ${activity.name} (${String(activity.id)})`,
-    `Saved Activity objective: ${activity.objective}`,
+    activity === undefined
+      ? `Activity: will create "${activityName}" with this objective`
+      : `Activity: ${activity.name} (${String(activity.id)})`,
+    ...(activity === undefined ? [] : [`Saved Activity objective: ${activity.objective}`]),
     `Coordinator: ${coordinatorPath}`,
     `Responsibilities (${targets.length}), one exact prompt each:`,
     ...targets.flatMap((target, index) => renderResponsibility(target, index)),
     'Configuration this applies if you allow it:',
+    delta.createActivity ? `- create the Activity "${delta.activityName}"` : '- reuse the existing Activity; no new Activity',
+    ...createdSessions,
     delta.workspaceLinks.length === 0 ? '- no new Workspace links' : `- link Workspaces: ${delta.workspaceLinks.join(', ')}`,
     delta.sessionLinks.length === 0 ? '- no new Session links' : `- link Sessions: ${delta.sessionLinks.join(', ')}`,
     '',
-    'Allowing runs exactly this: those idempotent Activity links, one durable responsibility record per target, and one prompt per target above.',
-    'It does not change permissions, start a new Session, or grant repository write access.',
+    'Allowing runs exactly this: that Activity state, those idempotent Activity links, one durable responsibility record per target, and one prompt per target above.',
+    'It creates only the listed root Sessions, using the current default permission preset for new Sessions. It does not change existing Session permissions, repository permissions, or grant repository write access.',
+    'An existing single root Session in a project Workspace is reused; a Workspace with more than one is refused rather than guessed.',
     'Targets answer under their own Session permissions; a read-only task is instructed, not enforced.',
   ].join('\n')
 }
 
-function renderResponsibility(target: Target, index: number): string[] {
+function renderResponsibility(target: PlannedTarget, index: number): string[] {
   return [
     '',
-    `${index + 1}. ${target.title} — ${target.path} — Session ${target.sessionId}`,
+    `${index + 1}. ${target.title} — ${target.path} — ${target.sessionId === null ? 'new root Session created on allow' : `Session ${target.sessionId}`}`,
     `   Task: ${target.task}`,
     `   Expected outcome: ${target.expectedOutcome}`,
     `   In scope: ${target.inScope.join(' | ')}`,
