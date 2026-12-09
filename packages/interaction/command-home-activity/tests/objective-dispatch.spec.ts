@@ -21,6 +21,7 @@ import { registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 const PURSUE = 'pursue_activity_objective'
 const COLLECT = 'collect_activity_objective_results'
+const VERIFY = 'record_activity_verification'
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -91,7 +92,12 @@ interface Receipt {
   readonly targets: ReceiptTarget[]
 }
 
-async function harness(options: { approval?: 'allowed-once' | 'rejected'; policy?: 'ask' | 'never' } = {}) {
+async function harness(options: {
+  approval?: 'allowed-once' | 'rejected'
+  policy?: 'ask' | 'never'
+  userQuestionAnswer?: 'Allow once' | 'Reject'
+  userQuestions?: boolean
+} = {}) {
   // The dispatch path reads this Host process setting. Pin the untrusted default so an
   // ambient trusted deployment cannot bypass the one-shot approval these fakes observe.
   process.env.DSH_SUPERAGENT_AUTONOMY = 'untrusted'
@@ -170,6 +176,21 @@ async function harness(options: { approval?: 'allowed-once' | 'rejected'; policy
       return options.policy ?? 'ask'
     },
   } as never)
+
+  let userQuestionAsks = 0
+  if (options.userQuestions !== false) {
+    ctx.provide('userQuestions', {
+      async ask() {
+        userQuestionAsks += 1
+        return {
+          answers: [{
+            id: 'activity-objective-authorization',
+            selected: [options.userQuestionAnswer ?? 'Reject'],
+          }],
+        }
+      },
+    } as never)
+  }
 
   const storedEvents = new Map<string, SessionEvent[]>()
   const persistence = {
@@ -260,6 +281,7 @@ async function harness(options: { approval?: 'allowed-once' | 'rejected'; policy
     registeredTools,
     approvalRequests,
     approvalReasons,
+    get userQuestionAsks() { return userQuestionAsks },
     prompts,
     creations,
     stateOf,
@@ -364,8 +386,21 @@ it('refuses the whole objective when the one-shot approval is not allowed-once',
   expect(test.prompts).toEqual([])
 })
 
-it('distinguishes a policy that can never ask from an owner rejection', async () => {
+it('asks the owner when the approval policy cannot prompt and refuses on decline', async () => {
   const test = await harness({ policy: 'never' })
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the consumer module', [
+    target(test.consumerWorkspace, 'Survey the consumer module'),
+  ]))
+
+  expect(result).toContain('Coordination was not authorized')
+  expect(result).toContain('The owner declined this objective in the confirmation question')
+  expect(test.userQuestionAsks).toBe(1)
+  expect(test.prompts).toEqual([])
+  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toEqual([])
+})
+
+it('refuses with the policy cause when neither approval nor a question provider exists', async () => {
+  const test = await harness({ policy: 'never', userQuestions: false })
   const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the consumer module', [
     target(test.consumerWorkspace, 'Survey the consumer module'),
   ]))
@@ -373,9 +408,20 @@ it('distinguishes a policy that can never ask from an owner rejection', async ()
   expect(result).toContain('Coordination was not authorized')
   expect(result).toContain('approval policy rejects every approval prompt automatically')
   expect(result).toContain('danger-full-access')
-  expect(result).not.toContain('The owner did not allow this objective')
+  expect(test.userQuestionAsks).toBe(0)
   expect(test.prompts).toEqual([])
-  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toEqual([])
+})
+
+it('asks the owner directly when the approval policy cannot prompt', async () => {
+  const test = await harness({ policy: 'never', userQuestionAnswer: 'Allow once' })
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the consumer module', [
+    target(test.consumerWorkspace, 'Survey the consumer module'),
+  ]))
+
+  expect(result).toContain('Objective authorization (owner-question)')
+  expect(test.userQuestionAsks).toBe(1)
+  expect(test.prompts).toHaveLength(1)
+  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toHaveLength(1)
 })
 
 it('dispatches two exact responsibilities under trusted autonomy and links both targets', async () => {
@@ -550,7 +596,7 @@ it('refuses duplicate paths and reuses the newest idle root Session when several
   const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the API module', [
     target(test.apiWorkspace, 'Survey the API module'),
   ]))
-  expect(test.approvalReasons[0]).toContain('newest of 2 reusable root Sessions')
+  expect(test.approvalReasons[0]).toContain('blank Session selected from 2')
   expect(test.prompts).toHaveLength(1)
   expect(test.prompts[0]?.sessionId).toBe(extra.id)
   expect(receiptOf(result).targets[0]?.sessionId).toBe(String(extra.id))
@@ -662,6 +708,17 @@ it('collects one attributed report, records it once, and rejects ids outside the
   const collectedAgain = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
   expect(collectedAgain).toContain(assistantText)
   expect(reportedFacts(test)).toBe(1)
+
+  const verified = await invoke(test, VERIFY, {
+    sessionId: sent.sessionId,
+    result: 'passed',
+    source: 'git diff + focused test',
+    summary: 'Only the declared files changed; focused test passed.',
+    reference: 'tests/test_repo_contract.py',
+  })
+  expect(verified).toContain('Verification recorded')
+  expect(verified).toContain('does not record owner acceptance')
+  expect(historyKinds(test)).toContain('verification-recorded')
 
   await expect(invoke(test, COLLECT, { sessionIds: [String(test.secondaryCoordinator.session.id)] }))
     .rejects.toThrow('No receipt among the most recent 8')

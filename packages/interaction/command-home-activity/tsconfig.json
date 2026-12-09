@@ -9,6 +9,7 @@
     { "path": "../../core/agent" },
     { "path": "../../core/tools" },
     { "path": "../../interaction/commands" },
+    { "path": "../../interaction/user-questions" },
     { "path": "../../home/activity" },
     { "path": "../../api/session-controller/tsconfig.host.json" },
     { "path": "../../llm/llm" },

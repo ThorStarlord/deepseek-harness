@@ -140,11 +140,11 @@ it('selects the newest idle root Session and excludes child, foreign and coordin
   ctx.provide('agents', { get: () => undefined } as never)
   ctx.provide('sessionPersistence', { stat: async (id: string) => ({ header: headers.get(SessionId(id)) }) } as never)
   await expect(resolveTargets(ctx, [path], coordinator)).resolves.toEqual([
-    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: target, rootSessionCount: 1 },
+    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: target, rootSessionCount: 1, selection: 'newest' },
   ])
   rows[0]!.sessionIds.push(other)
   await expect(resolveTargets(ctx, [path], coordinator)).resolves.toEqual([
-    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: other, rootSessionCount: 2 },
+    { title: 'Consumer', path, workspaceId: 'workspace', sessionId: other, rootSessionCount: 2, selection: 'newest' },
   ])
   rows.push({ ...rows[0]!, id: 'duplicate' })
   await expect(resolveTargets(ctx, [path], coordinator)).rejects.toThrow('ambiguous')

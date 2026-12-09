@@ -25,12 +25,14 @@ import type { ActivityResponsibilityId } from '@deepseek-ai/dsh-home-activity/re
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-user-questions'
 import type { PromptContentPart, SessionRequestId, SessionState } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { z } from 'zod'
 
 const PURSUE = 'pursue_activity_objective'
 const COLLECT = 'collect_activity_objective_results'
+const RECORD_VERIFICATION = 'record_activity_verification'
 const MAX_TARGETS = 4
 const MAX_RECEIPTS = 8
 const MAX_RESULT_CHARS = 6_000
@@ -83,6 +85,7 @@ interface Target extends ResponsibilityDraft {
   readonly workspaceId: string
   readonly sessionId: string
   readonly rootSessionCount: number
+  readonly selection: 'created' | 'blank' | 'newest'
 }
 
 /** Resolved target Session identified by Workspace path, before its responsibility is attached. */
@@ -92,6 +95,7 @@ interface ResolvedTarget {
   readonly workspaceId: string
   readonly sessionId: string | null
   readonly rootSessionCount: number
+  readonly selection: 'created' | 'blank' | 'newest'
 }
 
 /** One resolved Workspace whose planned Session identity is known only after an approved create. */
@@ -100,6 +104,7 @@ interface PlannedTarget extends ResponsibilityDraft {
   readonly workspaceId: string
   readonly sessionId: string | null
   readonly rootSessionCount: number
+  readonly selection: 'created' | 'blank' | 'newest'
 }
 
 const receiptSchema = z.object({
@@ -183,8 +188,17 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           reason: review,
           signal: exec.signal,
         })
-        if (outcome !== 'allowed-once') return notAuthorized(review, outcome, ctx.approval.effectivePolicy(agent.session))
-        authorization = 'owner-approval'
+        if (outcome !== 'allowed-once') {
+          if (ctx.approval.effectivePolicy(agent.session) === 'never') {
+            const asked = await askOwnerViaQuestion(ctx, agent, review, exec.signal)
+            if (asked !== true) return notAuthorized(review, outcome, ctx.approval.effectivePolicy(agent.session), asked === false)
+            authorization = 'owner-question'
+          } else {
+            return notAuthorized(review, outcome, ctx.approval.effectivePolicy(agent.session))
+          }
+        } else {
+          authorization = 'owner-approval'
+        }
       }
 
       // Re-resolve the complete reviewed target set after the approval wait.
@@ -374,7 +388,64 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
-  return () => { pursue(); collect() }
+  const verify = ctx.tools.register(defineTool({
+    name: RECORD_VERIFICATION,
+    description: 'Record independent verification evidence for one target report already collected from a native objective receipt in this coordinating Session. Use it after inspecting the exact target working tree, diff, and checks; it records what was detected and whether the responsibility appears accomplished. The evidence is attributed to this coordinator Session and remains separate from the target self-report. It does not accept or decline the result on the owner\'s behalf and does not dispatch work.',
+    parameters: {
+      sessionId: { type: 'string', required: true, description: 'Exact target Session id named by a native objective receipt of this coordinator.' },
+      result: { type: 'string', required: true, description: 'One of passed, failed, inconclusive, or unavailable.' },
+      source: { type: 'string', required: true, description: 'Short description of the verification source, such as git diff and focused pytest.' },
+      summary: { type: 'string', required: true, description: 'Bounded description of what was detected, including any scope conflict.' },
+      reference: { type: 'string', description: 'Optional file, command, or session-log reference.' },
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      const agent = requireLiveRoot(ctx, exec.agent)
+      exec.signal.throwIfAborted()
+      const result = args.result
+      if (result !== 'passed' && result !== 'failed' && result !== 'inconclusive' && result !== 'unavailable') {
+        throw new Error('Verification result must be passed, failed, inconclusive, or unavailable.')
+      }
+      const source = singleLine(args.source, 'Verification source', 240)
+      const summary = singleLine(args.summary, 'Verification summary', 2_000)
+      const reference = args.reference === undefined ? undefined : singleLine(args.reference, 'Verification reference', 2_048)
+      const receipts = objectiveReceipts(agent.session.snapshotEvents(), agent.session.id)
+      const located = receiptTargetsFor(receipts, args.sessionId)
+        .find(candidate => hasRecordedReport(ctx, candidate.receipt.activityId, candidate.target))
+      if (located === undefined) {
+        throw new Error('Record verification only for a target report collected from a recent native objective receipt.')
+      }
+      const activity = ctx.homeActivities.get(ActivityId(located.receipt.activityId))
+      if (activity === undefined) throw new Error('The receipt Activity is no longer available.')
+      validateReceiptTarget(ctx, activity, located.receipt.coordinatorWorkspaceId, agent.session.id, located.target)
+      const history = ctx.homeActivityResponsibilities.get(
+        activity.id,
+        located.target.responsibilityId as ActivityResponsibilityId,
+      )
+      const report = history?.facts.findLast(fact =>
+        fact.kind === 'reported' && String(fact.promptRequestId) === located.target.requestId)
+      if (report === undefined || report.kind !== 'reported') {
+        throw new Error('Record verification only after the target report for this exact request exists.')
+      }
+      const verification = await ctx.homeActivityResponsibilities.recordVerification({
+        activityId: activity.id,
+        responsibilityId: located.target.responsibilityId as ActivityResponsibilityId,
+        requestId: activityResponsibilityRequestId(randomUUID()),
+        reportFactId: report.id,
+        actor: { kind: 'dsh-session', sessionId: agent.session.id },
+        evidence: {
+          source,
+          result,
+          summary,
+          observedAt: new Date().toISOString(),
+          ...(reference === undefined ? {} : { reference }),
+        },
+      })
+      return `Verification recorded for ${located.target.title} (${located.target.sessionId}): ${verification.evidence.result}. This is coordinator-recorded evidence, separate from the target self-report; it does not record owner acceptance.`
+    },
+  }), { when: ({ agent }) => isCandidate(ctx, agent) })
+
+  return () => { pursue(); collect(); verify() }
 }
 
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
@@ -762,7 +833,7 @@ export async function resolveTargets(ctx: Context, paths: readonly string[], coo
     const workspace = matches[0]
     if (workspace === undefined) throw new Error(`No registered Workspace has the path "${path}".`)
     if (matches.length > 1) throw new Error(`Workspace path "${path}" is ambiguous.`)
-    const candidates: { readonly id: SessionId; readonly createdAt: number; readonly busy: boolean }[] = []
+    const candidates: { readonly id: SessionId; readonly createdAt: number; readonly busy: boolean; readonly blank: boolean }[] = []
     for (const id of new Set(workspace.sessionIds)) {
       if (id === coordinatorId) continue
       const header = ctx.agents.get(id)?.session.header ?? (await ctx.sessionPersistence.stat(id))?.header
@@ -771,11 +842,13 @@ export async function resolveTargets(ctx: Context, paths: readonly string[], coo
         id,
         createdAt: header.createdAt,
         busy: ctx.agents.get(id)?.status === 'running',
+        blank: await sessionIsBlank(ctx, id),
       })
     }
-    // Prefer an idle Session, then the newest. This is a deterministic reuse policy,
-    // not an inferred intent: the owner sees and authorizes the exact selected ID.
+    // Prefer a fresh blank Session, then an idle Session, then the newest. This is a
+    // deterministic reuse policy, not an inferred intent: the exact selected ID is reviewed.
     const selected = [...candidates].sort((left, right) => {
+      if (left.blank !== right.blank) return left.blank ? -1 : 1
       if (left.busy !== right.busy) return left.busy ? 1 : -1
       return right.createdAt - left.createdAt
     })[0]
@@ -788,9 +861,33 @@ export async function resolveTargets(ctx: Context, paths: readonly string[], coo
       workspaceId: String(workspace.id),
       sessionId: selected === undefined ? null : String(selected.id),
       rootSessionCount: candidates.length,
+      selection: selected === undefined ? 'created' : selected.blank ? 'blank' : 'newest',
     })
   }
   return targets
+}
+
+/**
+ * True when a root Session has no user or assistant message yet. A blank Session is the
+ * best reuse target for new work; a failed read is treated conservatively as non-blank.
+ */
+async function sessionIsBlank(ctx: Context, sessionId: SessionId): Promise<boolean> {
+  const live = ctx.agents.get(sessionId)
+  if (live !== undefined) {
+    return !live.session.snapshotEvents().some(event =>
+      event.type === 'user/message' || event.type === 'assistant/message')
+  }
+  try {
+    const handle = await ctx.sessionPersistence.open(sessionId, 'read')
+    try {
+      const { events } = await handle.read(0, 200)
+      return !events.some(event => event.type === 'user/message' || event.type === 'assistant/message')
+    } finally {
+      await handle.close()
+    }
+  } catch (_error: unknown) {
+    return false
+  }
 }
 
 interface Delta {
@@ -907,7 +1004,9 @@ function changeAuthorityLine(kind: ChangeKind): string {
 function renderResponsibility(target: PlannedTarget, index: number): string[] {
   const session = target.sessionId === null
     ? 'new root Session created on allow'
-    : `Session ${target.sessionId}${target.rootSessionCount > 1 ? ` (newest of ${target.rootSessionCount} reusable root Sessions)` : ''}`
+    : `Session ${target.sessionId}${target.selection === 'blank'
+      ? ` (blank Session selected from ${target.rootSessionCount})`
+      : target.rootSessionCount > 1 ? ` (newest of ${target.rootSessionCount} root Sessions)` : ''}`
   const pathLabel = target.changeKind === 'implementation' ? 'Authorized paths' : 'Artifact paths'
   return [
     '',
@@ -924,10 +1023,41 @@ function renderResponsibility(target: PlannedTarget, index: number): string[] {
   ]
 }
 
-function notAuthorized(review: string, outcome: string, policy: ApprovalPolicy): string {
-  const cause = policy === 'never'
-    ? 'This Session\'s approval policy rejects every approval prompt automatically, so the one-shot dispatch approval cannot be granted here. The default `danger-full-access` permission preset selects that policy: Full Access is a filesystem and execution setting, not coordination authority.'
-    : `The owner did not allow this objective (${outcome}).`
+/** Ask the owner directly when the execution approval policy can never prompt. */
+async function askOwnerViaQuestion(
+  ctx: Context,
+  agent: Agent,
+  review: string,
+  signal: AbortSignal,
+): Promise<boolean | undefined> {
+  const userQuestions = ctx.get('userQuestions')
+  if (userQuestions === undefined) return undefined
+  try {
+    const answer = await userQuestions.ask({
+      agent,
+      signal,
+      questions: [{
+        id: 'activity-objective-authorization',
+        header: 'Objective authorization',
+        question: 'Allow this objective?',
+        detail: review,
+        options: [{ label: 'Allow once' }, { label: 'Reject' }],
+      }],
+    })
+    return answer.answers.some(item =>
+      item.id === 'activity-objective-authorization' && item.selected.includes('Allow once'))
+  } catch (error: unknown) {
+    if (signal.aborted) throw error
+    return false
+  }
+}
+
+function notAuthorized(review: string, outcome: string, policy: ApprovalPolicy, questionAsked = false): string {
+  const cause = questionAsked
+    ? 'The owner declined this objective in the confirmation question.'
+    : policy === 'never'
+      ? 'This Session\'s approval policy rejects every approval prompt automatically, so the one-shot dispatch approval cannot be granted here. The default `danger-full-access` permission preset selects that policy: Full Access is a filesystem and execution setting, not coordination authority.'
+      : `The owner did not allow this objective (${outcome}).`
   return [
     review,
     '',
