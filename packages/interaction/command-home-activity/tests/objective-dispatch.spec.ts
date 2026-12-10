@@ -826,10 +826,10 @@ it('classifies dirty-path deltas and authorized scope', () => {
   })
   expect(classifyDetectedPaths(
     { allowedPaths: ['src/**'], protectedPaths: ['src/key.ts'] },
-    ['src/feature.ts', 'src/key.ts', 'docs/readme.md'],
+    ['src/feature.ts', 'src/key.ts', 'vendor/asset.txt'],
   )).toEqual({
-    changed: ['src/feature.ts', 'src/key.ts', 'docs/readme.md'],
-    outside: ['docs/readme.md'],
+    changed: ['src/feature.ts', 'src/key.ts', 'vendor/asset.txt'],
+    outside: ['vendor/asset.txt'],
     protectedChanged: ['src/key.ts'],
   })
 })
