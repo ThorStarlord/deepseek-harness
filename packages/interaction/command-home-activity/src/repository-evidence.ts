@@ -56,7 +56,7 @@ function nulList(value: string): string[] {
 }
 
 function safePath(path: string): void {
-  /* v8 ignore next 3 -- the exported predicate's tests pin every rejection rule; a real checkout cannot yield a rejected path here. */
+  /* v8 ignore next 3 -- the exported predicate's tests pin every rejection rule; a Windows checkout cannot produce a rejected Git path. */
   if (!isRepresentableRepositoryPath(path)) {
     throw new Error('Repository contains a path that cannot be represented safely in baseline evidence.')
   }
@@ -123,7 +123,6 @@ async function worktreeFingerprint(root: string, path: string): Promise<string> 
   if (info.isSymbolicLink()) {
     return `link:${createHash('sha256').update(await readlink(file, { encoding: 'buffer' })).digest('hex')}`
   }
-  /* v8 ignore next -- Git lists regular files, symlinks, and submodules; another filesystem type cannot be a dirty path here. */
   if (!info.isFile()) throw new Error('Repository baseline contains a non-regular entry; complete verification is unavailable.')
   const digest = createHash('sha256')
   for await (const chunk of createReadStream(file) as AsyncIterable<Buffer>) digest.update(chunk)

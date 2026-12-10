@@ -412,7 +412,7 @@ it('refuses with the policy cause when neither approval nor a question provider 
 
   expect(result).toContain('Coordination was not authorized')
   expect(result).toContain('approval policy rejects every approval prompt automatically')
-  expect(result).toContain('danger-full-access')
+  expect(result).toContain('not coordination authority')
   expect(test.userQuestionAsks).toBe(0)
   expect(test.prompts).toEqual([])
 })
@@ -840,7 +840,7 @@ it('renders bounded baseline comparisons without stored hashes', () => {
     outside: [], protectedChanged: [], headMoved: false,
   }
   expect(describeTargetBaseline(empty)).toContain('0 path(s) were already dirty at dispatch')
-  expect(describeTargetBaseline(empty)).toContain('outside authorized paths: none')
+  expect(describeTargetBaseline(empty)).toContain('newly dirty outside authorized paths: none')
   const many = Array.from({ length: 10 }, (_, index) => `path-${index}.txt`)
   const overflow = describeTargetBaseline({ ...empty, added: many, preExistingCount: 10, preExisting: many.slice(0, 5) })
   expect(overflow).toContain('(+2)')
@@ -881,10 +881,10 @@ it('compares the current tree with the dispatch baseline for collected write wor
   const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
   expect(collected).toContain('1 path(s) were already dirty at dispatch')
   expect(collected).toContain('owner-wip.md')
-  expect(collected).toContain('1 path(s) added since dispatch')
+  expect(collected).toContain('1 path(s) are newly dirty since dispatch')
   expect(collected).toContain('allowed.txt')
-  expect(collected).toContain('outside authorized paths: none')
-  expect(collected).toContain('not attributed to this responsibility')
+  expect(collected).toContain('newly dirty outside authorized paths: none')
+  expect(collected).toContain('may also have been modified by this responsibility')
 
   execFileSync('git', ['-C', test.consumerWorkspace.path, '-c', 'user.name=DSH Test',
     '-c', 'user.email=dsh-test@example.invalid', 'commit', '--allow-empty', '-qm', 'moved'])

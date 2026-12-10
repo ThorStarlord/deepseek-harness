@@ -15,8 +15,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { lstatSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { captureDirtyPathSet, captureRepositoryEvidence, compareRepositoryEvidence, type RepositoryEvidence } from './repository-evidence.ts'
 import { StallWatchdog } from './stall-watchdog.ts'
 import type { Context } from '@deepseek-ai/cordis'
@@ -616,7 +616,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           ...(reference === undefined ? {} : { reference }),
         },
       })
-      return `Verification recorded for ${located.target.title} (${located.target.sessionId}), responsibility ${located.target.responsibilityId}: ${verification.evidence.result}. ${durableSummary} ${detectedPaths.length} path(s) differ from the dispatch baseline; ${outside.length} outside authorized paths; ${protectedChanges.length} protected; ${baselinePreExisting} pre-existing path(s) excluded and not attributed to this responsibility. This is coordinator-recorded evidence, separate from the target self-report; it does not record owner acceptance.`
+      return `Verification recorded for ${located.target.title} (${located.target.sessionId}), responsibility ${located.target.responsibilityId}: ${verification.evidence.result}. ${durableSummary} ${detectedPaths.length} path(s) differ from the dispatch baseline; ${outside.length} outside authorized paths; ${protectedChanges.length} protected; ${baselinePreExisting} path(s) were already dirty at dispatch; any content change to them is included in the detected paths above. The comparison covers visible, non-ignored worktree paths only: Git metadata (such as .git/config and hooks) and ignored files are not fingerprinted. This is coordinator-recorded evidence, separate from the target self-report; it does not record owner acceptance.`
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
@@ -1070,15 +1070,15 @@ export function describeTargetBaseline(summary: TargetBaselineSummary): string {
     ...(summary.headMoved
       ? ['HEAD moved since dispatch, so no current path is attributed to this responsibility']
       : [
-        `${summary.added.length} path(s) added since dispatch${summary.added.length === 0 ? '' : ` (${listWithOverflow(summary.added)})`}`,
-        `${summary.restored.length} path(s) restored or removed since dispatch${summary.restored.length === 0 ? '' : ` (${listWithOverflow(summary.restored)})`}`,
-        `${summary.both.length} path(s) still dirty in both; content changes on those are confirmed by record_activity_verification`,
-        `outside authorized paths: ${summary.outside.length === 0 ? 'none' : listWithOverflow(summary.outside)}`,
-        `protected paths added: ${summary.protectedChanged.length === 0 ? 'none' : listWithOverflow(summary.protectedChanged)}`,
+        `${summary.added.length} path(s) are newly dirty since dispatch${summary.added.length === 0 ? '' : ` (${listWithOverflow(summary.added)})`}`,
+        `${summary.restored.length} path(s) were dirty at dispatch and are now clean${summary.restored.length === 0 ? '' : ` (${listWithOverflow(summary.restored)})`}`,
+        `${summary.both.length} path(s) remain dirty in both sets`,
+        `newly dirty outside authorized paths: ${summary.outside.length === 0 ? 'none' : listWithOverflow(summary.outside)}`,
+        `newly dirty protected paths: ${summary.protectedChanged.length === 0 ? 'none' : listWithOverflow(summary.protectedChanged)}`,
       ]),
   ]
   return truncateLine(
-    `Host baseline comparison: ${parts.join('; ')}. Paths already dirty at dispatch are owner work and are not attributed to this responsibility.`,
+    `Host path-set comparison (it cannot detect content changes on paths dirty in both sets and cannot establish who changed a path; record_activity_verification compares content fingerprints and is the authority for scope and attribution): ${parts.join('; ')}. A path already dirty at dispatch may also have been modified by this responsibility.`,
     MAX_BASELINE_SUMMARY_CHARS,
   )
 }
@@ -1111,9 +1111,11 @@ function trustedAutonomy(): boolean {
   // An explicit non-trusted selection wins over a leftover marker, so disabling is reliable.
   if (selected !== undefined && selected !== '') return false
   const home = process.env.DSH_HOME
-  if (home === undefined || home === '') return false
+  if (home === undefined || home === '' || !isAbsolute(home)) return false
   try {
-    return existsSync(join(home, 'superagent-autonomy.trusted'))
+    // Require a regular, non-symlink marker: a directory or link named like the
+    // marker must not silently authorize unprompted dispatch.
+    return lstatSync(join(home, 'superagent-autonomy.trusted')).isFile()
   } catch (_error: unknown) {
     return false
   }
@@ -1407,7 +1409,7 @@ function notAuthorized(review: string, outcome: string, policy: ApprovalPolicy, 
   const cause = questionAsked
     ? 'The owner declined this objective in the confirmation question.'
     : policy === 'never'
-      ? 'This Session\'s approval policy rejects every approval prompt automatically, so the one-shot dispatch approval cannot be granted here. The default `danger-full-access` permission preset selects that policy: Full Access is a filesystem and execution setting, not coordination authority.'
+      ? 'This Session\'s approval policy rejects every approval prompt automatically, so the one-shot dispatch approval cannot be granted here. A permission preset with approval policy `never` (such as Full Access) selects that policy: the preset is a filesystem and execution setting, not coordination authority.'
       : `The owner did not allow this objective (${outcome}).`
   return [
     review,

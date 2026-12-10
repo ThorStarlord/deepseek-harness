@@ -286,3 +286,35 @@ it('classifies only a missing worktree entry as absent', () => {
   expect(isMissingWorktreeEntry(new Error('no code'))).toBe(false)
   expect(isMissingWorktreeEntry('not an error')).toBe(false)
 })
+
+it('refuses a changed submodule gitlink instead of claiming complete evidence', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'dsh-submodule-evidence-'))
+  const origin = join(base, 'origin')
+  const main = join(base, 'main')
+  const run = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { stdio: 'pipe' })
+  try {
+    run(base, 'init', '-q', origin)
+    run(origin, 'config', 'user.name', 'DSH Test')
+    run(origin, 'config', 'user.email', 'dsh-test@example.invalid')
+    await writeFile(join(origin, 'a.txt'), 'one\n')
+    run(origin, 'add', '.')
+    run(origin, 'commit', '-qm', 'one')
+    run(base, 'init', '-q', main)
+    run(main, 'config', 'user.name', 'DSH Test')
+    run(main, 'config', 'user.email', 'dsh-test@example.invalid')
+    await writeFile(join(main, 'm.txt'), 'main\n')
+    run(main, 'add', '.')
+    run(main, 'commit', '-qm', 'main')
+    run(main, '-c', 'protocol.file.allow=always', 'submodule', 'add', origin, 'sub')
+    run(main, 'commit', '-qm', 'add submodule')
+    await writeFile(join(origin, 'a.txt'), 'two\n')
+    run(origin, 'add', '.')
+    run(origin, 'commit', '-qm', 'two')
+    run(join(main, 'sub'), 'fetch', '-q', 'origin')
+    run(join(main, 'sub'), 'checkout', '-q', 'FETCH_HEAD')
+    // A moved submodule HEAD is a dirty gitlink whose worktree entry is a directory.
+    await expect(captureRepositoryEvidence(main)).rejects.toThrow('non-regular entry')
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+}, 60_000)
