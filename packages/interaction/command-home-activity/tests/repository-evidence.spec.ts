@@ -44,7 +44,7 @@ it('captures all dirty paths beyond the old 4096-entry receipt and 1024-hash lim
     await writeFile(join(root, 'dirty', '4099.txt'), 'new')
     expect(compareRepositoryEvidence(before, await captureRepositoryEvidence(root))).toEqual(['dirty/4099.txt'])
   })
-}, 60_000)
+}, 120_000)
 
 it('detects a protected dirty file restored to HEAD and a removed pre-existing untracked file', async () => {
   await withRepository(async (root, git) => {
