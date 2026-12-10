@@ -499,8 +499,8 @@ it('dispatches two exact responsibilities under trusted autonomy and links both 
 
 it('creates the missing Activity and one root Session per empty target Workspace under one approval', async () => {
   const test = await harness({ approval: 'allowed-once' })
-  test.consumerWorkspace.sessionIds = []
-  test.apiWorkspace.sessionIds = []
+  test.consumerWorkspace.sessionIds.length = 0
+  test.apiWorkspace.sessionIds.length = 0
   const activityName = 'Cold-start development survey'
   const inputs = [
     target(test.consumerWorkspace, 'Survey the consumer project'),
