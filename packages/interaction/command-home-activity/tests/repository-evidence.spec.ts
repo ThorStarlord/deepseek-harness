@@ -1,8 +1,10 @@
 import { execFileSync } from 'node:child_process'
+import { existsSync, rmSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it } from 'vitest'
+import { applyGitEnvironment, repositoryGitFilterDrivers } from '../src/repository-git.ts'
 import {
   MAX_REPOSITORY_EVIDENCE_BYTES,
   MAX_REPOSITORY_EVIDENCE_PATHS,
@@ -82,12 +84,134 @@ it('does not treat unavailable or nested repository roots as clean', async () =>
   })
 }, 30_000)
 
-it('refuses repository-local executable filters before inspecting a dirty tree', async () => {
-  await withRepository(async (root, git) => {
-    git('config', '--local', 'filter.probe.clean', 'cat')
-    await expect(captureRepositoryEvidence(root)).rejects.toThrow('executable Git filters')
-  })
-}, 30_000)
+/** A clean filter helper that records execution and passes its input through. */
+async function filterHelper(): Promise<{ command: string; marker: string; cleanup: () => Promise<void> }> {
+  const base = await mkdtemp(join(tmpdir(), 'dsh-filter-helper-'))
+  const marker = join(base, 'marker.txt')
+  const helper = join(base, 'clean.mjs')
+  await writeFile(helper, [
+    "import { appendFileSync } from 'node:fs'",
+    "import { stdin, stdout } from 'node:process'",
+    "let data = ''",
+    "stdin.setEncoding('utf8')",
+    "stdin.on('data', chunk => { data += chunk })",
+    "stdin.on('end', () => { appendFileSync(process.argv[2], 'ran\\n'); stdout.write(data) })",
+  ].join('\n'))
+  const quote = (value: string) => `"${value.replaceAll('\\', '/')}"`
+  const command = `${quote(process.execPath)} ${quote(helper)} ${quote(marker)}`
+  return { command, marker, cleanup: () => rm(base, { recursive: true, force: true }) }
+}
+
+it('neutralizes direct, included, and required repository filters without executing them', async () => {
+  const helper = await filterHelper()
+  try {
+    await withRepository(async (root, git) => {
+      const include = join(root, '.git', 'included-filters')
+      await writeFile(include, `[filter "included"]\n\tclean = "${helper.command.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"\n\trequired = true\n`)
+      git('config', '--local', 'include.path', include)
+      git('config', '--local', 'filter.direct.clean', helper.command)
+      await writeFile(join(root, '.gitattributes'), '*.txt filter=included\n*.md filter=direct\n')
+      git('add', '.gitattributes')
+      git('commit', '-qm', 'attributes')
+      await writeFile(join(root, 'tracked.txt'), 'changed\n')
+      await writeFile(join(root, 'notes.md'), 'changed\n')
+      // Setup itself uses plain Git; clear any earlier execution before measuring the capture.
+      rmSync(helper.marker, { force: true })
+      const evidence = await captureRepositoryEvidence(root)
+      expect(evidence.entries.map(entry => entry.path)).toContain('tracked.txt')
+      expect(evidence.entries.map(entry => entry.path)).toContain('notes.md')
+      expect(existsSync(helper.marker)).toBe(false)
+    })
+  } finally {
+    await helper.cleanup()
+  }
+}, 60_000)
+
+it('ignores a filter injected through the inherited Git configuration environment', async () => {
+  const helper = await filterHelper()
+  const saved = {
+    count: process.env.GIT_CONFIG_COUNT,
+    key0: process.env.GIT_CONFIG_KEY_0,
+    value0: process.env.GIT_CONFIG_VALUE_0,
+    global: process.env.GIT_CONFIG_GLOBAL,
+  }
+  try {
+    await withRepository(async (root, git) => {
+      await writeFile(join(root, '.gitattributes'), '*.txt filter=injected\n')
+      git('add', '.gitattributes')
+      git('commit', '-qm', 'attributes')
+      await writeFile(join(root, 'tracked.txt'), 'changed\n')
+      process.env.GIT_CONFIG_COUNT = '1'
+      process.env.GIT_CONFIG_KEY_0 = 'filter.injected.clean'
+      process.env.GIT_CONFIG_VALUE_0 = helper.command
+      rmSync(helper.marker, { force: true })
+      const evidence = await captureRepositoryEvidence(root)
+      expect(evidence.entries.map(entry => entry.path)).toContain('tracked.txt')
+      expect(existsSync(helper.marker)).toBe(false)
+    })
+  } finally {
+    if (saved.count === undefined) delete process.env.GIT_CONFIG_COUNT
+    else process.env.GIT_CONFIG_COUNT = saved.count
+    if (saved.key0 === undefined) delete process.env.GIT_CONFIG_KEY_0
+    else process.env.GIT_CONFIG_KEY_0 = saved.key0
+    if (saved.value0 === undefined) delete process.env.GIT_CONFIG_VALUE_0
+    else process.env.GIT_CONFIG_VALUE_0 = saved.value0
+    if (saved.global === undefined) delete process.env.GIT_CONFIG_GLOBAL
+    else process.env.GIT_CONFIG_GLOBAL = saved.global
+    await helper.cleanup()
+  }
+}, 60_000)
+
+it('ignores a filter configured only in the ambient global configuration', async () => {
+  const helper = await filterHelper()
+  const saved = {
+    count: process.env.GIT_CONFIG_COUNT,
+    key0: process.env.GIT_CONFIG_KEY_0,
+    value0: process.env.GIT_CONFIG_VALUE_0,
+    global: process.env.GIT_CONFIG_GLOBAL,
+  }
+  try {
+    await withRepository(async (root, git) => {
+      const globalConfig = join(root, '.git', 'global-probe')
+      await writeFile(globalConfig, `[filter "ambient"]\n\tclean = "${helper.command.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"\n`)
+      await writeFile(join(root, '.gitattributes'), '*.txt filter=ambient\n')
+      git('add', '.gitattributes')
+      git('commit', '-qm', 'attributes')
+      await writeFile(join(root, 'tracked.txt'), 'changed\n')
+      process.env.GIT_CONFIG_GLOBAL = globalConfig
+      rmSync(helper.marker, { force: true })
+      const evidence = await captureRepositoryEvidence(root)
+      expect(evidence.entries.map(entry => entry.path)).toContain('tracked.txt')
+      expect(existsSync(helper.marker)).toBe(false)
+    })
+  } finally {
+    if (saved.count === undefined) delete process.env.GIT_CONFIG_COUNT
+    else process.env.GIT_CONFIG_COUNT = saved.count
+    if (saved.key0 === undefined) delete process.env.GIT_CONFIG_KEY_0
+    else process.env.GIT_CONFIG_KEY_0 = saved.key0
+    if (saved.value0 === undefined) delete process.env.GIT_CONFIG_VALUE_0
+    else process.env.GIT_CONFIG_VALUE_0 = saved.value0
+    if (saved.global === undefined) delete process.env.GIT_CONFIG_GLOBAL
+    else process.env.GIT_CONFIG_GLOBAL = saved.global
+    await helper.cleanup()
+  }
+}, 60_000)
+
+it('derives the filter environment from bounded Git capability output', () => {
+  expect(repositoryGitFilterDrivers('git version 2.31.0', '')).toEqual([])
+  expect(repositoryGitFilterDrivers('git version 2.51.0.windows.1', 'filter.demo.clean\0filter.other.process\0filter.demo.required\0'))
+    .toEqual(['demo', 'other'])
+  expect(() => repositoryGitFilterDrivers('git version 2.30.9', '')).toThrow('Git 2.31')
+  expect(() => repositoryGitFilterDrivers('git version 2.31.0', 'filter.demo.clean')).toThrow('incomplete')
+})
+
+it('merges a Git environment patch and deletes cleared keys', () => {
+  const environment = applyGitEnvironment(
+    { PATH: 'inherited', GIT_DIR: 'inherited-dir', HOME: 'home' },
+    { GIT_DIR: undefined, GIT_CONFIG_COUNT: '2' },
+  )
+  expect(environment).toEqual({ PATH: 'inherited', HOME: 'home', GIT_CONFIG_COUNT: '2' })
+})
 
 it('accepts only repository-relative paths with one unambiguous representation', () => {
   expect(isRepresentableRepositoryPath('src/feature.ts')).toBe(true)

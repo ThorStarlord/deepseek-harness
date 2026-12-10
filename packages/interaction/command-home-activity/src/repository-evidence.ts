@@ -1,12 +1,9 @@
 /** Host-side comparison of a bounded, complete dirty-worktree snapshot. */
-import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, readlink, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
-import { promisify } from 'node:util'
-
-const run = promisify(execFile)
+import { createRepositoryGit, type RepositoryGit } from './repository-git.ts'
 
 /** Maximum complete dirty paths one capture retains; a larger set is refused, never truncated. */
 export const MAX_REPOSITORY_EVIDENCE_PATHS = 50_000
@@ -52,13 +49,7 @@ export function assertCaptureWithinBounds(pathCount: number, byteLength: number)
   }
 }
 
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run('git', ['-C', cwd, '-c', 'core.fsmonitor=false', '-c', 'submodule.recurse=false', ...args], {
-    encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, windowsHide: true,
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
-  })
-  return stdout
-}
+
 
 function nulList(value: string): string[] {
   return value.split('\0').filter(Boolean)
@@ -71,44 +62,27 @@ function safePath(path: string): void {
   }
 }
 
-async function head(cwd: string): Promise<string> {
-  const revision = (await git(cwd, ['rev-parse', '--verify', 'HEAD'])).trim()
+async function head(git: RepositoryGit): Promise<string> {
+  const revision = (await git(['rev-parse', '--verify', 'HEAD'])).trim()
   /* v8 ignore next -- Git prints a validated object id or fails; a third revision format is not producible. */
   if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(revision)) throw new Error('Repository HEAD is unavailable.')
   return revision
 }
 
-async function rejectRepositoryExecutableFilters(cwd: string): Promise<void> {
-  // Host-side Git inspection is not a sandbox. Refuse repo-scoped executable filters
-  // rather than letting diff invoke a clean/process filter from the target's config.
-  for (const scope of ['--local', '--worktree']) {
-    try {
-      // `--get-regexp` exits 1 when nothing matches, which is the ordinary case below.
-      await git(cwd, ['config', scope, '--name-only', '--get-regexp', '^filter\\..*\\.(clean|process|smudge)$'])
-    } catch (error: unknown) {
-      /* v8 ignore start -- a no-match exit is exercised by every capture; an unreadable configuration fails loud. */
-      if (error instanceof Error && 'code' in error && error.code === 1) continue
-      throw error
-      /* v8 ignore stop */
-    }
-    throw new Error('Repository-scoped executable Git filters make host evidence unavailable.')
-  }
-}
-
-async function dirtyPaths(cwd: string): Promise<string[]> {
+async function dirtyPaths(git: RepositoryGit): Promise<string[]> {
   const flags = ['--name-only', '-z', '--no-renames', '--no-ext-diff', '--no-textconv']
-  const staged = await git(cwd, ['diff', '--cached', ...flags, 'HEAD', '--'])
-  const unstaged = await git(cwd, ['diff', ...flags, '--'])
-  const untracked = await git(cwd, ['ls-files', '--others', '--exclude-standard', '-z'])
+  const staged = await git(['diff', '--cached', ...flags, 'HEAD', '--'])
+  const unstaged = await git(['diff', ...flags, '--'])
+  const untracked = await git(['ls-files', '--others', '--exclude-standard', '-z'])
   const paths = [...new Set([...nulList(staged), ...nulList(unstaged), ...nulList(untracked)])].sort()
   assertCaptureWithinBounds(paths.length, 0)
   for (const path of paths) safePath(path)
   return paths
 }
 
-async function indexEntries(cwd: string, paths: Set<string>): Promise<Map<string, string[]>> {
+async function indexEntries(git: RepositoryGit, paths: Set<string>): Promise<Map<string, string[]>> {
   const values = new Map<string, string[]>()
-  for (const entry of nulList(await git(cwd, ['ls-files', '--stage', '-z']))) {
+  for (const entry of nulList(await git(['ls-files', '--stage', '-z']))) {
     const tab = entry.indexOf('\t')
     /* v8 ignore next -- a malformed index is a corrupt repository, not a worktree state this comparison observes. */
     if (tab < 0) throw new Error('Git index entry is malformed.')
@@ -180,12 +154,12 @@ export function assertCaptureStable(
  */
 export async function captureRepositoryEvidence(cwd: string): Promise<RepositoryEvidence> {
   const root = await realpath(cwd)
-  const gitRoot = await realpath((await git(root, ['rev-parse', '--show-toplevel'])).trim())
+  const git = await createRepositoryGit(root)
+  const gitRoot = await realpath((await git(['rev-parse', '--show-toplevel'])).trim())
   if (root !== gitRoot) throw new Error('Repository evidence requires the exact Git root.')
-  await rejectRepositoryExecutableFilters(root)
-  const revision = await head(root)
-  const paths = await dirtyPaths(root)
-  const index = await indexEntries(root, new Set(paths))
+  const revision = await head(git)
+  const paths = await dirtyPaths(git)
+  const index = await indexEntries(git, new Set(paths))
   const entries: RepositoryEvidence['entries'][number][] = []
   for (const path of paths) {
     const fingerprint = createHash('sha256').update(JSON.stringify([
@@ -196,7 +170,7 @@ export async function captureRepositoryEvidence(cwd: string): Promise<Repository
   const evidence = { head: revision, entries }
   assertCaptureStable(
     { head: revision, paths },
-    { head: await head(root), paths: await dirtyPaths(root) },
+    { head: await head(git), paths: await dirtyPaths(git) },
   )
   assertCaptureWithinBounds(entries.length, Buffer.byteLength(JSON.stringify(evidence)))
   return evidence
