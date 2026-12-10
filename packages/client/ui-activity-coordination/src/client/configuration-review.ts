@@ -27,11 +27,13 @@ interface ConfigurationProject {
   readonly sessionIds: readonly string[]
 }
 
+/** Result of one owner apply request; `uncertain` means the command's outcome is unknown rather than failed. */
 export type ConfigurationApplyResult = {
   readonly status: 'applied' | 'refused' | 'uncertain'
   readonly message?: string
 }
 
+/** Command actions the owner review panel calls for one Session; the Host still validates the exact proposal that apply sends. */
 export interface ConfigurationReviewActions {
   /** Read the latest native proposal, loading older Session history when the visible window has evicted it. */
   readonly read: () => PreparedConfigurationReview | undefined | Promise<PreparedConfigurationReview | undefined>

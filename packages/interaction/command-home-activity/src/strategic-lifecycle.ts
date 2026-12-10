@@ -1,3 +1,6 @@
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+
 /**
  * Release one settled claim-bound strategic request.
  *
@@ -9,9 +12,6 @@
  * @param request - the request being settled.
  * @param outstanding - whether another operation still owns the request, such as an approved coordinator call.
  */
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
-
 export function releaseSettledRequest<K, R extends { readonly turnEnded: boolean; readonly saveStarted: boolean }>(
   pending: Map<K, R>,
   sessionId: K,

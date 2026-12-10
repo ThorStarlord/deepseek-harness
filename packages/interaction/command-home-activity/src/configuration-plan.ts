@@ -30,8 +30,10 @@ export const CONFIGURATION_PROPOSAL_RECORD_TYPE = 'activity-configuration-propos
 /** Version of the proposal wire shape; apply refuses any other version. */
 export const CONFIGURATION_PROPOSAL_SCHEMA_VERSION = 1
 
-/** Hard caps that keep one proposal bounded regardless of the registered catalog. */
+/** Hard cap that keeps one proposal bounded regardless of the registered catalog. */
 export const MAX_CONFIGURATION_PROJECTS = 8
+
+/** Largest proposal payload the apply command parses, in UTF-8 bytes. */
 export const MAX_CONFIGURATION_PROPOSAL_BYTES = 16_384
 
 /** Descriptive boundaries recorded when the proposal creates its Activity. */
