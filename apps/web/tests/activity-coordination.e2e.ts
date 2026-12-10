@@ -100,7 +100,7 @@ describe('web e2e: Activity cross-Session coordination', () => {
     await coordinateCommand.waitFor({ timeout: 10_000 })
     await coordinateCommand.click()
 
-    const dialog = page.getByRole('dialog', { name: 'Add Activity context to conversation' })
+    const dialog = page.getByRole('dialog', { name: 'Coordinate Activity' })
     await dialog.waitFor({ timeout: 10_000 })
     await dialog.getByLabel('Activity').selectOption(activity.id)
     for (const target of targetSessions) {
@@ -289,6 +289,8 @@ describe('web e2e: Activity cross-Session coordination', () => {
     })
     expect(narrowScroll).not.toBeNull()
     expect(narrowScroll?.after).toBeGreaterThan(0)
+    // History follows the confirmation section, so a user scrolls to the action itself.
+    await confirmButton.evaluate(button => button.scrollIntoView({ block: 'nearest' }))
     const confirmButtonBounds = await confirmButton.evaluate((button) => {
       const bounds = button.getBoundingClientRect()
       return { top: bounds.top, right: bounds.right, bottom: bounds.bottom, left: bounds.left }
@@ -450,7 +452,7 @@ describe('web e2e: Activity cross-Session coordination', () => {
     const reopenSuggestions = page.getByRole('listbox').last()
     await reopenSuggestions.waitFor({ timeout: 10_000 })
     await reopenSuggestions.getByRole('option').filter({ hasText: 'Coordinate Activity' }).click()
-    const historyDialog = page.getByRole('dialog', { name: 'Add Activity context to conversation' })
+    const historyDialog = page.getByRole('dialog', { name: 'Coordinate Activity' })
     await historyDialog.waitFor({ timeout: 10_000 })
     await historyDialog.getByLabel('Activity').selectOption(activity.id)
     const responsibility = historyDialog.locator('details').filter({ hasText: savedTask })
