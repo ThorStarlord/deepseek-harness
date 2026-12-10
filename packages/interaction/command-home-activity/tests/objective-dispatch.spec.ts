@@ -85,6 +85,7 @@ interface ReceiptTarget {
   readonly changeKind?: string
   readonly allowedPaths?: string[]
   readonly verification?: string[]
+  readonly baselinePathCount: number
 }
 
 interface Receipt {
@@ -492,6 +493,7 @@ it('dispatches two exact responsibilities under trusted autonomy and links both 
 
   const receipt = receiptOf(result)
   expect(receipt.targets).toHaveLength(2)
+  expect(receipt.targets.map(entry => entry.baselinePathCount)).toEqual([0, 0])
   expect(receipt.targets.map(entry => entry.responsibilityId).sort())
     .toEqual(histories.map(history => String(history.id)).sort())
   expect(new Set(receipt.targets.map(entry => entry.requestId)))
@@ -617,6 +619,8 @@ it('dispatches an explicitly authorized implementation with paths and verificati
   const test = await harness({ approval: 'allowed-once' })
   await initRepository(test.consumerWorkspace.path)
   await initRepository(test.apiWorkspace.path)
+  // Pre-existing owner work is counted in the baseline rather than treated as the target's change.
+  await writeFile(join(test.consumerWorkspace.path, 'owner-wip.md'), 'owner work')
   const inputs = [
     target(test.consumerWorkspace, 'Repair the consumer contributor guide', {
       allowedPaths: ['CONTRIBUTING.md', 'tests/test_repo_contract.py'],
@@ -649,6 +653,9 @@ it('dispatches an explicitly authorized implementation with paths and verificati
   expect(receipt.targets).toHaveLength(2)
   expect(receipt.targets.every(target => target.changeKind === 'implementation')).toBe(true)
   expect(receipt.targets[0]?.allowedPaths).toEqual(['CONTRIBUTING.md', 'tests/test_repo_contract.py'])
+  expect(receipt.targets.map(entry => entry.baselinePathCount)).toEqual([1, 0])
+  expect(receipt.targets[0]).not.toHaveProperty('baselineDirtyPaths')
+  expect(receipt.targets[0]).not.toHaveProperty('baselineHashes')
   const history = test.ctx.homeActivityResponsibilities.list(test.activity.id)
     .find(item => item.proposal.proposal.task === 'Repair the consumer contributor guide')
   expect(history?.proposal.proposal.inScope).toContain('Authority: implementation; only the listed paths may change')

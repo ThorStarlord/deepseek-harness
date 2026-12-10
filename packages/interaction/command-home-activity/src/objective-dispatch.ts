@@ -135,8 +135,7 @@ const receiptSchema = z.object({
     allowedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     protectedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     verification: z.array(z.string().min(1).max(300)).max(8).default([]),
-    baselineDirtyPaths: z.array(z.string().min(1).max(1_024)).max(4_096).default([]),
-    baselineHashes: z.record(z.string(), z.string().nullable()).default({}),
+    baselinePathCount: z.number().int().nonnegative().default(0),
   })).min(1).max(MAX_TARGETS),
 })
 type ObjectiveReceipt = z.infer<typeof receiptSchema>
@@ -374,8 +373,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           allowedPaths: [...target.allowedPaths],
           protectedPaths: [...target.protectedPaths],
           verification: [...target.verification],
-          baselineDirtyPaths: [],
-          baselineHashes: {},
+          baselinePathCount: baseline?.entries.length ?? 0,
           responsibilityId: delivery.responsibilityId,
           requestId: delivery.requestId,
           afterSeq: state.cursor,

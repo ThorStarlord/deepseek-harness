@@ -10,13 +10,28 @@ const receipt = {
   activityId: 'activity', coordinatorSessionId: coordinator, coordinatorWorkspaceId: 'coordinator-workspace',
   targets: [{
     title: 'Consumer', path: 'C:/Projects/Consumer', workspaceId: 'workspace', sessionId: 'target',
-    responsibilityId, requestId, afterSeq: 0, changeKind: 'read-only', allowedPaths: [], protectedPaths: [], verification: [], baselineDirtyPaths: [], baselineHashes: {},
+    responsibilityId, requestId, afterSeq: 0, changeKind: 'read-only', allowedPaths: [], protectedPaths: [], verification: [], baselinePathCount: 0,
   }],
 }
 const event = (type: string, seq: number, data: object): SessionEvent => ({ type, seq, data, time: 0 } as SessionEvent)
 const call = event('tool/call', 1, { name: 'pursue_activity_objective', callId: 'call' })
 const result = (value: unknown = receipt, callId = 'call') => event('tool/result', 2, {
   message: { source: { callId }, content: [{ type: 'text', text: 'Accepted objective prompt receipt: ' + JSON.stringify(value) }] },
+})
+
+it('reads a legacy receipt that still carries the removed baseline arrays', () => {
+  const legacy = {
+    ...receipt,
+    targets: [{
+      ...receipt.targets[0],
+      baselineDirtyPaths: ['owner.txt'],
+      baselineHashes: { 'owner.txt': 'a'.repeat(64) },
+    }],
+  }
+  const parsed = latestObjectiveReceipt([call, result(legacy)], coordinator)
+  expect(parsed?.targets[0]?.baselinePathCount).toBe(0)
+  expect(parsed?.targets[0]).not.toHaveProperty('baselineDirtyPaths')
+  expect(parsed?.targets[0]).not.toHaveProperty('baselineHashes')
 })
 
 it('requires the exact paired native receipt in the current coordinator', () => {
