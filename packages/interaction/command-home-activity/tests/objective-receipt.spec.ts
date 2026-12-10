@@ -10,7 +10,7 @@ const receipt = {
   activityId: 'activity', coordinatorSessionId: coordinator, coordinatorWorkspaceId: 'coordinator-workspace',
   targets: [{
     title: 'Consumer', path: 'C:/Projects/Consumer', workspaceId: 'workspace', sessionId: 'target',
-    responsibilityId, requestId, afterSeq: 0, changeKind: 'read-only', allowedPaths: [], verification: [], baselineDirtyPaths: [],
+    responsibilityId, requestId, afterSeq: 0, changeKind: 'read-only', allowedPaths: [], protectedPaths: [], verification: [], baselineDirtyPaths: [], baselineHashes: {},
   }],
 }
 const event = (type: string, seq: number, data: object): SessionEvent => ({ type, seq, data, time: 0 } as SessionEvent)

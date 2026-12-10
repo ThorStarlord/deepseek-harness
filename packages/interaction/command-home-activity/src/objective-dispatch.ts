@@ -14,9 +14,10 @@
  * @module @deepseek-ai/dsh-command-home-activity/objective-dispatch
  */
 
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
@@ -42,6 +43,7 @@ const MAX_RESULT_CHARS = 6_000
 const MAX_REPORT_EVENTS = 4_096
 const MAX_LEDGER_SUMMARY = 4_000
 const STALL_AFTER_MS = 5 * 60_000
+const MAX_COLLECT_WAIT_MS = 10_000
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 
 /** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
@@ -80,6 +82,7 @@ interface ResponsibilityDraft {
   readonly conflictingWork: readonly string[]
   readonly changeKind: ChangeKind
   readonly allowedPaths: readonly string[]
+  readonly protectedPaths: readonly string[]
   readonly verification: readonly string[]
 }
 
@@ -92,6 +95,7 @@ interface Target extends ResponsibilityDraft {
   readonly selection: 'created' | 'blank' | 'newest'
   readonly alternatives: readonly string[]
   readonly baselineDirtyPaths: readonly string[]
+  readonly baselineHashes: Readonly<Record<string, string | null>>
 }
 
 /** Resolved target Session identified by Workspace path, before its responsibility is attached. */
@@ -129,8 +133,10 @@ const receiptSchema = z.object({
     afterSeq: z.number().int().min(-1),
     changeKind: z.enum(['read-only', 'analysis', 'implementation']).default('read-only'),
     allowedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
+    protectedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     verification: z.array(z.string().min(1).max(300)).max(8).default([]),
     baselineDirtyPaths: z.array(z.string().min(1).max(1_024)).max(4_096).default([]),
+    baselineHashes: z.record(z.string(), z.string().nullable()).default({}),
   })).min(1).max(MAX_TARGETS),
 })
 type ObjectiveReceipt = z.infer<typeof receiptSchema>
@@ -145,6 +151,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     readonly coordinatorId: SessionId
     readonly title: string
     readonly activityName: string
+    readonly startedAt: number
+    readonly startCursor: number
+    stalledNotified: boolean
   }>()
   const stopTargetNotifications = ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
@@ -161,6 +170,35 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       }],
     }))
   })
+
+  const stallTimer = setInterval(() => {
+    const now = Date.now()
+    for (const [sessionId, pending] of pendingTargetNotifications) {
+      if (pending.stalledNotified || now - pending.startedAt < STALL_AFTER_MS) continue
+      void (async () => {
+        try {
+          const state = await ctx.sessionController.state(
+            { sessionId: SessionId(sessionId) },
+            AbortSignal.timeout(5_000),
+          )
+          if (!state.running || state.cursor > pending.startCursor) return
+          pending.stalledNotified = true
+          const coordinator = ctx.agents.get(pending.coordinatorId)
+          if (coordinator === undefined) return
+          coordinator.inject(createUserMessage({
+            source: { kind: 'user' },
+            content: [{
+              type: 'text',
+              text: `Activity objective progress: target "${pending.title}" (${sessionId}) has produced no new session event for more than ${Math.round(STALL_AFTER_MS / 60_000)} minutes. Do not infer completion. Collect the status, then prepare a bounded replacement responsibility with a new approval or ask the owner to cancel.`,
+            }],
+          }))
+        } catch (_error: unknown) {
+          // A transient state read failure is not a stall claim; the next interval retries.
+        }
+      })()
+    }
+  }, 30_000)
+  stallTimer.unref?.()
 
   const pursue = ctx.tools.register(defineTool({
     name: PURSUE,
@@ -185,6 +223,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             prerequisites: { type: 'array', description: `Optional single-line prerequisites, at most ${REVIEW_LIMITS.scopeItems}.` },
             conflictingWork: { type: 'array', description: `Optional single-line known conflicting or overlapping work, at most ${REVIEW_LIMITS.scopeItems}.` },
             allowedPaths: { type: 'array', description: 'Optional repository-relative paths or globs this target may modify. Required, with at least one entry, when changeKind is implementation; analysis uses these only for artifacts.' },
+            protectedPaths: { type: 'array', description: 'Optional repository-relative paths or globs that must not change. A change to a protected path fails verification even when the path is also allowed.' },
             verification: { type: 'array', description: 'Optional repository-relative checks or commands the target should run and report.' },
           },
         },
@@ -300,6 +339,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           coordinatorId: agent.session.id,
           title: target.title,
           activityName: activity.name,
+          startedAt: Date.now(),
+          startCursor: state.cursor,
+          stalledNotified: false,
         })
         let delivery: Awaited<ReturnType<typeof deliver>>
         try {
@@ -325,8 +367,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         dispatched.push({
           ...target,
           allowedPaths: [...target.allowedPaths],
+          protectedPaths: [...target.protectedPaths],
           verification: [...target.verification],
           baselineDirtyPaths: [...target.baselineDirtyPaths],
+          baselineHashes: { ...target.baselineHashes },
           responsibilityId: delivery.responsibilityId,
           requestId: delivery.requestId,
           afterSeq: state.cursor,
@@ -363,8 +407,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     description: 'Recover bounded assistant results attributable to a native objective dispatch receipt in this coordinating Session. Only Session ids named by such a receipt are allowed, and a repeated target resolves to its newest receipt. It records the observed target state and any attributed report as durable responsibility facts. By default it returns immediately with current status; use waitMs only for a bounded explicit wait. Settled targets wake the coordinator with a progress notice. Results are self-reports, not independent verification.',
     parameters: {
       sessionIds: { type: 'array', required: true, description: 'Exact target Session ids named by a native objective receipt of this coordinator.' },
-      waitMs: { type: 'number', description: 'Optional bounded wait per target before returning status; defaults to 0 (non-blocking).' },
-      timeoutMs: { type: 'number', description: 'Deprecated alias for waitMs, retained for existing callers.' },
+      waitMs: { type: 'number', description: 'Optional short bounded wait per target before returning status; defaults to 0 and is capped at 10 seconds. Use the progress notice for longer work.' },
+      timeoutMs: { type: 'number', description: 'Deprecated alias for waitMs, also capped at 10 seconds.' },
     },
     output: OUTPUT,
     async execute(args, exec) {
@@ -400,9 +444,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         validateReceiptTarget(ctx, activity, receipt.coordinatorWorkspaceId, agent.session.id, target)
       }
       const waitMs = typeof args.waitMs === 'number'
-        ? Math.min(Math.max(args.waitMs, 0), 300_000)
+        ? Math.min(Math.max(args.waitMs, 0), MAX_COLLECT_WAIT_MS)
         : typeof args.timeoutMs === 'number'
-          ? Math.min(Math.max(args.timeoutMs, 0), 300_000)
+          ? Math.min(Math.max(args.timeoutMs, 0), MAX_COLLECT_WAIT_MS)
           : 0
       const sections: string[] = []
       let reportedCount = 0
@@ -507,11 +551,25 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           throw new Error('Implementation verification found no changed or untracked path; a no-op is not evidence that the implementation was accomplished.')
         }
       }
-      const changedSinceBaseline = detectedPaths.filter(changed => !located.target.baselineDirtyPaths.includes(changed))
+      const currentHashes: Record<string, string | null> = {}
+      for (const path of Object.keys(located.target.baselineHashes)) {
+        if (detectedPaths.includes(path)) currentHashes[path] = await hashRepoFile(located.target.path, path)
+      }
+      const hasBaselineHashes = Object.keys(located.target.baselineHashes).length > 0
+      const changedSinceBaseline = detectedPaths.filter((changed) => {
+        if (!hasBaselineHashes) return !located.target.baselineDirtyPaths.includes(changed)
+        if (!(changed in located.target.baselineHashes)) return true
+        return currentHashes[changed] !== located.target.baselineHashes[changed]
+      })
       const outside = changedSinceBaseline
         .filter(changed => !located.target.allowedPaths.some(allowed => matchesAllowedPath(allowed, changed)))
       if (outside.length > 0) {
         throw new Error(`Verification refused: changed path(s) outside the authorized paths: ${outside.join(', ')}. Reconcile the target working tree or obtain new authorization before recording completion.`)
+      }
+      const protectedChanges = changedSinceBaseline.filter(changed =>
+        located.target.protectedPaths.some(protectedPath => matchesAllowedPath(protectedPath, changed)))
+      if (protectedChanges.length > 0) {
+        throw new Error(`Verification refused: protected path(s) changed: ${protectedChanges.join(', ')}. Restore them or obtain explicit owner authorization before recording completion.`)
       }
       const history = ctx.homeActivityResponsibilities.get(
         activity.id,
@@ -540,7 +598,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
-  return () => { stopTargetNotifications(); pursue(); collect(); verify() }
+  return () => { clearInterval(stallTimer); stopTargetNotifications(); pursue(); collect(); verify() }
 }
 
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
@@ -562,10 +620,12 @@ async function materializeTargets(
   const targets: Target[] = []
   for (const target of planned) {
     if (target.sessionId !== null) {
+      const baseline = await gitBaselineSnapshot(target.path)
       targets.push({
         ...target,
         sessionId: target.sessionId,
-        baselineDirtyPaths: await gitChangedPaths(target.path).catch(() => []),
+        baselineDirtyPaths: baseline.paths,
+        baselineHashes: baseline.hashes,
       })
       continue
     }
@@ -577,10 +637,12 @@ async function materializeTargets(
     if (header?.id !== created.sessionId || header.origin === 'subagent' || header.cwd !== target.path) {
       throw new Error(`The new root Session in "${target.title}" does not match its Workspace root.`)
     }
+    const baseline = await gitBaselineSnapshot(target.path)
     targets.push({
       ...target,
       sessionId: String(created.sessionId),
-      baselineDirtyPaths: await gitChangedPaths(target.path).catch(() => []),
+      baselineDirtyPaths: baseline.paths,
+      baselineHashes: baseline.hashes,
     })
   }
   return targets
@@ -609,6 +671,7 @@ function responsibilityDrafts(value: readonly unknown[], changeKind: ChangeKind)
       conflictingWork: scopeList(record.conflictingWork, `Target ${index + 1} conflictingWork`, false),
       changeKind,
       allowedPaths,
+      protectedPaths: allowedPathList(record.protectedPaths, `Target ${index + 1} protectedPaths`, false),
       verification: scopeList(record.verification, `Target ${index + 1} verification`, false),
     }
   })
@@ -641,6 +704,23 @@ function allowedPathList(value: unknown, field: string, required: boolean): stri
 }
 
 const execFileAsync = promisify(execFile)
+
+/** Hash one repository-relative file, or null when it is absent. */
+async function hashRepoFile(cwd: string, path: string): Promise<string | null> {
+  try {
+    return createHash('sha256').update(await readFile(join(cwd, path))).digest('hex')
+  } catch (_error: unknown) {
+    return null
+  }
+}
+
+/** Snapshot pre-existing dirty paths and their content hashes before a target is prompted. */
+async function gitBaselineSnapshot(cwd: string): Promise<{ paths: string[]; hashes: Record<string, string | null> }> {
+  const paths = await gitChangedPaths(cwd).catch(() => [])
+  const hashes: Record<string, string | null> = {}
+  for (const path of paths.slice(0, 1_024)) hashes[path] = await hashRepoFile(cwd, path)
+  return { paths, hashes }
+}
 
 /** Read the repository-relative changed and untracked paths for one target working tree. */
 async function gitChangedPaths(cwd: string): Promise<string[]> {
@@ -751,6 +831,7 @@ function durableAuthorization(target: Target): { inScope: string[]; outOfScope: 
   if (target.changeKind === 'implementation') {
     inScope.push('Authority: implementation; only the listed paths may change')
     for (const path of target.allowedPaths) inScope.push(`Authorized implementation path: ${path}`)
+    for (const path of target.protectedPaths) inScope.push(`Protected path (must not change): ${path}`)
     inScope.push('Enforcement boundary: instruction within the target Session; path-level filesystem enforcement is not added')
     outOfScope.push('No commit, push, merge, deploy, publish, or permission change')
   } else if (target.changeKind === 'analysis') {
@@ -1150,6 +1231,7 @@ function renderResponsibility(target: PlannedTarget, index: number): string[] {
     `   Change kind: ${target.changeKind}`,
     ...(target.alternatives.length === 0 ? [] : [`   Fallback idle Sessions if the selected one is busy: ${target.alternatives.join(', ')}`]),
     ...(target.allowedPaths.length === 0 ? [] : [`   ${pathLabel}: ${target.allowedPaths.join(' | ')}`]),
+    ...(target.protectedPaths.length === 0 ? [] : [`   Protected paths: ${target.protectedPaths.join(' | ')}`]),
     ...(target.verification.length === 0 ? [] : [`   Verification: ${target.verification.join(' | ')}`]),
     `   Task: ${target.task}`,
     `   Expected outcome: ${target.expectedOutcome}`,
@@ -1212,6 +1294,7 @@ function renderTask(activity: Activity, target: Target): string {
     ? [
       'Change authority: implementation.',
       `Authorized paths: ${target.allowedPaths.join(' | ')}`,
+      ...(target.protectedPaths.length === 0 ? [] : [`Protected paths that must not change: ${target.protectedPaths.join(' | ')}`]),
       ...(target.verification.length === 0 ? [] : [`Verification to run: ${target.verification.join(' | ')}`]),
       'You may modify repository files only within those paths and this scope. Preserve pre-existing uncommitted changes; do not revert, stash, clean, or overwrite unrelated files. Run the listed verification where applicable. Do not commit, push, merge, deploy, publish, or change permissions. Report the exact files changed, commands run, and results.',
     ]

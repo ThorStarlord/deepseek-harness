@@ -68,6 +68,7 @@ interface TargetInput {
   readonly prerequisites: string[]
   readonly conflictingWork: string[]
   readonly allowedPaths?: string[]
+  readonly protectedPaths?: string[]
   readonly verification?: string[]
 }
 
@@ -299,6 +300,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
   prerequisites?: string[]
   conflictingWork?: string[]
   allowedPaths?: string[]
+  protectedPaths?: string[]
   verification?: string[]
 } = {}): TargetInput {
   return {
@@ -310,6 +312,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
     prerequisites: options.prerequisites ?? [],
     conflictingWork: options.conflictingWork ?? [],
     ...(options.allowedPaths === undefined ? {} : { allowedPaths: options.allowedPaths }),
+    ...(options.protectedPaths === undefined ? {} : { protectedPaths: options.protectedPaths }),
     ...(options.verification === undefined ? {} : { verification: options.verification }),
   }
 }
@@ -608,6 +611,7 @@ it('dispatches an explicitly authorized implementation with paths and verificati
   const inputs = [
     target(test.consumerWorkspace, 'Repair the consumer contributor guide', {
       allowedPaths: ['CONTRIBUTING.md', 'tests/test_repo_contract.py'],
+      protectedPaths: ['docs/adr/**'],
       verification: ['python -m pytest tests/test_repo_contract.py -q'],
     }),
     target(test.apiWorkspace, 'Correct the API agent guide', {
@@ -640,6 +644,7 @@ it('dispatches an explicitly authorized implementation with paths and verificati
     .find(item => item.proposal.proposal.task === 'Repair the consumer contributor guide')
   expect(history?.proposal.proposal.inScope).toContain('Authority: implementation; only the listed paths may change')
   expect(history?.proposal.proposal.inScope).toContain('Authorized implementation path: CONTRIBUTING.md')
+  expect(history?.proposal.proposal.inScope).toContain('Protected path (must not change): docs/adr/**')
   expect(history?.proposal.proposal.inScope).toContain('Enforcement boundary: instruction within the target Session; path-level filesystem enforcement is not added')
   expect(history?.proposal.proposal.outOfScope).toContain('No commit, push, merge, deploy, publish, or permission change')
 })
