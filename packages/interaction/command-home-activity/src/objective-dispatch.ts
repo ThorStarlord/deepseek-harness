@@ -46,6 +46,10 @@ const STALL_AFTER_MS = 5 * 60_000
 const MAX_COLLECT_WAIT_MS = 10_000
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 
+function baselineSnapshotKey(activityId: string, responsibilityId: string): string {
+  return `${activityId}:${responsibilityId}`
+}
+
 /** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
 
@@ -154,6 +158,11 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     readonly startedAt: number
     readonly startCursor: number
     stalledNotified: boolean
+  }>()
+  // Baseline snapshots stay in host memory so the model-facing receipt remains small.
+  const baselineSnapshots = new Map<string, {
+    readonly paths: readonly string[]
+    readonly hashes: Readonly<Record<string, string | null>>
   }>()
   const stopTargetNotifications = ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
@@ -364,13 +373,17 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           interruption = `Delivery to ${target.title} is uncertain; its responsibility records the attempt with an uncertain settlement. Inspect the exact target Session before retrying, and do not repeat the dispatch.`
           break
         }
+        baselineSnapshots.set(
+          baselineSnapshotKey(String(activity.id), String(delivery.responsibilityId)),
+          { paths: [...target.baselineDirtyPaths], hashes: { ...target.baselineHashes } },
+        )
         dispatched.push({
           ...target,
           allowedPaths: [...target.allowedPaths],
           protectedPaths: [...target.protectedPaths],
           verification: [...target.verification],
-          baselineDirtyPaths: [...target.baselineDirtyPaths],
-          baselineHashes: { ...target.baselineHashes },
+          baselineDirtyPaths: [],
+          baselineHashes: {},
           responsibilityId: delivery.responsibilityId,
           requestId: delivery.requestId,
           afterSeq: state.cursor,
@@ -551,15 +564,21 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           throw new Error('Implementation verification found no changed or untracked path; a no-op is not evidence that the implementation was accomplished.')
         }
       }
+      const baseline = baselineSnapshots.get(baselineSnapshotKey(
+        located.receipt.activityId,
+        String(located.target.responsibilityId),
+      ))
+      const baselineHashes = baseline?.hashes ?? located.target.baselineHashes
+      const baselinePaths = baseline?.paths ?? located.target.baselineDirtyPaths
       const currentHashes: Record<string, string | null> = {}
-      for (const path of Object.keys(located.target.baselineHashes)) {
+      for (const path of Object.keys(baselineHashes)) {
         if (detectedPaths.includes(path)) currentHashes[path] = await hashRepoFile(located.target.path, path)
       }
-      const hasBaselineHashes = Object.keys(located.target.baselineHashes).length > 0
+      const hasBaselineHashes = Object.keys(baselineHashes).length > 0
       const changedSinceBaseline = detectedPaths.filter((changed) => {
-        if (!hasBaselineHashes) return !located.target.baselineDirtyPaths.includes(changed)
-        if (!(changed in located.target.baselineHashes)) return true
-        return currentHashes[changed] !== located.target.baselineHashes[changed]
+        if (!hasBaselineHashes) return !baselinePaths.includes(changed)
+        if (!(changed in baselineHashes)) return true
+        return currentHashes[changed] !== baselineHashes[changed]
       })
       const outside = changedSinceBaseline
         .filter(changed => !located.target.allowedPaths.some(allowed => matchesAllowedPath(allowed, changed)))
@@ -594,11 +613,11 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           ...(reference === undefined ? {} : { reference }),
         },
       })
-      return `Verification recorded for ${located.target.title} (${located.target.sessionId}): ${verification.evidence.result}. Detected paths since dispatch: ${changedSinceBaseline.length === 0 ? 'none' : changedSinceBaseline.join(', ')}. ${located.target.baselineDirtyPaths.length === 0 ? '' : `${located.target.baselineDirtyPaths.length} pre-existing dirty path(s) were excluded from scope enforcement. `}This is coordinator-recorded evidence, separate from the target self-report; it does not record owner acceptance.`
+      return `Verification recorded for ${located.target.title} (${located.target.sessionId}): ${verification.evidence.result}. Detected paths since dispatch: ${changedSinceBaseline.length === 0 ? 'none' : changedSinceBaseline.join(', ')}. ${baselinePaths.length === 0 ? '' : `${baselinePaths.length} pre-existing dirty path(s) were excluded from scope enforcement. `}This is coordinator-recorded evidence, separate from the target self-report; it does not record owner acceptance.`
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
-  return () => { clearInterval(stallTimer); stopTargetNotifications(); pursue(); collect(); verify() }
+  return () => { clearInterval(stallTimer); stopTargetNotifications(); baselineSnapshots.clear(); pursue(); collect(); verify() }
 }
 
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
