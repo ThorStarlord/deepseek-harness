@@ -17,7 +17,7 @@ import HomeActivityResponsibilityService from '@deepseek-ai/dsh-home-activity/re
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
-import { registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
+import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
 
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 const PURSUE = 'pursue_activity_objective'
@@ -819,3 +819,80 @@ it('records no-op implementation as inconclusive and preserves protected-path fa
   expect(failed).toContain('protected.txt')
   expect(historyKinds(test).filter(kind => kind === 'verification-recorded')).toHaveLength(2)
 }, 30_000)
+
+it('classifies dirty-path deltas and authorized scope', () => {
+  expect(classifyPathDelta(['a.txt', 'b.txt'], ['b.txt', 'c.txt'])).toEqual({
+    added: ['c.txt'], restored: ['a.txt'], both: ['b.txt'],
+  })
+  expect(classifyDetectedPaths(
+    { allowedPaths: ['src/**'], protectedPaths: ['src/key.ts'] },
+    ['src/feature.ts', 'src/key.ts', 'docs/readme.md'],
+  )).toEqual({
+    changed: ['src/feature.ts', 'src/key.ts', 'docs/readme.md'],
+    outside: ['docs/readme.md'],
+    protectedChanged: ['src/key.ts'],
+  })
+})
+
+it('renders bounded baseline comparisons without stored hashes', () => {
+  const empty = {
+    kind: 'available' as const, preExistingCount: 0, preExisting: [], added: [], restored: [], both: [],
+    outside: [], protectedChanged: [], headMoved: false,
+  }
+  expect(describeTargetBaseline(empty)).toContain('0 path(s) were already dirty at dispatch')
+  expect(describeTargetBaseline(empty)).toContain('outside authorized paths: none')
+  const many = Array.from({ length: 10 }, (_, index) => `path-${index}.txt`)
+  const overflow = describeTargetBaseline({ ...empty, added: many, preExistingCount: 10, preExisting: many.slice(0, 5) })
+  expect(overflow).toContain('(+2)')
+  expect(overflow).toContain('...')
+  const long = describeTargetBaseline({ ...empty, added: Array.from({ length: 8 }, () => 'x'.repeat(200)) })
+  expect(long.length).toBeLessThanOrEqual(1_200)
+  expect(long.endsWith('...')).toBe(true)
+  expect(describeTargetBaseline({ ...empty, kind: 'unavailable', reason: `${'r'.repeat(400)}\u0007` }))
+    .toContain('Do not treat missing evidence as no change')
+  expect(describeTargetBaseline({ ...empty, headMoved: true })).toContain('HEAD moved since dispatch')
+  expect(describeTargetBaseline({ ...empty, kind: 'read-only' })).toContain('not captured for read-only work')
+})
+it('compares the current tree with the dispatch baseline for collected write work', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  await initRepository(test.consumerWorkspace.path)
+  await writeFile(join(test.consumerWorkspace.path, 'owner-wip.md'), 'owner work')
+  const input = target(test.consumerWorkspace, 'Implement the bounded change', { allowedPaths: ['allowed.txt'] })
+  const args = { ...pursueArgs(test, 'Implement with owner work present', [input]), changeKind: 'implementation' }
+  const result = await invoke(test, PURSUE, args)
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(args),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+
+  await writeFile(join(test.consumerWorkspace.path, 'allowed.txt'), 'work')
+  test.stateOf(test.consumer.session.id).cursor = 3
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('assistant/message', 2, { turn: 1, message: { source: { kind: 'model' }, content: [{ type: 'text', text: 'Implemented the bounded change.' }] } }),
+    event('turn/end', 3, { turn: 1, reason: { kind: 'completed' } }),
+  ])
+
+  const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collected).toContain('1 path(s) were already dirty at dispatch')
+  expect(collected).toContain('owner-wip.md')
+  expect(collected).toContain('1 path(s) added since dispatch')
+  expect(collected).toContain('allowed.txt')
+  expect(collected).toContain('outside authorized paths: none')
+  expect(collected).toContain('not attributed to this responsibility')
+
+  execFileSync('git', ['-C', test.consumerWorkspace.path, '-c', 'user.name=DSH Test',
+    '-c', 'user.email=dsh-test@example.invalid', 'commit', '--allow-empty', '-qm', 'moved'])
+  const moved = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(moved).toContain('HEAD moved since dispatch')
+
+  await writeFile(join(test.consumerWorkspace.path, '.git', 'config'), '[broken\n')
+  const unavailable = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(unavailable).toContain('Host baseline comparison unavailable')
+  expect(unavailable).toContain('Do not treat missing evidence as no change')
+}, 60_000)

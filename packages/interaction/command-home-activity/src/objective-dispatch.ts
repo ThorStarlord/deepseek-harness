@@ -17,7 +17,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { captureRepositoryEvidence, compareRepositoryEvidence, type RepositoryEvidence } from './repository-evidence.ts'
+import { captureDirtyPathSet, captureRepositoryEvidence, compareRepositoryEvidence, type RepositoryEvidence } from './repository-evidence.ts'
 import { StallWatchdog } from './stall-watchdog.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -47,6 +47,12 @@ const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 
 /** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
+
+/** Bounds for the bounded path-level comparison shown at collection and verification. */
+const MAX_BASELINE_EXAMPLES = 5
+const MAX_COMPARISON_PATHS = 8
+const MAX_BASELINE_SUMMARY_CHARS = 1_200
+const MAX_BASELINE_REASON_CHARS = 300
 
 /** Review bounds tighter than the durable proposal schema, so one approval stays reviewable. */
 const REVIEW_LIMITS = {
@@ -475,6 +481,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           }
           const { events } = await handle.read(target.afterSeq + 1, MAX_REPORT_EVENTS, { signal: exec.signal })
           const report = objectiveReportDetail(events, target.requestId)
+          const baselineSummary = await summarizeTargetBaseline(ctx, ActivityId(receipt.activityId), target)
           const lines = [`## ${target.title} — Session ${sessionId} — responsibility ${target.responsibilityId}`, `Observed state at collection: ${describeState(observed)}.`]
           if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
@@ -499,6 +506,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             }
             if (reportWarning !== undefined) lines.push(reportWarning)
           }
+          lines.push(describeTargetBaseline(baselineSummary))
           if (observationWarning !== undefined) lines.push(observationWarning)
           sections.push(lines.join('\n'))
         } finally {
@@ -549,6 +557,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       let detectedPaths = located.target.changeKind === 'read-only' ? allowedPathList(args.changedPaths, 'Verification changedPaths', false) : []
       let effectiveResult: VerificationResult = result
       let evidenceDiagnostic = ''
+      let baselinePreExisting = 0
       if (located.target.changeKind !== 'read-only') {
         try {
           const baseline = ctx.homeActivityResponsibilities.getObjectiveBaseline(
@@ -557,6 +566,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           if (baseline === undefined || baseline.root !== located.target.path) {
             throw new Error('Complete dispatch-time baseline unavailable; legacy or interrupted work cannot establish a successful comparison.')
           }
+          baselinePreExisting = baseline.entries.length
           const current = await captureRepositoryEvidence(located.target.path)
           if (baseline.head !== current.head) {
             effectiveResult = 'failed'
@@ -571,9 +581,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           detectedPaths = []
         }
       }
-      const outside = detectedPaths.filter(changed => !located.target.allowedPaths.some(allowed => matchesAllowedPath(allowed, changed)))
-      const protectedChanges = detectedPaths.filter(changed =>
-        located.target.protectedPaths.some(protectedPath => matchesAllowedPath(protectedPath, changed)))
+      const classified = classifyDetectedPaths(located.target, detectedPaths)
+      const outside = classified.outside
+      const protectedChanges = classified.protectedChanged
       if (outside.length > 0 || protectedChanges.length > 0) {
         effectiveResult = 'failed'
         evidenceDiagnostic = `Scope violation: outside the authorized paths ${JSON.stringify(outside)}; protected paths ${JSON.stringify(protectedChanges)}.`
@@ -606,7 +616,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           ...(reference === undefined ? {} : { reference }),
         },
       })
-      return `Verification recorded for ${located.target.title} (${located.target.sessionId}), responsibility ${located.target.responsibilityId}: ${verification.evidence.result}. ${durableSummary} Detected path count: ${detectedPaths.length}. This is coordinator-recorded evidence, separate from the target self-report; it does not record owner acceptance.`
+      return `Verification recorded for ${located.target.title} (${located.target.sessionId}), responsibility ${located.target.responsibilityId}: ${verification.evidence.result}. ${durableSummary} ${detectedPaths.length} path(s) differ from the dispatch baseline; ${outside.length} outside authorized paths; ${protectedChanges.length} protected; ${baselinePreExisting} pre-existing path(s) excluded and not attributed to this responsibility. This is coordinator-recorded evidence, separate from the target self-report; it does not record owner acceptance.`
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
@@ -942,6 +952,145 @@ async function recordReport(
   } catch (_error: unknown) {
     return 'This report could not be recorded as a durable responsibility fact; it is delivered from the Session log only.'
   }
+}
+
+/** Bounded path-level comparison between the dispatch baseline and the current tree. */
+export interface TargetBaselineSummary {
+  /** Read-only work has no host baseline; available and unavailable are write-authorized outcomes. */
+  readonly kind: 'read-only' | 'available' | 'unavailable'
+  /** Paths already dirty at dispatch; owner work that is never attributed to the responsibility. */
+  readonly preExistingCount: number
+  /** Bounded example of the dispatch-time dirty paths. */
+  readonly preExisting: readonly string[]
+  /** Paths dirty now but clean at dispatch. */
+  readonly added: readonly string[]
+  /** Paths dirty at dispatch and clean now. */
+  readonly restored: readonly string[]
+  /** Paths dirty in both sets; content changes require the fingerprint comparison. */
+  readonly both: readonly string[]
+  /** Added paths outside the authorized list. */
+  readonly outside: readonly string[]
+  /** Added paths intersecting the protected list. */
+  readonly protectedChanged: readonly string[]
+  /** Whether HEAD moved since dispatch, which prevents attribution. */
+  readonly headMoved: boolean
+  /** Why the comparison is unavailable. */
+  readonly reason?: string
+}
+
+/** Classify a dirty path set against the dispatch-time path set.
+ * @param before - Sorted dirty paths captured before dispatch.
+ * @param after - Sorted dirty paths captured now.
+ * @returns Paths added, restored, and still dirty in both sets.
+ */
+export function classifyPathDelta(
+  before: readonly string[],
+  after: readonly string[],
+): { added: string[]; restored: string[]; both: string[] } {
+  const previous = new Set(before)
+  const current = new Set(after)
+  return {
+    added: after.filter(path => !previous.has(path)),
+    restored: before.filter(path => !current.has(path)),
+    both: after.filter(path => previous.has(path)),
+  }
+}
+
+/** Classify detected changes against the authorized and protected paths.
+ * @param target - Authorized scope of the accepted responsibility.
+ * @param detected - Paths detected by the host comparison.
+ * @returns Detected paths with the unauthorized and protected subsets.
+ */
+export function classifyDetectedPaths(
+  target: { readonly allowedPaths: readonly string[]; readonly protectedPaths: readonly string[] },
+  detected: readonly string[],
+): { changed: string[]; outside: string[]; protectedChanged: string[] } {
+  return {
+    changed: [...detected],
+    outside: detected.filter(path => !target.allowedPaths.some(allowed => matchesAllowedPath(allowed, path))),
+    protectedChanged: detected.filter(path => target.protectedPaths.some(protectedPath => matchesAllowedPath(protectedPath, path))),
+  }
+}
+
+async function summarizeTargetBaseline(
+  ctx: Context,
+  activityId: ActivityId,
+  target: AcceptedTarget,
+): Promise<TargetBaselineSummary> {
+  const empty = {
+    preExistingCount: 0, preExisting: [], added: [], restored: [], both: [],
+    outside: [], protectedChanged: [], headMoved: false,
+  }
+  if (target.changeKind === 'read-only') return { kind: 'read-only', ...empty }
+  try {
+    const baseline = ctx.homeActivityResponsibilities.getObjectiveBaseline(
+      activityId, target.responsibilityId as ActivityResponsibilityId,
+    )
+    if (baseline === undefined || baseline.root !== target.path) {
+      throw new Error('no complete dispatch-time baseline is stored for this responsibility')
+    }
+    const current = await captureDirtyPathSet(target.path)
+    const delta = classifyPathDelta(baseline.entries.map(entry => entry.path), current.paths)
+    const headMoved = baseline.head !== current.head
+    const classified = headMoved ? { outside: [], protectedChanged: [] } : classifyDetectedPaths(target, delta.added)
+    return {
+      kind: 'available',
+      preExistingCount: baseline.entries.length,
+      preExisting: baseline.entries.slice(0, MAX_BASELINE_EXAMPLES).map(entry => entry.path),
+      ...delta,
+      outside: classified.outside,
+      protectedChanged: classified.protectedChanged,
+      headMoved,
+    }
+  } catch (error: unknown) {
+    return {
+      kind: 'unavailable',
+      ...empty,
+      reason: error instanceof Error ? error.message : 'unknown failure',
+    }
+  }
+}
+
+/** Render the bounded path-level comparison for one collected target.
+ * @param summary - Host comparison for this target.
+ * @returns One model-facing line that never includes stored hashes.
+ */
+export function describeTargetBaseline(summary: TargetBaselineSummary): string {
+  if (summary.kind === 'read-only') {
+    return 'Host baseline comparison: not captured for read-only work; the target report and your own inspection remain the evidence.'
+  }
+  if (summary.kind === 'unavailable') {
+    const reason = (summary.reason ?? 'unknown failure').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, MAX_BASELINE_REASON_CHARS)
+    return `Host baseline comparison unavailable: ${reason}. Do not treat missing evidence as no change.`
+  }
+  const examples = summary.preExisting.length === 0 ? ''
+    : ` (${summary.preExisting.join(', ')}${summary.preExistingCount > summary.preExisting.length ? ', ...' : ''})`
+  const parts = [
+    `${summary.preExistingCount} path(s) were already dirty at dispatch${examples}`,
+    ...(summary.headMoved
+      ? ['HEAD moved since dispatch, so no current path is attributed to this responsibility']
+      : [
+        `${summary.added.length} path(s) added since dispatch${summary.added.length === 0 ? '' : ` (${listWithOverflow(summary.added)})`}`,
+        `${summary.restored.length} path(s) restored or removed since dispatch${summary.restored.length === 0 ? '' : ` (${listWithOverflow(summary.restored)})`}`,
+        `${summary.both.length} path(s) still dirty in both; content changes on those are confirmed by record_activity_verification`,
+        `outside authorized paths: ${summary.outside.length === 0 ? 'none' : listWithOverflow(summary.outside)}`,
+        `protected paths added: ${summary.protectedChanged.length === 0 ? 'none' : listWithOverflow(summary.protectedChanged)}`,
+      ]),
+  ]
+  return truncateLine(
+    `Host baseline comparison: ${parts.join('; ')}. Paths already dirty at dispatch are owner work and are not attributed to this responsibility.`,
+    MAX_BASELINE_SUMMARY_CHARS,
+  )
+}
+
+function listWithOverflow(paths: readonly string[]): string {
+  const shown = paths.slice(0, MAX_COMPARISON_PATHS)
+  return `${shown.join(', ')}${paths.length > shown.length ? `, ...(+${paths.length - shown.length})` : ''}`
+}
+
+function truncateLine(value: string, maximum: number): string {
+  const characters = Array.from(value)
+  return characters.length <= maximum ? value : `${characters.slice(0, maximum - 3).join('')}...`
 }
 
 function describeState(state: SessionState): string {

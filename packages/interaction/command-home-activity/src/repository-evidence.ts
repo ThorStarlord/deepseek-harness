@@ -176,6 +176,19 @@ export async function captureRepositoryEvidence(cwd: string): Promise<Repository
   return evidence
 }
 
+/** Capture only HEAD and the complete visible dirty path set, without content fingerprints.
+ * @param cwd - Registered local repository root.
+ * @returns HEAD and sorted dirty paths, for a bounded path-level comparison.
+ * @throws {Error} when the capture would be incomplete or the root is not the exact Git root.
+ */
+export async function captureDirtyPathSet(cwd: string): Promise<{ readonly head: string; readonly paths: readonly string[] }> {
+  const root = await realpath(cwd)
+  const git = await createRepositoryGit(root)
+  const gitRoot = await realpath((await git(['rev-parse', '--show-toplevel'])).trim())
+  if (root !== gitRoot) throw new Error('Repository evidence requires the exact Git root.')
+  return { head: await head(git), paths: await dirtyPaths(git) }
+}
+
 /** Compare the union of dirty paths, including paths restored to clean state.
  * @param before - Dispatch-time evidence.
  * @param after - Verification-time evidence.
