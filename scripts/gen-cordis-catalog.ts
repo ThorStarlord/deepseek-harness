@@ -380,6 +380,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   ActivityResponsibilityAcceptanceFact: 'home-activity.md',
   ActivityResponsibilityFact: 'home-activity.md',
   ActivityResponsibilityHistory: 'home-activity.md',
+  ObjectiveBaseline: 'home-activity.md',
   ActivityResponsibilityStatusReportId: 'home-activity.md',
   ActivityResponsibilityStatusReportAvailable: 'home-activity.md',
   ActivityResponsibilityStatus: 'home-activity.md',

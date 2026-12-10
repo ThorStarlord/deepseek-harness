@@ -94,6 +94,8 @@ Workspace 和 DSH Session 引用保存在独立的版本 1 `home_activity_associ
 
 目标 Session 的中间进展报告保存在独立、只追加的版本 1 `home_activity_responsibility_status_reports` 域中。每条有界报告都会标明 Activity、责任、目标 Session、已分发提示和目标日志中准确的 `tool/call` 事件序列。只有目标专用命令工具可为已准入或结果未确定的分配记录报告；报告不会修改责任事实，也不代表任务完成、已验证或已接受。严格的责任版本 1 读取器保持不变。
 
+目标基线证据保存在独立的版本 1 `home_activity_objective_baselines` 域中。每条责任对应一行不可变记录，保存捕获的 Git HEAD 与完整可见脏路径集合，并为每条路径保存覆盖索引条目、工作树内容、可执行模式和符号链接目标的指纹。写入要求责任已确认；派发尝试之后拒绝写入，且拒绝替换，因此缺失表示证据不可用而非工作树干净。协调者的验证路径读取该记录，任何面向模型的回执都不携带它。现有严格的责任事实版本保持不变。
+
 保存新报告后，服务会发出不包含报告内容的 Remote 通知，其中包含 Activity、责任、报告、协调 Session、目标 Session 和 Workspace 标识。转发策略要求调用方有权访问每个标识的资源。Client 随后读取现有责任记录；通知不会广播报告文本，也不会启动模型回合。通知采用尽力交付：监听器失败不会撤销已保存的报告，用户仍可通过显式刷新历史记录或重新进入 Activity 来读取报告。
 
 用户提供的外部交接保存在独立的版本 1 `home_activity_handoffs` 域中。每条记录属于一个现有 Activity，并保存来源标签、可选的用户摘要或来源引用、用户提供的产物引用，以及记录时所在的 DSH Session。所有文本都会去除首尾空白并限制长度，且必须为单行；控制、格式、行分隔和段落分隔字符会被拒绝。其他 Session 打开 Activity 时，这些引用会显示为外部用户输入，而非导入的原生执行历史。此服务不会导入 transcript、同步外部 Session、确认工作执行者，也不会声称结果已验证或接受。
@@ -118,6 +120,7 @@ Workspace 和 DSH Session 引用保存在独立的版本 1 `home_activity_associ
 | [`src/responsibility-types.ts`](src/responsibility-types.ts) | 责任身份与不可变事实类型 |
 | [`src/responsibility-spec.ts`](src/responsibility-spec.ts) | 带版本的只追加责任记录 schema 和域 |
 | [`src/responsibility-status-spec.ts`](src/responsibility-status-spec.ts) | 目标进展报告的独立版本化 schema 和域 |
+| [`src/objective-baseline-spec.ts`](src/objective-baseline-spec.ts) | 目标基线证据的版本化 schema 和域 |
 | [`src/responsibilities.ts`](src/responsibilities.ts) | 责任持久化服务 |
 | [`src/activity-types.ts`](src/activity-types.ts) | Client 安全使用的 Activity 身份与记录类型 |
 | [`src/coordination-types.ts`](src/coordination-types.ts) | Client 安全使用的跨 Session 请求与观察类型 |

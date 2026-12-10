@@ -2064,6 +2064,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'Immutable histories, newest proposal first and facts oldest first.',
         throws: ['{ActivityResponsibilityError} when the Activity or a stored history is invalid.', '{ActivityResponsibilityStorageError} when responsibility storage cannot be read.'],
       },
+      {
+        signature: 'saveObjectiveBaseline( activityId: ActivityId, responsibilityId: ActivityResponsibilityId, root: string, evidence: { readonly head: string; readonly entries: readonly { readonly path: string; readonly fingerprint: string }[] }, ): Promise<void>',
+        description: 'Save immutable dispatch-time evidence before any target prompt is admitted.',
+        parameters: [{ name: 'activityId', description: 'Owning Activity.' }, { name: 'responsibilityId', description: 'Exact approved responsibility.' }, { name: 'root', description: 'Registered repository root.' }, { name: 'evidence', description: 'Complete host-captured repository evidence.' }],
+        returns: 'Completion of the durable write; failure must prevent dispatch.',
+      },
+      {
+        signature: 'getObjectiveBaseline(activityId: ActivityId, responsibilityId: ActivityResponsibilityId): ObjectiveBaseline | undefined',
+        description: 'Retrieve host-only evidence for the exact responsibility; absence is not a clean baseline.',
+        parameters: [{ name: 'activityId', description: 'Owning Activity.' }, { name: 'responsibilityId', description: 'Exact responsibility identity.' }],
+        returns: 'The stored baseline, or undefined when unavailable.',
+      },
     ],
   },
   {
@@ -8152,6 +8164,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'NpmFileSource',
     declaration: 'export type NpmFileSource = \'jsdelivr\' | \'unpkg\' | \'npmmirror\';',
+  },
+  {
+    name: 'ObjectiveBaseline',
+    declaration: 'export type ObjectiveBaseline = z.infer<typeof objectiveBaselineSchema>;',
   },
   {
     name: 'ObjectJsonSchema',

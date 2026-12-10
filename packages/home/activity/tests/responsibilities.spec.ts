@@ -919,3 +919,27 @@ it('orders proposals by stable responsibility identity when recorded timestamps 
     vi.useRealTimers()
   }
 })
+
+it('persists immutable objective baseline evidence across a fresh storage context', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-home-activity-baseline-')); roots.push(root)
+  const first = await harness(root)
+  const activity = await first.homeActivities.create(activityRequest)
+  const proposal = await first.homeActivityResponsibilities.createProposal(request(activity.id))
+  const id = proposal.responsibilityId
+  const evidence = {
+    head: 'a'.repeat(40),
+    entries: Array.from({ length: 4100 }, (_, i) => ({ path: `dirty/${i}.txt`, fingerprint: 'b'.repeat(64) })),
+  }
+  expect(first.homeActivityResponsibilities.getObjectiveBaseline(activity.id, id)).toBeUndefined()
+  await expect(first.homeActivityResponsibilities.saveObjectiveBaseline(activity.id, id, '/example/repo', evidence)).rejects.toThrow('confirmed responsibility')
+  await first.homeActivityResponsibilities.confirm(confirmation({ id, activityId: activity.id, proposal, facts: [proposal] }))
+  await first.homeActivityResponsibilities.saveObjectiveBaseline(activity.id, id, '/example/repo', evidence)
+  await first.homeActivityResponsibilities.saveObjectiveBaseline(activity.id, id, '/example/repo', evidence)
+  await expect(first.homeActivityResponsibilities.saveObjectiveBaseline(activity.id, id, '/example/repo', { ...evidence, entries: [] })).rejects.toThrow('immutable objective baseline')
+  const promptRequestId = activityResponsibilityRequestId('00000000-0000-4000-8000-000000000103')
+  await first.homeActivityResponsibilities.beginDispatch({ activityId: activity.id, responsibilityId: id, promptRequestId })
+  await expect(first.homeActivityResponsibilities.saveObjectiveBaseline(activity.id, id, '/example/repo', evidence)).rejects.toThrow('after dispatch')
+  await first.fiber.dispose()
+  const reopened = await harness(root)
+  expect(reopened.homeActivityResponsibilities.getObjectiveBaseline(activity.id, id)).toEqual({ activityId: activity.id, responsibilityId: id, root: '/example/repo', ...evidence })
+})

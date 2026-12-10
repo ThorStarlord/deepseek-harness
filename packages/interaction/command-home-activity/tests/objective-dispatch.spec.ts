@@ -1,6 +1,7 @@
 import { afterAll, expect, it } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -260,7 +261,7 @@ async function harness(options: {
   const api = createAgent(apiWorkspace.path)
   apiWorkspace.sessionIds.push(api.session.id)
 
-  registerActivityObjectiveTools(ctx)
+  ctx.effect(() => registerActivityObjectiveTools(ctx), 'objective-dispatch test registration')
 
   const activity = await ctx.homeActivities.create({
     name: 'Bounded objective',
@@ -606,8 +607,16 @@ it('refuses duplicate paths and reuses the newest idle root Session when several
   expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toHaveLength(1)
 })
 
+async function initRepository(path: string): Promise<void> {
+  await mkdir(path, { recursive: true })
+  execFileSync('git', ['init', '-q', path])
+  execFileSync('git', ['-C', path, '-c', 'user.name=DSH Test', '-c', 'user.email=dsh-test@example.invalid', 'commit', '--allow-empty', '-qm', 'baseline'])
+}
+
 it('dispatches an explicitly authorized implementation with paths and verification', async () => {
   const test = await harness({ approval: 'allowed-once' })
+  await initRepository(test.consumerWorkspace.path)
+  await initRepository(test.apiWorkspace.path)
   const inputs = [
     target(test.consumerWorkspace, 'Repair the consumer contributor guide', {
       allowedPaths: ['CONTRIBUTING.md', 'tests/test_repo_contract.py'],
@@ -647,7 +656,7 @@ it('dispatches an explicitly authorized implementation with paths and verificati
   expect(history?.proposal.proposal.inScope).toContain('Protected path (must not change): docs/adr/**')
   expect(history?.proposal.proposal.inScope).toContain('Enforcement boundary: instruction within the target Session; path-level filesystem enforcement is not added')
   expect(history?.proposal.proposal.outOfScope).toContain('No commit, push, merge, deploy, publish, or permission change')
-})
+}, 30_000)
 
 it('refuses implementation without an explicit allowed path before approval', async () => {
   const test = await harness()
@@ -725,16 +734,81 @@ it('collects one attributed report, records it once, and rejects ids outside the
   expect(verified).toContain('does not record owner acceptance')
   expect(historyKinds(test)).toContain('verification-recorded')
 
-  await expect(invoke(test, VERIFY, {
+  const violation = await invoke(test, VERIFY, {
     sessionId: sent.sessionId,
+    responsibilityId: sent.responsibilityId,
     result: 'passed',
     source: 'git diff',
     summary: 'A path outside the authorized read-only scope.',
     changedPaths: ['src/outside.ts'],
-  })).rejects.toThrow('outside the authorized paths')
+  })
+  expect(violation).toContain('failed')
+  expect(violation).toContain('Scope violation')
 
   await expect(invoke(test, COLLECT, { sessionIds: [String(test.secondaryCoordinator.session.id)] }))
     .rejects.toThrow('No receipt among the most recent 8')
   await expect(invoke(test, COLLECT, { sessionIds: [sent.sessionId] }, test.secondaryCoordinator))
     .rejects.toThrow('no objective receipt')
 })
+
+it('uses an approved previously unlinked fallback when the selected Session becomes busy', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const alternative = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(alternative.id)
+  // The live primary is blank; this stored alternative is nonblank and ranked after it.
+  test.storedEvents.set(alternative.id, [event('user/message', 0, { source: { kind: 'user' } })])
+  test.stateOf(test.consumer.session.id).running = true
+  const args = pursueArgs(test, 'Survey with a fallback', [target(test.consumerWorkspace, 'Survey the module')])
+  const receipt = receiptOf(await invoke(test, PURSUE, args))
+  expect(receipt.targets[0]?.sessionId).toBe(String(alternative.id))
+  expect(test.prompts).toHaveLength(1)
+  expect(test.prompts[0]?.sessionId).toBe(alternative.id)
+  expect(test.ctx.homeActivityAssociations.get(test.activity.id).sessionIds).toContain(alternative.id)
+})
+
+it('rejects a responsibility that cannot fit the durable scope before approval', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const input = target(test.consumerWorkspace, 'Too many scope statements', {
+    inScope: Array.from({ length: 8 }, (_, i) => `Scope ${i}`),
+    allowedPaths: Array.from({ length: 16 }, (_, i) => `allowed/${i}.ts`),
+    protectedPaths: Array.from({ length: 16 }, (_, i) => `protected/${i}.ts`),
+  })
+  await expect(invoke(test, PURSUE, { ...pursueArgs(test, 'Oversized scope', [input]), changeKind: 'implementation' }))
+    .rejects.toThrow('durable authorization scope limit')
+  expect(test.approvalRequests).toHaveLength(0)
+  expect(test.prompts).toHaveLength(0)
+})
+
+it('records no-op implementation as inconclusive and preserves protected-path failure', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  await initRepository(test.consumerWorkspace.path)
+  await writeFile(join(test.consumerWorkspace.path, 'protected.txt'), 'owner work')
+  const input = target(test.consumerWorkspace, 'Implement the bounded change', {
+    allowedPaths: ['allowed.txt'], protectedPaths: ['protected.txt'],
+  })
+  const args = { ...pursueArgs(test, 'Implement without touching owner work', [input]), changeKind: 'implementation' }
+  const result = await invoke(test, PURSUE, args)
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(args),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  test.stateOf(test.consumer.session.id).cursor = 3
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('assistant/message', 2, { turn: 1, message: { source: { kind: 'model' }, content: [{ type: 'text', text: 'Implementation claimed complete.' }] } }),
+    event('turn/end', 3, { turn: 1, reason: { kind: 'completed' } }),
+  ])
+  await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  const verification = { sessionId: sent.sessionId, responsibilityId: sent.responsibilityId, result: 'passed', source: 'coordinator check', summary: 'Claimed implementation complete.' }
+  expect(await invoke(test, VERIFY, verification)).toContain('inconclusive')
+  await rm(join(test.consumerWorkspace.path, 'protected.txt'))
+  const failed = await invoke(test, VERIFY, verification)
+  expect(failed).toContain('failed')
+  expect(failed).toContain('protected.txt')
+  expect(historyKinds(test).filter(kind => kind === 'verification-recorded')).toHaveLength(2)
+}, 30_000)

@@ -50,6 +50,8 @@ Home Activity 是由用户发起并持久保存的事务，具有稳定身份、
 
 独立的版本 1 `home_activity_responsibilities` 域会为分配到所选 Workspace 和现有 DSH 根 Session 的有界责任追加事实。提议、经过身份验证的用户确认、提示分发意图与结果、被动 Session 观察、目标报告、验证证据和用户接受会作为不同记录保存。每条事实都包含稳定的 Activity 和责任身份、修订号与前序记录、幂等请求身份及来源归属。确认记录保存完整提议内容和可信 Host 路由提供的本地所有者身份；不会持久化无关 Peer 元数据。持久化服务本身不会认证调用方或授权目标访问。Session Controller 接受提示只表示目标 Session 接受了输入。目标报告保存有界摘要和来源事件序列，不复制 Session transcript。验证证据记录命名来源及其报告结果；接受仍是单独的用户决定。列出责任历史不会查询、恢复或提示目标 Session。
 
+目标基线证据保存在独立的版本 1 `home_activity_objective_baselines` 域中，并以确切责任为键。每行不可变记录保存捕获的 Git HEAD 与完整可见脏路径集合，并为每条路径保存覆盖索引条目、工作树内容、可执行模式和符号链接目标的指纹。`saveObjectiveBaseline` 要求责任已确认，拒绝替换，也拒绝在派发尝试之后写入；`getObjectiveBaseline` 返回该行或 `undefined`，缺失表示证据不可用而非工作树干净。该域不改变责任事实的版本。
+
 如果一项已准入或结果未确定的责任分配给确切的实时根 Session，目标 Session 可以通过条件模型工具追加临时进展。每份报告都存储在独立的版本 1 `home_activity_responsibility_status_reports` 域中，并引用目标 Session 日志中的工具调用事件。报告是目标自我归属的状态证据，不会更改责任事实，也不能证明完成、验证或用户接受。
 
 可选的 `ctx.homeActivityCoordination` Host 服务通过 Client 路由提供所有者授权的有界 Session 发现、提议记录、确认后的提示分发和被动协调。每次发现都会重新检查 Activity 关联、Workspace 成员关系、根 Session 身份、匹配的仓库路径及当前资源访问权限。只有调用者有权读取来源协调 Session、目标 Session 和 Workspace 时，服务才会返回责任历史；Activity 关联本身不会授予访问权。提议必须引用关联协调根 Session 中由模型撰写的事件。分发仅在经过身份验证的所有者确认完全相同的已保存提议后接受，并会重新检查目标身份与访问权限；目标 Session 保留自己的运行时、权限和写入者所有权。打开协调历史不会提示或恢复任何目标 Session。客户端工作流请参阅[协调 UI 包](../../packages/client/ui-activity-coordination/README.zh.md)。
@@ -483,6 +485,22 @@ get(activityId: ActivityId, responsibilityId: ActivityResponsibilityId): Activit
  * @throws {ActivityResponsibilityStorageError} when responsibility storage cannot be read.
  */
 list(activityId: ActivityId): readonly ActivityResponsibilityHistory[]
+
+/** Save immutable dispatch-time evidence before any target prompt is admitted.
+ * @param activityId - Owning Activity.
+ * @param responsibilityId - Exact approved responsibility.
+ * @param root - Registered repository root.
+ * @param evidence - Complete host-captured repository evidence.
+ * @returns Completion of the durable write; failure must prevent dispatch.
+ */
+saveObjectiveBaseline( activityId: ActivityId, responsibilityId: ActivityResponsibilityId, root: string, evidence: { readonly head: string; readonly entries: readonly { readonly path: string; readonly fingerprint: string }[] }, ): Promise<void>
+
+/** Retrieve host-only evidence for the exact responsibility; absence is not a clean baseline.
+ * @param activityId - Owning Activity.
+ * @param responsibilityId - Exact responsibility identity.
+ * @returns The stored baseline, or undefined when unavailable.
+ */
+getObjectiveBaseline(activityId: ActivityId, responsibilityId: ActivityResponsibilityId): ObjectiveBaseline | undefined
 ```
 
 Types: [SessionId](core.zh.md)

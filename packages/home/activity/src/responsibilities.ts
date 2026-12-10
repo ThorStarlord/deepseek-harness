@@ -56,6 +56,7 @@ import {
   MAX_ACTIVITY_RESPONSIBILITY_STATUS_REPORTS,
   recordActivityResponsibilityStatusReportRequestSchema,
 } from './responsibility-status-spec.ts'
+import { objectiveBaselineSchema, objectiveBaselinesDomain, type ObjectiveBaseline } from './objective-baseline-spec.ts'
 import type {} from './index.ts'
 
 export {
@@ -121,6 +122,7 @@ export class HomeActivityResponsibilityService extends Service {
 
   private table?: KvTable<ActivityResponsibilityFactId, ActivityResponsibilityFact>
   private statusReportsTable?: KvTable<string, ActivityResponsibilityStatusReport>
+  private objectiveBaselinesTable?: KvTable<string, ObjectiveBaseline>
   private operationTail: Promise<void> = Promise.resolve()
 
   constructor(ctx: Context) {
@@ -134,6 +136,9 @@ export class HomeActivityResponsibilityService extends Service {
     const statusReports = await this.ctx.storageDomain.open(homeActivityResponsibilityStatusReportsDomain)
     this.ctx.effect(() => () => statusReports.close(), 'homeActivityResponsibilities.statusReportsDomainClose')
     this.statusReportsTable = statusReports.table('reports')
+    const baselines = await this.ctx.storageDomain.open(objectiveBaselinesDomain)
+    this.ctx.effect(() => () => baselines.close(), 'homeActivityResponsibilities.objectiveBaselinesDomainClose')
+    this.objectiveBaselinesTable = baselines.table('baselines')
   }
 
   /** Save an immutable recommendation without authorizing or dispatching it.
@@ -583,6 +588,56 @@ export class HomeActivityResponsibilityService extends Service {
       if (cause instanceof ActivityResponsibilityError) throw cause
       throw new ActivityResponsibilityStorageError(cause)
     }
+  }
+
+  /** Save immutable dispatch-time evidence before any target prompt is admitted.
+   * @param activityId - Owning Activity.
+   * @param responsibilityId - Exact approved responsibility.
+   * @param root - Registered repository root.
+   * @param evidence - Complete host-captured repository evidence.
+   * @returns Completion of the durable write; failure must prevent dispatch.
+   */
+  saveObjectiveBaseline(
+    activityId: ActivityId,
+    responsibilityId: ActivityResponsibilityId,
+    root: string,
+    evidence: { readonly head: string; readonly entries: readonly { readonly path: string; readonly fingerprint: string }[] },
+  ): Promise<void> {
+    return this.enqueue(async () => {
+      const history = this.requireHistory(activityId, responsibilityId)
+      if (!history.facts.some(fact => fact.kind === 'confirmed')) {
+        throw new Error('Objective baseline requires a confirmed responsibility.')
+      }
+      if (history.facts.some(fact => fact.kind === 'dispatch-attempted')) {
+        throw new Error('Cannot replace a baseline after dispatch.')
+      }
+      const row = objectiveBaselineSchema.parse({ activityId, responsibilityId, root, head: evidence.head, entries: evidence.entries })
+      const table = this.objectiveBaselinesTable
+      if (table === undefined) throw new Error('Objective baseline storage is not ready.')
+      const key = String(responsibilityId)
+      const existing = table.get(key)
+      if (existing !== undefined) {
+        if (!isDeepStrictEqual(existing, row)) throw new Error('An immutable objective baseline already exists.')
+        return
+      }
+      await table.put(key, row)
+    })
+  }
+
+  /** Retrieve host-only evidence for the exact responsibility; absence is not a clean baseline.
+   * @param activityId - Owning Activity.
+   * @param responsibilityId - Exact responsibility identity.
+   * @returns The stored baseline, or undefined when unavailable.
+   */
+  getObjectiveBaseline(activityId: ActivityId, responsibilityId: ActivityResponsibilityId): ObjectiveBaseline | undefined {
+    this.requireHistory(activityId, responsibilityId)
+    const table = this.objectiveBaselinesTable
+    if (table === undefined) throw new Error('Objective baseline storage is not ready.')
+    const row = table.get(String(responsibilityId))
+    if (row !== undefined && (row.activityId !== activityId || row.responsibilityId !== responsibilityId)) {
+      throw new Error('Objective baseline identity mismatch.')
+    }
+    return row
   }
 
   private requireActivity(activityId: ActivityId): void {

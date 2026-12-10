@@ -50,6 +50,8 @@ The separate version-1 `home_activity_strategic_episodes` domain appends agent-a
 
 The separate version-1 `home_activity_responsibilities` domain appends facts for a bounded responsibility proposed for a selected Workspace and existing DSH root Session. A proposal, authenticated user confirmation, prompt dispatch intent and outcome, passive Session observation, target report, verification evidence, and user acceptance remain distinct records. Each fact carries stable Activity and responsibility identities, a revision and predecessor, an idempotency request identity, and source attribution. The confirmation stores the exact proposal content and the local owner identity supplied by the trusted Host route; unrelated Peer metadata is not persisted. The persistence service does not authenticate the caller or authorize target access. A prompt accepted by Session Controller means only that the target accepted input. Target reports retain a bounded summary and source event sequences instead of copying the Session transcript. Verification evidence records its named source and reported result; acceptance remains a separate user decision. Listing responsibility history does not query, resume, or prompt a target Session.
 
+Objective baseline evidence uses the separate version-1 `home_activity_objective_baselines` domain, keyed by the exact responsibility. One immutable row stores the captured Git HEAD and the complete visible dirty-path set with a per-path fingerprint over index entries, worktree content, executable mode, and symlink targets. `saveObjectiveBaseline` requires a confirmed responsibility, refuses a replacement, and refuses a write after the dispatch attempt; `getObjectiveBaseline` returns the row or `undefined`, and absence is unavailable evidence rather than a clean tree. The domain leaves the responsibility fact generations unchanged.
+
 Target Sessions can append interim progress through a conditional model tool when an admitted or unresolved responsibility is assigned to that exact live root Session. Each report is stored in the separate version-1 `home_activity_responsibility_status_reports` domain and cites the target Session's logged tool-call event. The reports remain self-attributed status evidence and never change the responsibility facts or establish completion, verification, or user acceptance.
 
 The optional `ctx.homeActivityCoordination` Host service exposes Client-mediated routes for owner-authorized, bounded Session discovery, proposal recording, confirmed prompt dispatch, and passive reconciliation. Each discovery rechecks Activity links, Workspace membership, root Session identity, matching repository paths, and current resource access. Responsibility histories are returned only when the caller can read the source coordinator Session, target Session, and Workspace; Activity links alone grant no access. Proposals cite a model-authored event from an associated coordinating root Session in an associated Workspace. Dispatch accepts only the exact saved proposal after authenticated owner confirmation and rechecks target identity and access; the target Session retains its runtime, permissions, and writer ownership. Opening coordination history does not prompt or resume any target. See the [coordination UI package](../../packages/client/ui-activity-coordination/README.md) for the client workflow.
@@ -483,6 +485,22 @@ get(activityId: ActivityId, responsibilityId: ActivityResponsibilityId): Activit
  * @throws {ActivityResponsibilityStorageError} when responsibility storage cannot be read.
  */
 list(activityId: ActivityId): readonly ActivityResponsibilityHistory[]
+
+/** Save immutable dispatch-time evidence before any target prompt is admitted.
+ * @param activityId - Owning Activity.
+ * @param responsibilityId - Exact approved responsibility.
+ * @param root - Registered repository root.
+ * @param evidence - Complete host-captured repository evidence.
+ * @returns Completion of the durable write; failure must prevent dispatch.
+ */
+saveObjectiveBaseline( activityId: ActivityId, responsibilityId: ActivityResponsibilityId, root: string, evidence: { readonly head: string; readonly entries: readonly { readonly path: string; readonly fingerprint: string }[] }, ): Promise<void>
+
+/** Retrieve host-only evidence for the exact responsibility; absence is not a clean baseline.
+ * @param activityId - Owning Activity.
+ * @param responsibilityId - Exact responsibility identity.
+ * @returns The stored baseline, or undefined when unavailable.
+ */
+getObjectiveBaseline(activityId: ActivityId, responsibilityId: ActivityResponsibilityId): ObjectiveBaseline | undefined
 ```
 
 Types: [SessionId](core.md)
