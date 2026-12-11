@@ -341,6 +341,36 @@ describe('read-only multi-repository coordination', () => {
     }
   })
 
+  it('refuses options that would let an approved Git verb write', () => {
+    for (const args of [
+      ['diff', '--output=out.patch'],
+      ['diff', '--output', 'out.patch'],
+      ['rev-parse', '--output=out.patch'],
+      ['branch', '-D', 'main'],
+      ['branch', '-d', 'main'],
+      ['branch', '-f', 'main', 'HEAD'],
+      ['branch', '-u', 'origin/main'],
+      ['branch', '--set-upstream-to=origin/main'],
+      ['branch', '--track', 'work', 'origin/main'],
+      ['branch', '--no-track', 'work', 'origin/main'],
+      ['branch', '--create-reflog', 'work', 'HEAD'],
+      ['branch', '--edit-description'],
+    ]) {
+      let error: unknown
+      try { assertReadOnlyGitCommand(args) } catch (caught: unknown) { error = caught }
+      expect(error).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
+    }
+    // Listing forms and operand paths after `--` stay permitted.
+    for (const args of [
+      ['--literal-pathspecs', 'branch', '--list'],
+      ['branch', '-a', '--contains', 'HEAD'],
+      ['diff', '--no-index', '--', '--output=not-an-option'],
+      ['ls-files', '--', '--output=not-an-option'],
+    ]) {
+      expect(() => { assertReadOnlyGitCommand(args) }).not.toThrow()
+    }
+  })
+
   it('rejects coordinator calls without parent authority and keeps repository readers worker-only', async () => {
     const f = await setup()
     const coordinate = f.ctx.tools.get('coordinate_repositories')
