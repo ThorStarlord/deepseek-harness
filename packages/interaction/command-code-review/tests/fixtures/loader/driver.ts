@@ -46,6 +46,37 @@ const ctx = await bootProductionProfile({
   profile: 'headless',
   overlayPaths: [resolveConfigPath(configPath, undefined), ...(eccPatch ? [resolveConfigPath(eccPatch, undefined)] : [])],
 })
+
+// The restricted reviewer loads the Skill its prompt names. Assert availability in the
+// reviewer's own scope instead of a catalog message, and prove the named load below.
+const reviewerScope = await ctx.agentPresets.acquireScope('code-reviewer')
+try {
+  const reviewerCatalog = await ctx.skills.snapshot({ scope: reviewerScope.key, cwd: repositoryRoot })
+  const eccEntries = reviewerCatalog.skills.filter(skill => skill.provider === 'ecc-engineering')
+  if (eccEnabled) {
+    const missing = eccSkillNames.filter(name => !eccEntries.some(entry => entry.name === name))
+    if (missing.length > 0) throw new Error(`opt-in ECC provider omitted from the reviewer scope: ${missing.join(', ')}`)
+    for (const name of eccSkillNames) {
+      const definition = await ctx.skills.get(name, { scope: reviewerScope.key, cwd: repositoryRoot })
+      const upstream = definition?.metadata?.['upstream']
+      if (typeof upstream !== 'string' || !upstream.includes('4adeee6732a12d1540f49a4d50a38ce8c97f9a53')) {
+        throw new Error(`opt-in ECC Skill is not pinned to the reviewed revision: ${name}`)
+      }
+      if (definition?.metadata?.['upstream-license'] !== 'MIT') {
+        throw new Error(`opt-in ECC Skill lacks its upstream license attribution: ${name}`)
+      }
+    }
+  } else {
+    if (eccEntries.length > 0) throw new Error(`ECC provider mounted without opt-in: ${eccEntries.map(entry => entry.name).join(', ')}`)
+    const unopted = await ctx.skills.get('ecc-packet-review', { scope: reviewerScope.key, cwd: repositoryRoot })
+    if (unopted !== undefined) throw new Error('ECC Skill is loadable without opt-in')
+  }
+  if (!reviewerCatalog.skills.some(skill => skill.name === 'code-review')) {
+    throw new Error('project Skill is not visible in the reviewer scope')
+  }
+} finally {
+  await reviewerScope[Symbol.asyncDispose]()
+}
 const parentSessionId = SessionId(`code-review-parent-${randomUUID()}`)
 interface ReviewerRun {
   readonly sessionId: string
@@ -171,11 +202,6 @@ function dispatch(request: GenerateOptions): StreamChunk[] {
     if (tools.length !== 1 || tools[0] !== 'skill') throw new Error(`reviewer received unexpected tools: ${tools.join(', ')}`)
     const promptText = request.messages.flatMap(message => message.content)
       .flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
-    const catalog = request.messages.find(message => message.role === 'user' && message.source?.kind === 'skill-catalog')
-    const catalogText = JSON.stringify(catalog?.content ?? [])
-    for (const name of eccSkillNames) {
-      if (catalogText.includes(name) !== eccEnabled) throw new Error(`unexpected ECC catalog visibility: ${name}`)
-    }
     const requiredEvidence = [
       '### Repository instructions: AGENTS.md',
       '### Repository instructions: src/AGENTS.md',
