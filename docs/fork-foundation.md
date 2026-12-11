@@ -8,6 +8,12 @@ The owner selected DeepSeek Harness as the common execution foundation for a mod
 
 The owner-confirmed multi-model Windows pilot is complete. It establishes the multi-model delegation foundation described here; it does not establish multi-repository orchestration, shared native sessions, shared authentication or permission policy, or mission control.
 
+## Owner authority and administration
+
+The intended personal Superagent helps the owner delegate meaningful multi-repository development, not merely operate more Sessions. Preserve control over objectives, delegated scope, protected transitions, consequential commitments, and intervention.
+
+Distinguish that authority from routine administration: locating reports, relaying evidence, reconstructing histories, tracking progress, and arranging ordinary follow-up. Where existing permissions and contracts allow, let the coordinator undertake useful administration and present meaningful decisions to the owner. Reducing administrative burden does not authorize bypassing confirmations, expanding access, dispatching unauthorized work, or accepting protected outcomes. The development roadmap governs how this intended experience is investigated and developed.
+
 ## Reusable capabilities
 
 | Execution path | Existing capability | Limit for the first experience |
