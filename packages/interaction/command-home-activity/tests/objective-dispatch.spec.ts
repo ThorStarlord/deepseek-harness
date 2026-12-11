@@ -168,6 +168,22 @@ async function harness(options: {
     },
   } as never)
 
+  ctx.provide('sessionQuery', {
+    async observeSession(sessionId: SessionId) {
+      const session = ctx.sessions.get(sessionId)
+      if (session === undefined) throw new Error('Session is unavailable')
+      return {
+        source: 'live',
+        header: session.header,
+        inheritedEventCount: 0,
+        events: session.snapshotEvents(),
+        cursor: session.seq,
+        retain() { return this },
+        [Symbol.dispose]() {},
+      }
+    },
+  } as never)
+
   const approvalRequests: string[] = []
   const approvalReasons: string[] = []
   ctx.provide('approval', {
@@ -655,6 +671,27 @@ it('allows coordination when an accepted settlement has no delivered prompt', as
   expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)
     .find(history => history.id === seeded.responsibilityId)?.facts.find(fact => fact.kind === 'dispatch-settled'))
     .toMatchObject({ outcome: 'accepted' })
+})
+
+it('refuses coordination when the exact assignment is queued but not yet in the event history', async () => {
+  const test = await harness()
+  const seeded = await seedTargetResponsibility(test)
+  test.stateOf(test.consumer.session.id).queue.push({
+    id: 'queued-assignment',
+    placement: 'queued',
+    rpcId: seeded.promptRequestId,
+    content: [],
+  })
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, {
+    activityName: 'Queued target escalation',
+    objective: 'Attempt coordination before the queued assignment enters the event history.',
+    targets: [target(test.apiWorkspace, 'Survey the api module')],
+  }, test.consumer)).catch((caught: unknown) => caught)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('pending assignment')
+  expect((refusal as Error).message).toContain(seeded.responsibilityId)
+  expect(test.prompts).toHaveLength(0)
+  expect(test.ctx.homeActivities.list()).toHaveLength(1)
 })
 
 it('refuses coordination when the Session history cannot establish the delegation state', async () => {

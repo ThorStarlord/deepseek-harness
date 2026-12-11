@@ -29,6 +29,7 @@ import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-user-questions'
+import type {} from '@deepseek-ai/dsh-session-query'
 import type { PromptContentPart, SessionRequestId, SessionState } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { ApprovalPolicy } from '@deepseek-ai/dsh-user-approval'
 import { z } from 'zod'
@@ -221,7 +222,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     async execute(args, exec) {
       const agent = requireLiveRoot(ctx, exec.agent)
       exec.signal.throwIfAborted()
-      denyActiveDelegatedTarget(ctx, agent)
+      await denyActiveDelegatedTarget(ctx, agent, exec.signal)
       const activityName = singleLine(args.activityName, 'Activity name', 120)
       const objective = singleLine(args.objective, 'Objective', 2_000)
       const changeKind = objectiveChangeKind(args.changeKind)
@@ -263,7 +264,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       // Trusted mode is still an owner deployment choice; it does not excuse ambiguity.
       requireLiveRoot(ctx, agent)
       exec.signal.throwIfAborted()
-      denyActiveDelegatedTarget(ctx, agent)
+      await denyActiveDelegatedTarget(ctx, agent, exec.signal)
       const currentActivity = findActivity(ctx, activityName)
       const currentCoordinator = requireCoordinatorWorkspace(ctx, agent)
       const currentTargets = await attachAll(ctx, drafts, agent.session.id)
@@ -367,7 +368,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           interruption = `Prompt not sent to ${target.title}: ${delivery.reason}. Inspect the responsibility ledger before retrying. Remaining prompts were not sent.`
           break
         }
-        recorded.push(`${target.title} — responsibility ${delivery.responsibilityId}`)
+        recorded.push(`${target.title} â€” responsibility ${delivery.responsibilityId}`)
         if (delivery.kind === 'not-admitted') {
           interruption = `Prompt admission was not established for ${target.title}; the responsibility records the rejection and remaining prompts were not sent.`
           break
@@ -402,7 +403,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         // is what makes it recoverable through the same result whether or not every target admitted.
         ...(interruption === undefined ? [] : [interruption]),
         'Prompt admission confirmed for:',
-        ...dispatched.map(target => `- ${target.title} — ${target.sessionId}`),
+        ...dispatched.map(target => `- ${target.title} â€” ${target.sessionId}`),
         ...(dispatched.length === 0 ? ['No confirmed target admission.'] : [
           interruption === undefined
             ? 'Collect the attributed results using exactly the confirmed Session ids above.'
@@ -484,7 +485,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           const { events } = await handle.read(target.afterSeq + 1, MAX_REPORT_EVENTS, { signal: exec.signal })
           const report = objectiveReportDetail(events, target.requestId)
           const baselineSummary = await summarizeTargetBaseline(ctx, ActivityId(receipt.activityId), target)
-          const lines = [`## ${target.title} — Session ${sessionId} — responsibility ${target.responsibilityId}`, `Observed state at collection: ${describeState(observed)}.`]
+          const lines = [`## ${target.title} â€” Session ${sessionId} â€” responsibility ${target.responsibilityId}`, `Observed state at collection: ${describeState(observed)}.`]
           if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
             const lastEventTime = events.at(-1)?.time ?? 0
@@ -1146,33 +1147,60 @@ function requireLiveRoot(ctx: Context, agent: Agent | undefined): Agent {
  * A durable settlement alone is not the delegation state: an accepted settlement can exist without
  * a persisted prompt, and a missing settlement can accompany a delivered prompt. The exact prompt
  * request identity in this Session's history distinguishes confirmed active delegation, confirmed
- * absence, and an unresolved state that needs owner reconciliation.
+ * absence, and an unresolved state that needs owner reconciliation. A prompt that is queued in the
+ * live Agent inbox has the same authority even before its user message enters the event history.
  * @param ctx - application context carrying the durable responsibility ledger.
  * @param agent - live root Session attempting to become a coordinator.
- * @throws when an unreported responsibility's exact prompt is present or cannot be classified.
+ * @param signal - cancellation for the passive Session reads.
+ * @throws when an unreported responsibility's exact prompt is present, pending, or cannot be classified.
  */
-function denyActiveDelegatedTarget(ctx: Context, agent: Agent): void {
+async function denyActiveDelegatedTarget(ctx: Context, agent: Agent, signal: AbortSignal): Promise<void> {
   const attempts = ctx.homeActivityResponsibilities.unreportedTargetAttempts(agent.session.id)
   if (attempts.length === 0) return
-  let promptIds: Set<string>
-  try {
-    promptIds = new Set(agent.session.snapshotEvents().flatMap(event =>
-      event.type === 'user/message'
-        && event.data.source.kind === 'user'
-        && 'rpcId' in event.data.source
-        && typeof event.data.source.rpcId === 'string'
-        ? [event.data.source.rpcId]
-        : []))
-  } catch (_error: unknown) {
+  const unresolved = (): never => {
     const first = attempts[0]
-    if (first === undefined) return
+    if (first === undefined) throw new Error('The actual delegation state of this Session could not be established.')
     throw new Error(`The actual delegation state of this Session could not be established from its Session event history for Activity ${String(first.history.activityId)}, responsibility ${String(first.history.id)}. Reconcile that responsibility in Coordinate Activity before initiating new coordination.`)
   }
+  let events: readonly SessionEvent[]
+  try {
+    using observation = await ctx.sessionQuery.observeSession(agent.session.id, {
+      projectionMode: 'none',
+      signal,
+    })
+    events = observation.events
+  } catch (_error: unknown) {
+    signal.throwIfAborted()
+    return unresolved()
+  }
+  const promptIds = new Set<string>(events.flatMap(event =>
+    event.type === 'user/message'
+      && event.data.source.kind === 'user'
+      && 'rpcId' in event.data.source
+      && typeof event.data.source.rpcId === 'string'
+      ? [String(event.data.source.rpcId)]
+      : []))
   const active = attempts.find(attempt => promptIds.has(String(attempt.promptRequestId)))
-  if (active === undefined) return
-  const activity = ctx.homeActivities.get(active.history.activityId)
-  const label = activity === undefined ? '' : ` ("${activity.name}")`
-  throw new Error(`This Session is an actively delegated target for Activity ${String(active.history.activityId)}${label}, responsibility ${String(active.history.id)}: the exact assignment prompt is present and no report is recorded. Complete and report that responsibility before initiating new coordination.`)
+  if (active !== undefined) {
+    const activity = ctx.homeActivities.get(active.history.activityId)
+    const label = activity === undefined ? '' : ` ("${activity.name}")`
+    throw new Error(`This Session is an actively delegated target for Activity ${String(active.history.activityId)}${label}, responsibility ${String(active.history.id)}: the exact assignment prompt is present and no report is recorded. Complete and report that responsibility before initiating new coordination.`)
+  }
+  let state: SessionState
+  try {
+    state = await ctx.sessionController.state({ sessionId: agent.session.id }, signal)
+  } catch (_error: unknown) {
+    signal.throwIfAborted()
+    return unresolved()
+  }
+  if (state.queue === null) return unresolved()
+  const pending = attempts.find(attempt => state.queue?.some(item =>
+    item.rpcId !== undefined && String(item.rpcId) === String(attempt.promptRequestId)) === true)
+  if (pending !== undefined) {
+    const activity = ctx.homeActivities.get(pending.history.activityId)
+    const label = activity === undefined ? '' : ` ("${activity.name}")`
+    throw new Error(`This Session has a pending assignment for Activity ${String(pending.history.activityId)}${label}, responsibility ${String(pending.history.id)}, that has not yet entered its Session event history. Reconcile that responsibility in Coordinate Activity before initiating new coordination.`)
+  }
 }
 
 /** Find the single saved Activity with this exact name, or none when the plan may create it. */
@@ -1397,7 +1425,7 @@ function renderResponsibility(target: PlannedTarget, index: number): string[] {
   const pathLabel = target.changeKind === 'implementation' ? 'Authorized paths' : 'Artifact paths'
   return [
     '',
-    `${index + 1}. ${target.title} — ${target.path} — ${session}`,
+    `${index + 1}. ${target.title} â€” ${target.path} â€” ${session}`,
     `   Change kind: ${target.changeKind}`,
     ...(target.alternatives.length === 0 ? [] : [`   Fallback idle Sessions if the selected one is busy: ${target.alternatives.join(', ')}`]),
     ...(target.allowedPaths.length === 0 ? [] : [`   ${pathLabel}: ${target.allowedPaths.join(' | ')}`]),
@@ -1479,7 +1507,7 @@ function renderTask(activity: Activity, target: Target, responsibilityId: Activi
         'Do not create, modify, or delete repository files. Report findings and uncertainty only.',
       ]
   return [
-    `Superagent objective from the owner — ${activity.name}`,
+    `Superagent objective from the owner â€” ${activity.name}`,
     `Activity ID: ${String(activity.id)}`,
     `Responsibility ID: ${String(responsibilityId)}`,
     `Objective: ${target.task}`,
@@ -1530,7 +1558,7 @@ function validateReceiptTarget(
  *
  * A later objective does not invalidate an earlier one: its admitted prompts are still exactly
  * identified by its own receipt, and dropping it would strand work this coordinator authorized.
- * What remains excluded is unchanged — a Session id no receipt names is never collectable, so
+ * What remains excluded is unchanged â€” a Session id no receipt names is never collectable, so
  * this is not a general Session read capability.
  * @param events - coordinator Session events.
  * @param coordinatorId - the calling coordinator Session identity.
@@ -1689,14 +1717,14 @@ function boundedReport(value: string, maximum: number): string {
   const head = characters.slice(0, Math.ceil(maximum * 0.6)).join('')
   const tail = characters.slice(-Math.floor(maximum * 0.35)).join('')
   const omitted = characters.length - Array.from(head).length - Array.from(tail).length
-  return `${head}\n…[${omitted} characters omitted]…\n${tail}`
+  return `${head}\nâ€¦[${omitted} characters omitted]â€¦\n${tail}`
 }
 
 /** Collapse one assistant report to the single safe line the durable ledger accepts. */
 function ledgerLine(summary: string): string {
   const collapsed = summary.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/gu, ' ').trim()
   const characters = Array.from(collapsed)
-  return characters.length <= MAX_LEDGER_SUMMARY ? collapsed : `${characters.slice(0, MAX_LEDGER_SUMMARY - 1).join('')}…`
+  return characters.length <= MAX_LEDGER_SUMMARY ? collapsed : `${characters.slice(0, MAX_LEDGER_SUMMARY - 1).join('')}â€¦`
 }
 
 /** Render one attributed report for the coordinator conversation.
