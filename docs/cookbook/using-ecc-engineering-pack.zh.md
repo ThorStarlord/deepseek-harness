@@ -4,7 +4,7 @@
 
 ## 概述
 
-[可选集成包](../../apps/cli/config/examples/ecc-engineering/engineering.patch.yml)将五项 ECC 能力适配到现有 DSH Skill provider 和受限评审者。不启用 hook，不原样引入上游 agent 定义，不安装其他运行时，不改变默认 Profile，也不选择新模型。各 Skill 的归因固定上游修订；[MIT 许可证](../../apps/cli/config/examples/ecc-engineering/LICENSE)随适配材料提供。
+[可选集成包](../../apps/cli/config/examples/ecc-engineering/engineering.patch.yml)将六项 ECC 能力适配到现有 DSH Skill provider 和受限评审者。不启用 hook，不原样引入上游 agent 定义，不安装其他运行时，不改变默认 Profile，也不选择新模型。各 Skill 的归因固定上游修订；[MIT 许可证](../../apps/cli/config/examples/ecc-engineering/LICENSE)随适配材料提供。
 
 ## 启用本地 Web Profile
 
@@ -27,9 +27,10 @@ dsh --profile web --patch (Join-Path $pack "engineering.patch.yml")
 | `ecc-verification` | 仓库特定证据及完成声明校准。 |
 | `ecc-security-review` | 聚焦信任界限与授权评审。 |
 | `ecc-change-impact` | 基于可执行证据的变更前影响映射、显式未知项及变更后差异核对。 |
+| `ecc-harness-construction` | Agent 工具空间、观测、恢复与上下文预算设计。 |
 | `ecc-packet-review` | 对捕获修改包进行 TypeScript 或 JavaScript 专家判断。 |
 
-前四项在适当时指导普通编程目标。通过现有 Web 评审命令请求专家时，使用 `/review Load ecc-packet-review and review TypeScript defects`。评审者必须保留现有 `code-reviewer` 仅允许 Skill loader 的限制。检查加载正文、provider 与返回发现；目录中存在条目并不证明实际使用。现有项目或 preset Skill 名称可能遮蔽全局条目。集成包使用不同名称且不覆盖它们。
+前五项在适当时指导普通编程目标。通过现有 Web 评审命令请求专家时，使用 `/review Load ecc-packet-review and review TypeScript defects`。评审者必须保留现有 `code-reviewer` 仅允许 Skill loader 的限制。检查加载正文、provider 与返回发现；目录中存在条目并不证明实际使用。现有项目或 preset Skill 名称可能遮蔽全局条目。集成包使用不同名称且不覆盖它们。
 
 ## 验证与停用
 
@@ -39,4 +40,4 @@ dsh --profile web --patch (Join-Path $pack "engineering.patch.yml")
 
 ## 来源与范围
 
-指导适配自 [ECC TDD](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/tdd-workflow/SKILL.md)、[验证](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/verification-loop/SKILL.md)、[安全评审](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/security-review/SKILL.md)、[变更影响](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/change-impact/SKILL.md)及[TypeScript 评审者](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/agents/typescript-reviewer.md)，而非复制 Claude 专用工具名称、自动评审关卡或模型设置。原生注册表、项目指令、权限、评审命令及 Session 历史仍为职责归属机制。集成包是[fork 基础](../fork-foundation.zh.md)的可独立回退后续增量，而非 Superagent v1 的前提或完整 ECC2 控制平面集成。
+指导适配自 [ECC TDD](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/tdd-workflow/SKILL.md)、[验证](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/verification-loop/SKILL.md)、[安全评审](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/security-review/SKILL.md)、[变更影响](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/change-impact/SKILL.md)、[harness 构建](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/agent-harness-construction/SKILL.md)及[TypeScript 评审者](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/agents/typescript-reviewer.md)，而非复制 Claude 专用工具名称、自动评审关卡或模型设置。原生注册表、项目指令、权限、评审命令及 Session 历史仍为职责归属机制。集成包是[fork 基础](../fork-foundation.zh.md)的可独立回退后续增量，而非 Superagent v1 的前提或完整 ECC2 控制平面集成。

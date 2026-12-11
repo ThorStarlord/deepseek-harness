@@ -23,7 +23,7 @@ if (configPath === undefined) throw new Error('code-review Loader driver require
 
 const eccPatch = process.env.DSH_TEST_ECC_PATCH
 const eccEnabled = Boolean(eccPatch)
-const eccSkillNames = ['ecc-packet-review', 'ecc-regression-first', 'ecc-security-review', 'ecc-verification', 'ecc-change-impact']
+const eccSkillNames = ['ecc-packet-review', 'ecc-regression-first', 'ecc-security-review', 'ecc-verification', 'ecc-change-impact', 'ecc-harness-construction']
 const cwd = process.cwd()
 const repositoryRoot = join(cwd, 'repository')
 const forbiddenToolNames = ['bash', 'pwsh', 'write', 'edit', 'apply_patch', 'subagent', 'coordinate_repositories', 'set_sandbox_mode', 'request_sandbox_escalation'] as const
@@ -68,8 +68,10 @@ try {
     }
   } else {
     if (eccEntries.length > 0) throw new Error(`ECC provider mounted without opt-in: ${eccEntries.map(entry => entry.name).join(', ')}`)
-    const unopted = await ctx.skills.get('ecc-packet-review', { scope: reviewerScope.key, cwd: repositoryRoot })
-    if (unopted !== undefined) throw new Error('ECC Skill is loadable without opt-in')
+    for (const name of eccSkillNames) {
+      const unopted = await ctx.skills.get(name, { scope: reviewerScope.key, cwd: repositoryRoot })
+      if (unopted !== undefined) throw new Error(`ECC Skill is loadable without opt-in: ${name}`)
+    }
   }
   if (!reviewerCatalog.skills.some(skill => skill.name === 'code-review')) {
     throw new Error('project Skill is not visible in the reviewer scope')
