@@ -2,7 +2,7 @@
 
 English | [中文](home-activity.zh.md)
 
-A Home Activity is a durable, user-directed undertaking with a stable identity, name, objective, descriptive scope, and creation time. It is independent of any Session; creating or opening one does not start its objective. StorageDomain records keep Activity data separate from context links, requested delegation facts, user-linked output pointers, user reviews and evidence, append-only user annotation history, and advisory strategic episodes. The Web /activity command creates, lists, opens, associates, annotates, links outputs, records reviews, requests strategic assessments, and explicitly delegates bounded tasks.
+A Home Activity is a durable, user-directed undertaking with a stable identity, name, objective, descriptive scope, and creation time. It is independent of any Session; creating or opening one does not start its objective. StorageDomain records keep Activity data separate from context links, requested delegation facts, user-linked output pointers, user reviews and evidence, append-only user annotation history, strategic episodes, and strategic deliberations. The Web /activity command creates, lists, opens, associates, annotates, links outputs, records reviews, requests strategic assessments, reconsiders selected historical briefs, and explicitly delegates bounded tasks.
 
 ## Saved intent
 
@@ -16,6 +16,8 @@ Provider reports preserve the provider stop reason. Activity views classify only
 
 For degraded outcomes, opening an Activity shows inspection guidance for pending or uncertain starts. It offers a separate, explicit new request only when saved facts support new work and the selected provider route is registered; registration does not establish credential readiness, consent, native permission, or admission. Activity has no stop action, and external one-shot runs have no Activity status query, transcript inspection, or resume action. Unclassified outcomes remain unresolved, and opening an Activity never starts or resumes execution.
 
+
+Target Sessions can append interim status reports for admitted or unresolved responsibilities. Each report is stored in a separate version-1 `home_activity_responsibility_status_reports` domain and identifies the target Session, dispatched prompt, and exact logged tool-call event. Reports do not change responsibility facts or establish completion, verification, or user acceptance; reopening history never prompts the target.
 ## Context references
 
 The separate version-1 `home_activity_associations` domain stores selected Workspace and DSH Session ids apart from the Activity record. It permits up to 256 references of each kind. The ids are selected independently: sharing an Activity does not assign a Session to a Workspace or infer a Git repository root from a Workspace directory. Removing a reference changes only the association record; it never rewrites a Workspace record or Session log.
@@ -44,7 +46,19 @@ The separate version-1 `home_activity_handoffs` domain stores a user-supplied so
 
 ## Strategic briefs
 
-The separate version-1 `home_activity_strategic_episodes` domain appends agent-authored advisory briefs without changing Activity intent, annotations, or delegation facts. `/activity assess` loads the existing Sensemaking Skills and explicitly selected Workspaces; repository reads use the existing read-only coordinator after its separate one-shot approval. Each episode retains the Activity objective, originating Session, Workspace ids, coordinator-reported Git revisions and observation times, whether staged, unstaged, or untracked source files were present, source references, loaded Skill content digests, findings, alternatives, uncertainties, and a recommendation or no-selection. The recorder binds repository ids and source metadata to matching successful coordinator tool-result metadata in the originating Session; it does not independently verify source contents, citations, or findings. Unavailable, dirty, changed, or stability-unknown sources require an incomplete brief. A later brief supersedes the recommendation without removing the earlier episode. `/activity open` shows the latest brief and `/activity brief` retrieves a selected historical revision without re-reading repositories; a later saved observation makes earlier applicability uncertain, and no later observation leaves current applicability unconfirmed. `/activity assess cancel` prevents saving an unfinished brief but cannot stop reads already approved and running.
+The separate version-1 `home_activity_strategic_episodes` domain appends agent-authored advisory briefs without changing Activity intent, annotations, or delegation facts. `/activity assess` loads the existing Sensemaking Skills and explicitly selected Workspaces; repository reads use the existing read-only coordinator after its separate one-shot approval. Each episode retains the Activity objective, originating Session, Workspace ids, coordinator-reported Git revisions and observation times, whether staged, unstaged, or untracked source files were present, source references, loaded Skill content digests, findings, alternatives, uncertainties, and a recommendation or no-selection. The recorder binds repository ids and source metadata to matching successful coordinator tool-result metadata in the originating Session; it does not independently verify source contents, citations, or findings. Unavailable, dirty, changed, or stability-unknown sources require an incomplete brief. A later brief supersedes the recommendation without removing the earlier episode. `/activity open` shows the latest brief and `/activity brief` retrieves a selected historical revision without re-reading repositories; a later saved observation makes earlier applicability uncertain, and no later observation leaves current applicability unconfirmed. `/activity assess cancel` prevents saving an unfinished brief but cannot stop reads already approved and running. The queued assessment instruction is bound to the model turn that claims it. An unclaimed instruction is removed on cancellation, expiry, command unload, Agent disposal, or the restart/orphan sweep, and its guard is released with it. A claimed guard is released only after that claiming turn ends, any approved coordinator call returns, and any started save settles; a saved brief cannot be canceled.
+
+The separate version-1 `home_activity_responsibilities` domain appends facts for a bounded responsibility proposed for a selected Workspace and existing DSH root Session. A proposal, authenticated user confirmation, prompt dispatch intent and outcome, passive Session observation, target report, verification evidence, and user acceptance remain distinct records. Each fact carries stable Activity and responsibility identities, a revision and predecessor, an idempotency request identity, and source attribution. The confirmation stores the exact proposal content and the local owner identity supplied by the trusted Host route; unrelated Peer metadata is not persisted. The persistence service does not authenticate the caller or authorize target access. A prompt accepted by Session Controller means only that the target accepted input. Target reports retain a bounded summary and source event sequences instead of copying the Session transcript. Verification evidence records its named source and reported result; acceptance remains a separate user decision. Listing responsibility history does not query, resume, or prompt a target Session.
+
+Objective baseline evidence uses the separate version-1 `home_activity_objective_baselines` domain, keyed by the exact responsibility. One immutable row stores the captured Git HEAD and the complete visible dirty-path set with a per-path fingerprint over index entries, worktree content, executable mode, and symlink targets. `saveObjectiveBaseline` requires a confirmed responsibility, refuses a replacement, and refuses a write after the dispatch attempt; `getObjectiveBaseline` returns the row or `undefined`, and absence is unavailable evidence rather than a clean tree. The domain leaves the responsibility fact generations unchanged.
+
+Target Sessions can append interim progress through a conditional model tool when an admitted or unresolved responsibility is assigned to that exact live root Session. Each report is stored in the separate version-1 `home_activity_responsibility_status_reports` domain and cites the target Session's logged tool-call event. The reports remain self-attributed status evidence and never change the responsibility facts or establish completion, verification, or user acceptance.
+
+The optional `ctx.homeActivityCoordination` Host service exposes Client-mediated routes for owner-authorized, bounded Session discovery, proposal recording, confirmed prompt dispatch, and passive reconciliation. Each discovery rechecks Activity links, Workspace membership, root Session identity, matching repository paths, and current resource access. Responsibility histories are returned only when the caller can read the source coordinator Session, target Session, and Workspace; Activity links alone grant no access. Proposals cite a model-authored event from an associated coordinating root Session in an associated Workspace. Dispatch accepts only the exact saved proposal after authenticated owner confirmation and rechecks target identity and access; the target Session retains its runtime, permissions, and writer ownership. Opening coordination history does not prompt or resume any target. See the [coordination UI package](../../packages/client/ui-activity-coordination/README.md) for the client workflow.
+
+## Strategic deliberations
+
+The separate version-1 `home_activity_strategic_deliberations` domain appends an agent-authored advisory reconsideration linked to the exact strategic episode id and revision. `/activity consider <activity-id> <brief-revision> <decision-question>` loads the Activity intent, selected episode, historical source observations, evidence identifiers, findings, alternatives, uncertainties, and recommendation into the active Session with the existing Sensemaking Skills. A request-scoped guard permits only the deliberation recorder; it blocks repository reads, coordinator calls, providers, and delegation. The deliberation records its producing Session, Skill digests, question, disposition, outcome, rationale, treatment of prior evidence and uncertainty, new uncertainty, and bounded next responsibility or no-selection. It does not modify the brief, Activity, source repositories, permissions, or owner-decision records. `/activity decisions` lists revisions, `/activity decision <activity-id> <decision-revision>` reopens one, and `/activity open` shows the latest decision summary. Reconsideration uses saved historical evidence only; it does not establish current source state, independent verification, owner approval, user acceptance, or execution authority. `/activity consider cancel` removes a queued instruction that no turn has claimed and releases its guard; after a turn claims the instruction, cancellation prevents recording but does not stop that turn, and a saved deliberation is terminal. Unloading the command, disposing the Agent, or restarting with a recognized orphaned queued instruction also removes the unclaimed message. A claimed guard is released only after its claimed turn ends and any started save settles; an unclaimed request is released when its queued message is removed. An expired instruction that no turn claimed is removed when the guard next evaluates a tool call or when a later `/activity consider` starts. If a storage write is uncertain, inspect the saved decisions before retrying.
 
 ## Cordis API
 
@@ -200,6 +214,83 @@ Types: [SessionId](core.md) · [WorkspaceId](workspace.md)
 
 Source: [`packages/home/activity/src/associations.ts`](../../packages/home/activity/src/associations.ts)
 
+<a id="ctxhomeactivitycoordination--activitycoordinationservice"></a>
+
+### `ctx.homeActivityCoordination` — `ActivityCoordinationService`
+
+Authenticated Client API for Activity-scoped, passive Session discovery.
+
+```ts cordis-catalog
+/**
+ * List saved Activities visible to the authenticated caller, with their separately selected references.
+ * @returns newest-first Activities and descriptive Workspace and Session links.
+ */
+@Remote('activities') activities(): readonly ActivityCoordinationCatalogItem[]
+
+/**
+ * Read bounded recent text from explicitly selected associated root Sessions without activating them.
+ * Every request is checked for the Activity, each Workspace, and each Session at the Gateway, then the
+ * Host verifies the saved links, current Workspace membership, root identity, and Session cwd.
+ * @param request - Activity and one to sixteen distinct Workspace/Session pairs.
+ * @param signal - cancellation for all cold Session observations.
+ * @returns exact observations ordered as requested, at their own Session-log cursors.
+ */
+@Remote({ resources: { activity: request => request.activityId, workspace: request => request.targets.map(target => target.workspaceId), session: request => request.targets.map(target => target.sessionId), } }) async discover( request: { readonly activityId: ActivityId; readonly targets: readonly ActivityCoordinationTarget[] }, signal: AbortSignal, ): Promise<readonly ActivityCoordinationSessionSnapshot[]>
+
+/**
+ * Recover responsibility histories whose Activity, source Session, Workspace, and target Session are readable.
+ * @param request - saved Activity identity.
+ * @returns histories in append order without exposing references the caller cannot read.
+ */
+@Remote({ resources: { activity: request => request.activityId } }) responsibilities(request: { readonly activityId: ActivityId }): ActivityCoordinationResponsibilityList
+
+/**
+ * Save an agent recommendation only when the caller may read its associated coordinator Workspace and source message.
+ * This operation records advisory intent; it does not confirm or send the task.
+ * @param request - bounded proposal, selected target, and exact source message identity.
+ * @param signal - cancellation for passive source and target reads.
+ * @returns the append-only proposal fact and stable responsibility identity.
+ */
+@Remote({ resources: { activity: request => request.activityId, workspace: request => [request.coordinatingWorkspaceId, request.target.workspaceId], session: request => [request.coordinatingSessionId, request.target.sessionId], } }) async propose( request: ActivityCoordinationProposalRequest, signal: AbortSignal, ): Promise<ActivityResponsibilityProposedFact>
+
+/**
+ * Recover append-only histories for an Activity without waking target Sessions.
+ * @param request - Activity identity and responsibility identity.
+ * @returns the history when the caller can read its source and target Sessions and Workspace.
+ */
+@Remote({ resources: { activity: request => request.activityId } }) responsibility(request: { readonly activityId: ActivityId readonly responsibilityId: ActivityResponsibilityId }): ActivityResponsibilityHistory
+
+/**
+ * Bind the displayed proposal to an authenticated user confirmation, then send it through the native `session/prompt` route.
+ * Persist a Host-generated request identity before delivery for safe retry handling and later report correlation.
+ * The nested Gateway call rechecks the caller's actual `session/prompt` grant for the exact target.
+ * @param request - exact proposal echo and authenticated confirmation id.
+ * @param signal - cancellation for target validation and prompt admission.
+ * @returns confirmed admission, known non-admission, or an explicitly uncertain result with recovered history.
+ */
+@Remote({ resources: { activity: request => request.activityId, workspace: request => request.proposal.target.workspaceId, session: request => request.proposal.target.sessionId, } }) async dispatchConfirmed( request: ActivityCoordinationDispatchRequest, signal: AbortSignal, ): Promise<ActivityCoordinationDispatchResult>
+
+/**
+ * Read current target state and append a source-attributed observation; it does not resume the target.
+ * @param request - Activity responsibility and exact Workspace/Session target.
+ * @param signal - cancellation for passive reads.
+ * @returns the new observation and complete responsibility history.
+ */
+@Remote({ resources: { activity: request => request.activityId, workspace: request => request.workspaceId, session: request => request.sessionId, } }) async observeResponsibility( request: { readonly activityId: ActivityId readonly responsibilityId: ActivityResponsibilityId readonly workspaceId: WorkspaceId readonly sessionId: SessionId }, signal: AbortSignal, ): Promise<ActivityResponsibilityHistory>
+
+/**
+ * Reconcile one responsibility against its exact target request id using only passive Session reads.
+ * @param request - Activity, responsibility, and exact Workspace/Session identity.
+ * @param signal - cancellation of the state and history reads.
+ * @returns current execution state plus a report only when its matching target turn completed.
+ */
+@Remote({ resources: { activity: request => request.activityId, workspace: request => request.workspaceId, session: request => request.sessionId, } }) async reconcileResponsibility( request: { readonly activityId: ActivityId readonly responsibilityId: ActivityResponsibilityId readonly workspaceId: WorkspaceId readonly sessionId: SessionId }, signal: AbortSignal, ): Promise<ActivityCoordinationReconcileResult>
+```
+
+Types: [SessionId](core.md) · [WorkspaceId](workspace.md)
+
+Source: [`packages/home/activity/src/coordination.ts`](../../packages/home/activity/src/coordination.ts)
+
 <a id="ctxhomeactivitydelegations--homeactivitydelegationservice"></a>
 
 ### `ctx.homeActivityDelegations` — `HomeActivityDelegationService`
@@ -286,6 +377,136 @@ list(activityId: ActivityId): readonly ActivityHandoff[]
 
 Source: [`packages/home/activity/src/handoffs.ts`](../../packages/home/activity/src/handoffs.ts)
 
+<a id="ctxhomeactivityresponsibilities--homeactivityresponsibilityservice"></a>
+
+### `ctx.homeActivityResponsibilities` — `HomeActivityResponsibilityService`
+
+Immutable Activity responsibility facts mounted as `ctx.homeActivityResponsibilities`.
+
+```ts cordis-catalog
+/** Save an immutable recommendation without authorizing or dispatching it.
+ * @param request - Activity, coordinator source, selected target, and exact bounded task.
+ * @returns The saved proposal and its stable responsibility identity.
+ * @throws {ActivityResponsibilityError} when the Activity or request is invalid, or the idempotency key conflicts.
+ * @throws {ActivityResponsibilityStorageError} when persistence cannot be confirmed.
+ */
+createProposal(request: CreateActivityResponsibilityRequest): Promise<ActivityResponsibilityProposedFact>
+
+/** Record a Client-authenticated confirmation of the complete immutable proposal.
+ * @param request - Exact proposal echo, idempotency key, and principal read by the trusted Client route.
+ * @returns The confirmed fact; this record does not itself dispatch work.
+ * @throws {ActivityResponsibilityError} when the proposal is unavailable, differs, or was confirmed already.
+ * @throws {ActivityResponsibilityStorageError} when persistence cannot be confirmed.
+ */
+confirm(request: ConfirmActivityResponsibilityRequest): Promise<ActivityResponsibilityConfirmedFact>
+
+/** Persist dispatch intent before the authenticated Client prompts the target Session.
+ * @param request - Activity responsibility and the exact Session prompt request id.
+ * @returns The durable dispatch intent.
+ * @throws {ActivityResponsibilityError} when confirmation is missing or an attempt already exists.
+ * @throws {ActivityResponsibilityStorageError} when persistence cannot be confirmed.
+ */
+beginDispatch(request: BeginActivityResponsibilityDispatchRequest): Promise<ActivityResponsibilityDispatchAttemptedFact>
+
+/** Append the prompt route's confirmed, rejected, or uncertain admission result.
+ * @param request - Exact prompt request identity and route outcome.
+ * @returns The persisted dispatch result, without claiming target execution.
+ * @throws {ActivityResponsibilityError} when no matching attempt exists or its result conflicts.
+ * @throws {ActivityResponsibilityStorageError} when persistence cannot be confirmed.
+ */
+settleDispatch(request: SettleActivityResponsibilityDispatchRequest): Promise<ActivityResponsibilityDispatchSettledFact>
+
+/** Record a passive target Session state observation without treating it as task completion.
+ * @param request - Activity, responsibility, source time, and Session Controller state.
+ * @returns The append-only observation fact.
+ * @throws {ActivityResponsibilityError} when the Activity or responsibility is unavailable or the request conflicts.
+ * @throws {ActivityResponsibilityStorageError} when persistence cannot be confirmed.
+ */
+recordObservation(request: RecordActivityResponsibilityObservationRequest): Promise<ActivityResponsibilityObservedFact>
+
+/** Record a bounded target-authored summary linked to the target's original Session events.
+ * @param request - Summary, target prompt identity, and non-empty source event sequences.
+ * @returns The provider-reported fact; it is not independently verified or accepted.
+ * @throws {ActivityResponsibilityError} when no matching dispatch or source Session exists.
+ * @throws {ActivityResponsibilityStorageError} when persistence cannot be confirmed.
+ */
+recordReport(request: RecordActivityResponsibilityReportRequest): Promise<ActivityResponsibilityReportedFact>
+
+/** Append a status report from the exact target Session of a confirmed responsibility.
+ * @param request - Activity, responsibility, trusted caller Session and logged tool-call sequence.
+ * @returns The idempotent target-authored report; it does not mark work complete or verified.
+ * @throws {ActivityResponsibilityError} when the caller, dispatch, or report identity is unavailable.
+ * @throws {ActivityResponsibilityStorageError} when persistence cannot be confirmed.
+ */
+recordTargetStatusReport(request: RecordActivityResponsibilityStatusReportRequest): Promise<ActivityResponsibilityStatusReport>
+
+/** Whether one Session has an unresolved or admitted responsibility that can accept a self-report.
+ * @param targetSessionId - Session identity from a live ToolActivationContext Agent.
+ * @returns True only when an existing responsibility is dispatched to this Session and has no final report.
+ */
+hasReportableTargetSession(targetSessionId: SessionId): boolean
+
+/** Read immutable status reports without contacting or resuming the target Session.
+ * @param activityId - Owning Activity identity.
+ * @param responsibilityId - Stable responsibility identity.
+ * @returns Target-authored reports in Session event order.
+ */
+listTargetStatusReports( activityId: ActivityId, responsibilityId: ActivityResponsibilityId, ): readonly ActivityResponsibilityStatusReport[]
+
+/** Record separately attributed evidence about one saved target report.
+ * @param request - Report identity, recorder, and named verification evidence.
+ * @returns The evidence fact; DSH does not independently inspect its source.
+ * @throws {ActivityResponsibilityError} when the referenced report is unavailable or the request conflicts.
+ * @throws {ActivityResponsibilityStorageError} when persistence cannot be confirmed.
+ */
+recordVerification(request: RecordActivityResponsibilityVerificationRequest): Promise<ActivityResponsibilityVerificationFact>
+
+/** Record a user disposition of one saved report, separately from verification evidence.
+ * @param request - Report identity, explicit user disposition, and authenticated principal.
+ * @returns The append-only acceptance fact.
+ * @throws {ActivityResponsibilityError} when the report is unavailable or the request conflicts.
+ * @throws {ActivityResponsibilityStorageError} when persistence cannot be confirmed.
+ */
+recordAcceptance(request: RecordActivityResponsibilityAcceptanceRequest): Promise<ActivityResponsibilityAcceptanceFact>
+
+/** Read one complete responsibility history without contacting or resuming its target Session.
+ * @param activityId - Owning Activity identity.
+ * @param responsibilityId - Stable responsibility identity.
+ * @returns Its facts oldest first, or `undefined` when the identity is not in this Activity.
+ * @throws {ActivityResponsibilityError} when the Activity or history is invalid.
+ * @throws {ActivityResponsibilityStorageError} when stored facts cannot be read.
+ */
+get(activityId: ActivityId, responsibilityId: ActivityResponsibilityId): ActivityResponsibilityHistory | undefined
+
+/** List saved responsibilities for one Activity without contacting their target Sessions.
+ * @param activityId - Stable Activity identity.
+ * @returns Immutable histories, newest proposal first and facts oldest first.
+ * @throws {ActivityResponsibilityError} when the Activity or a stored history is invalid.
+ * @throws {ActivityResponsibilityStorageError} when responsibility storage cannot be read.
+ */
+list(activityId: ActivityId): readonly ActivityResponsibilityHistory[]
+
+/** Save immutable dispatch-time evidence before any target prompt is admitted.
+ * @param activityId - Owning Activity.
+ * @param responsibilityId - Exact approved responsibility.
+ * @param root - Registered repository root.
+ * @param evidence - Complete host-captured repository evidence.
+ * @returns Completion of the durable write; failure must prevent dispatch.
+ */
+saveObjectiveBaseline( activityId: ActivityId, responsibilityId: ActivityResponsibilityId, root: string, evidence: { readonly head: string; readonly entries: readonly { readonly path: string; readonly fingerprint: string }[] }, ): Promise<void>
+
+/** Retrieve host-only evidence for the exact responsibility; absence is not a clean baseline.
+ * @param activityId - Owning Activity.
+ * @param responsibilityId - Exact responsibility identity.
+ * @returns The stored baseline, or undefined when unavailable.
+ */
+getObjectiveBaseline(activityId: ActivityId, responsibilityId: ActivityResponsibilityId): ObjectiveBaseline | undefined
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/home/activity/src/responsibilities.ts`](../../packages/home/activity/src/responsibilities.ts)
+
 <a id="ctxhomeactivityreviews--homeactivityreviewservice"></a>
 
 ### `ctx.homeActivityReviews` — `HomeActivityReviewService`
@@ -324,6 +545,32 @@ list(activityId: ActivityId): readonly ActivityReview[]
 
 Source: [`packages/home/activity/src/reviews.ts`](../../packages/home/activity/src/reviews.ts)
 
+<a id="ctxhomeactivitystrategicdeliberations--homeactivitystrategicdeliberationservice"></a>
+
+### `ctx.homeActivityStrategicDeliberations` — `HomeActivityStrategicDeliberationService`
+
+Stores append-only agent deliberations separately from Activity briefs and owner decisions.
+
+```ts cordis-catalog
+/** Append an advisory conclusion against one exact saved brief revision.
+ * @param request - Activity, source brief, Session, Skill, and conclusion data.
+ * @returns The saved deliberation, or the prior record for a repeated request id.
+ * @throws {ActivityStrategicDeliberationError} when identities, cited evidence, or conclusion data are invalid.
+ * @throws {ActivityStrategicDeliberationStorageError} when storage cannot confirm a read or write.
+ */
+record(request: RecordActivityStrategicDeliberationRequest): Promise<ActivityStrategicDeliberation>
+
+/** List advisory reconsiderations without inspecting repositories or starting execution.
+ * @param activityId - Stable Activity identity.
+ * @returns Detached records in append order.
+ * @throws {ActivityStrategicDeliberationError} when the Activity does not exist.
+ * @throws {ActivityStrategicDeliberationStorageError} when history cannot be read.
+ */
+list(activityId: ActivityId): readonly ActivityStrategicDeliberation[]
+```
+
+Source: [`packages/home/activity/src/strategic-deliberations.ts`](../../packages/home/activity/src/strategic-deliberations.ts)
+
 <a id="ctxhomeactivitystrategicepisodes--homeactivitystrategicepisodeservice"></a>
 
 ### `ctx.homeActivityStrategicEpisodes` — `HomeActivityStrategicEpisodeService`
@@ -349,4 +596,24 @@ list(activityId: ActivityId): readonly ActivityStrategicEpisode[]
 ```
 
 Source: [`packages/home/activity/src/strategic-episodes.ts`](../../packages/home/activity/src/strategic-episodes.ts)
+
+<a id="home-activity-events"></a>
+
+### `home-activity/*` events
+
+<a id="home-activityresponsibility-status-report-available--emit"></a>
+
+#### `home-activity/responsibility-status-report-available` — emit
+
+A durable target report is available to its linked coordinator; the payload contains identities only.
+
+```ts cordis-catalog
+/** A durable target report is available to its linked coordinator; the payload contains identities only.
+ * @mode emit
+ * @param notice - Activity, responsibility, report, coordinator, target, and Workspace identities.
+ */
+'home-activity/responsibility-status-report-available': (notice: ActivityResponsibilityStatusReportAvailable) => void
+```
+
+Source: [`packages/home/activity/src/responsibility-types.ts`](../../packages/home/activity/src/responsibility-types.ts)
 <!-- END GENERATED cordis-surface -->

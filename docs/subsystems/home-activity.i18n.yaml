@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/home-activity.md
 /home-activities:
-  en: d6084702415d06f4
-  zh: 29788e1831477f3e
+  en: 65785562edbb63a7
+  zh: 17bd6e789e892a95
 /home-activities/saved-intent:
   en: e5dce00c8daeff80
   zh: 1cf1ecec117b7c94
 /home-activities/delegation-outcomes:
-  en: 947bde06471d66fa
-  zh: 836815e4f46bb1dc
+  en: 8dd5bcf26b9737d5
+  zh: bbeeec5b16923c31
 /home-activities/context-references:
   en: fdd7ef73097205c5
   zh: 7ccdcefa5a18b14e
@@ -27,8 +27,11 @@
   en: 9121db1b5083af29
   zh: 1c665b6cc3b7c572
 /home-activities/strategic-briefs:
-  en: 2650bfe91ff9845b
-  zh: 0869db8efababa37
+  en: 15d84d0065aa9707
+  zh: cb2dd30eff8e7769
+/home-activities/strategic-deliberations:
+  en: c1ed108e64d38fc6
+  zh: 08e1456e7706d25c
 /home-activities/cordis-api:
   en: fada7691badd06af
   zh: fada7691badd06af

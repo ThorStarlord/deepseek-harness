@@ -264,6 +264,42 @@ describe('approval Remote Event consumer', () => {
     await scope.fiber.dispose()
   })
 
+  it('re-registers one pending card when the Host replays a request after the client reattaches', async () => {
+    const bench = await setupPlugin()
+    const scope = createScope(bench.ctx, id('s1'))
+    await scope.fiber.await()
+    const request = {
+      toolName: 'bash',
+      callId: 'call-replayed',
+      reason: 'needs access',
+      signal: new AbortController().signal,
+    }
+    const firstNext = vi.fn(() => Promise.resolve<'unavailable'>('unavailable'))
+    const firstResult = bench.listener.call(scope.ctx, request, firstNext)
+
+    // The client generation goes away without answering; the Host keeps the request pending.
+    await bench.releasePending()
+    await expect(firstResult).resolves.toBe('unavailable')
+    expect(firstNext).toHaveBeenCalledOnce()
+    expect(bench.pending.getSnapshot()).toEqual([])
+
+    // Reattach: the Host replays the same pending request to the replacement generation.
+    const replayNext = vi.fn(() => Promise.resolve<'unavailable'>('unavailable'))
+    const replayResult = bench.listener.call(scope.ctx, request, replayNext)
+
+    const published = bench.pending.getSnapshot()
+    expect(published).toHaveLength(1)
+    expect(published[0]).toMatchObject({ kind: 'approval', callId: 'call-replayed' })
+
+    await published[0]!.answer('allowed-once')
+
+    await expect(replayResult).resolves.toBe('allowed-once')
+    expect(replayNext).not.toHaveBeenCalled()
+    expect(firstNext).toHaveBeenCalledOnce()
+    expect(bench.pending.getSnapshot()).toEqual([])
+    await scope.fiber.dispose()
+  })
+
   it('propagates request cancellation after removing the pending object', async () => {
     const bench = await setupPlugin()
     const scope = createScope(bench.ctx, id('s1'))

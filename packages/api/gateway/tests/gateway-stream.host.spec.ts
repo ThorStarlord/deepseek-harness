@@ -1515,6 +1515,33 @@ describe('Typert Remote streams', () => {
     await unregister()
   })
 
+  it('settles one pending request exactly once while two Clients observe the same Session', async () => {
+    const { ctx } = await setup(true)
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const agent = ctx.extend()
+    const desktop = await openEventClient(ctx, 'events-desktop')
+    const phone = await openEventClient(ctx, 'events-phone')
+    const pending = pendingInvocation(agent)
+    source.push(pending.dispatch)
+    await vi.waitFor(() => { expect(deliveredInvocation(desktop)).toBeDefined() })
+
+    const desktopFrame = deliveredInvocation(desktop)!
+    const phoneFrame = deliveredInvocation(phone)
+    expect(phoneFrame?.eventId).toBe(desktopFrame.eventId)
+
+    await sendEventResult(desktop, desktopFrame, { kind: 'result', value: 'allowed-once' })
+    await expect(pending.outcome).resolves.toEqual({ kind: 'result', value: 'allowed-once' })
+
+    await sendEventResult(phone, phoneFrame!, { kind: 'result', value: 'rejected' })
+    await expect(pending.outcome).resolves.toEqual({ kind: 'result', value: 'allowed-once' })
+
+    desktop.socket.close()
+    phone.socket.close()
+    await Promise.all([once(desktop.socket, 'close'), once(phone.socket, 'close')])
+    await unregister()
+  })
+
   it('cancels pending deliveries when the Host signal or Context ends', async () => {
     const { ctx } = await setup(true)
     const source = new RemoteEventSourceProbe()

@@ -9,12 +9,15 @@
     { "path": "../../core/agent" },
     { "path": "../../core/tools" },
     { "path": "../../interaction/commands" },
+    { "path": "../../interaction/user-questions" },
     { "path": "../../home/activity" },
+    { "path": "../../api/session-controller/tsconfig.host.json" },
     { "path": "../../llm/llm" },
     { "path": "../../preset/agent-preset-registry" },
     { "path": "../../skill/skill" },
     { "path": "../../subagent/subagent" },
     { "path": "../../core/session" },
+    { "path": "../../core/system-prompt" },
     { "path": "../../session/session-persistence" },
     { "path": "../../workspace/workspace" }
   ]

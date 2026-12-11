@@ -207,6 +207,10 @@ pnpm run dev:desktop     # build, then launch Desktop
 
 Web 命令后面的参数会传给 `dsh web`，例如 `pnpm run dev:web --no-open --port 3081`；`dev:web` 还接受 `--skip-build` 复用现有产物树，以及 `--no-serve` 只运行重建 watcher、配合别处启动的服务器。两个 Web 命令使用正常的 Harness home，而 Desktop 命令使用 [Desktop README](../apps/desktop/README.zh.md) 描述的隔离开发 home。根目录 `Makefile` 以 `make web`、`make dev-web`、`make desktop`、`make dev-desktop` 和 `make build` 命名同一套命令；`ARGS='--no-open'` 用于转发参数。
 
+#### 部署指定的本地 Host
+
+持续存在的开发环境可能比改动它的 checkout 活得更久，因为 Host 会一直运行启动时加载的代码。当 checkout 中存在被 git 忽略的 `.local/SUPERAGENT-ENV.md` 时，该文件即为其 worktree、应用 home、监听端口、overlay 与 Session 身份的依据，其 `.local/superagent-env.ps1` 会报告正在运行的 Host 是否已过期；优先使用它，而不是手工重建命令行。修改此类 Host 的任务，只有在目标 Host 提供新修订且该校验脚本报告 `ready` 之后才算完成，或者报告确切阻塞；启动 Host 本身不构成部署证据。Host 通过 `tsx` 运行 TypeScript，因此重启即可应用 Host 侧改动，而 client 插件 bundle 与浏览器外壳仅在源码变化时才需要重建。当发起请求的 agent 自身运行在将被替换的 Host 内时，重启必须来自该 Host 进程树之外的执行器；在 Windows 上即 `High` 完整性的任务计划程序，因为 Host 的子进程会随它一起终止。启动 token 是每进程独立的：不得写入报告、仓库文件或 Session 消息。绝不要为了启动成功而把部署重定向到其他应用 home 或凭据 overlay。
+
 ### TODO 标记
 
 请使用以下三种注释标签之一标记代码中的已知问题，按紧急程度排序：
