@@ -211,7 +211,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             outOfScope: { type: 'array', description: `Optional single-line out-of-scope statements, at most ${REVIEW_LIMITS.scopeItems}.` },
             prerequisites: { type: 'array', description: `Optional single-line prerequisites, at most ${REVIEW_LIMITS.scopeItems}.` },
             conflictingWork: { type: 'array', description: `Optional single-line known conflicting or overlapping work, at most ${REVIEW_LIMITS.scopeItems}.` },
-            allowedPaths: { type: 'array', description: 'Optional repository-relative paths or globs this target may modify. Required, with at least one entry, when changeKind is implementation; analysis uses these only for artifacts.' },
+            allowedPaths: { type: 'array', description: 'Optional repository-relative paths or globs this target may modify. A path ending in "/" authorizes every path under that directory; a path containing "*" is a simple glob; otherwise the path must match exactly. Required, with at least one entry, when changeKind is implementation; analysis uses these only for artifacts.' },
             protectedPaths: { type: 'array', description: 'Optional repository-relative paths or globs that must not change. A change to a protected path fails verification even when the path is also allowed.' },
             verification: { type: 'array', description: 'Optional repository-relative checks or commands the target should run and report.' },
           },
@@ -729,6 +729,10 @@ function matchesAllowedPath(allowed: string, changed: string): boolean {
   if (pattern.endsWith('/**')) {
     const prefix = pattern.slice(0, -3)
     return path === prefix || path.startsWith(`${prefix}/`)
+  }
+  if (pattern.endsWith('/')) {
+    const prefix = pattern.replace(/\/+$/u, '')
+    return prefix.length > 0 && (path === prefix || path.startsWith(`${prefix}/`))
   }
   if (!pattern.includes('*')) return path === pattern
   const expression = pattern

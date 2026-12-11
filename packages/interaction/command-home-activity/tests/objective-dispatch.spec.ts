@@ -1054,6 +1054,30 @@ it('classifies dirty-path deltas and authorized scope', () => {
   })
 })
 
+it('treats a trailing-slash allowed path as that directory', () => {
+  const allowed = 'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/'
+  expect(classifyDetectedPaths(
+    { allowedPaths: [allowed], protectedPaths: [] },
+    [
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/SKILL.md',
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/references/notes.md',
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact-extra/SKILL.md',
+    ],
+  )).toEqual({
+    changed: [
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/SKILL.md',
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/references/notes.md',
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact-extra/SKILL.md',
+    ],
+    outside: ['apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact-extra/SKILL.md'],
+    protectedChanged: [],
+  })
+  expect(classifyDetectedPaths(
+    { allowedPaths: ['docs/one.md'], protectedPaths: [] },
+    ['docs/one.md', 'docs/one.md/nested.md'],
+  ).outside).toEqual(['docs/one.md/nested.md'])
+})
+
 it('renders bounded baseline comparisons without stored hashes', () => {
   const empty = {
     kind: 'available' as const, preExistingCount: 0, preExisting: [], added: [], restored: [], both: [],
