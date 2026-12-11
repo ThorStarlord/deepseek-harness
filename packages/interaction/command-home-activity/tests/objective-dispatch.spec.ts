@@ -978,6 +978,77 @@ it('collects one attributed report, records it once, and rejects ids outside the
     .rejects.toThrow('no objective receipt')
 })
 
+it('reports an unfinished or non-completed target turn when no report is attributable', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const args = pursueArgs(test, 'Survey interrupted', [target(test.consumerWorkspace, 'Survey the consumer module')])
+  const result = await invoke(test, PURSUE, args)
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(args),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('tool/call', 2, { turn: 1, step: 1, callId: ToolCallId(`read-${randomUUID()}`), name: 'read', arguments: '{}' }),
+  ])
+  const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collected).toContain('No attributable completed result')
+  expect(collected).toContain('has no turn/end event')
+
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('turn/end', 2, { turn: 1, reason: { kind: 'interrupted' } }),
+  ])
+  const closed = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(closed).toContain('ended with reason "interrupted"')
+})
+
+it('delivers an owner-reconciled continuation report at collection', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const args = pursueArgs(test, 'Survey recovered', [target(test.consumerWorkspace, 'Survey the consumer module')])
+  const result = await invoke(test, PURSUE, args)
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(args),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+
+  const history = test.ctx.homeActivityResponsibilities.list(test.activity.id)[0]
+  if (history === undefined) throw new Error('The responsibility was not recorded')
+  await test.ctx.homeActivityResponsibilities.recordReport({
+    activityId: test.activity.id,
+    responsibilityId: history.id,
+    requestId: activityResponsibilityRequestId(randomUUID()),
+    promptRequestId: activityResponsibilityRequestId(String(sent.requestId)),
+    sourceEventSeqs: [1],
+    summary: 'The owner reconciled a completed continuation turn.',
+    reportedAt: new Date().toISOString(),
+  })
+  test.storedEvents.set(sent.sessionId, [])
+  const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collected).toContain('Progress: 1 of 1')
+  expect(collected).toContain('Owner-reconciled continuation report: The owner reconciled a completed continuation turn.')
+  expect(collected).toContain('target self-report, not independent verification')
+
+  const verified = await invoke(test, VERIFY, {
+    sessionId: sent.sessionId,
+    responsibilityId: sent.responsibilityId,
+    result: 'passed',
+    source: 'read-only analysis; unchanged tree',
+    summary: 'No changed paths; the recovered analysis is the deliverable.',
+  })
+  expect(verified).toContain('Verification recorded')
+})
+
 it('uses an approved previously unlinked fallback when the selected Session becomes busy', async () => {
   const test = await harness({ approval: 'allowed-once' })
   const alternative = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
@@ -1052,6 +1123,30 @@ it('classifies dirty-path deltas and authorized scope', () => {
     outside: ['vendor/asset.txt'],
     protectedChanged: ['src/key.ts'],
   })
+})
+
+it('treats a trailing-slash allowed path as that directory', () => {
+  const allowed = 'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/'
+  expect(classifyDetectedPaths(
+    { allowedPaths: [allowed], protectedPaths: [] },
+    [
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/SKILL.md',
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/references/notes.md',
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact-extra/SKILL.md',
+    ],
+  )).toEqual({
+    changed: [
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/SKILL.md',
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact/references/notes.md',
+      'apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact-extra/SKILL.md',
+    ],
+    outside: ['apps/cli/config/examples/ecc-engineering/skills/ecc-change-impact-extra/SKILL.md'],
+    protectedChanged: [],
+  })
+  expect(classifyDetectedPaths(
+    { allowedPaths: ['docs/one.md'], protectedPaths: [] },
+    ['docs/one.md', 'docs/one.md/nested.md'],
+  ).outside).toEqual(['docs/one.md/nested.md'])
 })
 
 it('renders bounded baseline comparisons without stored hashes', () => {

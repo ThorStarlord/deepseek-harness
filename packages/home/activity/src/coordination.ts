@@ -567,7 +567,64 @@ export class ActivityCoordinationService extends TypertRemoteService {
       event.type === 'turn/end' && event.seq > userInput.seq && event.data.turn === turnStart.data.turn)
     if (turnEnd === undefined) return withStatusReports(this.ctx.homeActivityResponsibilities.get(request.activityId, history.id) ?? latest, 'awaiting-turn-end')
     if (turnEnd.data.reason.kind !== 'completed') {
-      return withStatusReports(this.ctx.homeActivityResponsibilities.get(request.activityId, history.id) ?? latest, 'no-completed-response')
+      // An interrupted admitted turn can be recovered by one later owner continuation.
+      // Only a completed continuation turn that itself declared readiness for this
+      // responsibility may stand in for the interrupted response, and only when the
+      // continuation is unambiguous.
+      const readySeqs = this.ctx.homeActivityResponsibilities
+        .listTargetStatusReports(request.activityId, history.id)
+        .filter(report => report.status === 'ready')
+        .map(report => report.sourceEventSeq)
+      const continuations: {
+        readonly input: Extract<SessionEvent, { type: 'user/message' }>
+        readonly assistant: Extract<SessionEvent, { type: 'assistant/message' }>
+        readonly end: Extract<SessionEvent, { type: 'turn/end' }>
+      }[] = []
+      for (const event of owned.events) {
+        if (event.type !== 'user/message' || event.data.source.kind !== 'user'
+          || !('rpcId' in event.data.source) || event.seq <= turnEnd.seq) continue
+        const start = containingTurnStart(owned.events, event.seq)
+        if (start === undefined || start.seq <= turnEnd.seq) continue
+        const end = owned.events.find((candidate): candidate is Extract<SessionEvent, { type: 'turn/end' }> =>
+          candidate.type === 'turn/end' && candidate.seq > event.seq && candidate.data.turn === start.data.turn)
+        if (end === undefined || end.data.reason.kind !== 'completed') continue
+        const secondInput = owned.events.some(candidate => candidate.type === 'user/message'
+          && candidate.seq > start.seq && candidate.seq < end.seq && candidate.seq !== event.seq
+          && candidate.data.source.kind === 'user')
+        if (secondInput) continue
+        const assistant = owned.events.findLast((candidate): candidate is Extract<SessionEvent, { type: 'assistant/message' }> =>
+          candidate.type === 'assistant/message' && candidate.data.turn === start.data.turn
+          && candidate.seq > event.seq && candidate.seq < end.seq
+          && candidate.data.message.content.some(block => block.type === 'text' && block.text.trim().length > 0))
+        if (assistant === undefined) continue
+        if (!readySeqs.some(seq => seq > start.seq && seq < end.seq)) continue
+        continuations.push({ input: event, assistant, end })
+      }
+      if (continuations.length !== 1 || continuations[0] === undefined) {
+        return withStatusReports(this.ctx.homeActivityResponsibilities.get(request.activityId, history.id) ?? latest, 'no-completed-response')
+      }
+      const continuation = continuations[0]
+      const continuationSummary = truncateUnicodeCodePoints(continuation.assistant.data.message.content
+        .flatMap(block => block.type === 'text' ? [block.text] : []).join(' ')
+        .replace(/\s+/gu, ' ').trim(), 4_000).text
+      if (continuationSummary.length === 0) {
+        return withStatusReports(this.ctx.homeActivityResponsibilities.get(request.activityId, history.id) ?? latest, 'no-completed-response')
+      }
+      await this.ctx.homeActivityResponsibilities.recordReport({
+        activityId: request.activityId,
+        responsibilityId: history.id,
+        requestId: activityResponsibilityRequestId(attempt.promptRequestId),
+        promptRequestId: activityResponsibilityRequestId(attempt.promptRequestId),
+        sourceEventSeqs: [continuation.input.seq, continuation.assistant.seq, continuation.end.seq],
+        summary: continuationSummary,
+        reportedAt: new Date(continuation.end.time).toISOString(),
+      })
+      const recovered = this.ctx.homeActivityResponsibilities.get(request.activityId, history.id) ?? latest
+      const recoveredReport = recovered.facts.find((fact): fact is ActivityResponsibilityReportedFact =>
+        fact.kind === 'reported' && fact.promptRequestId === attempt.promptRequestId)
+      return recoveredReport === undefined
+        ? withStatusReports(recovered, 'no-completed-response')
+        : withStatusReports(recovered, 'reported', recoveredReport)
     }
     const assistant = owned.events.findLast(event => event.type === 'assistant/message'
       && event.data.turn === turnStart.data.turn && event.seq > userInput.seq

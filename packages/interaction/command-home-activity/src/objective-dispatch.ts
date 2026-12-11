@@ -211,7 +211,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             outOfScope: { type: 'array', description: `Optional single-line out-of-scope statements, at most ${REVIEW_LIMITS.scopeItems}.` },
             prerequisites: { type: 'array', description: `Optional single-line prerequisites, at most ${REVIEW_LIMITS.scopeItems}.` },
             conflictingWork: { type: 'array', description: `Optional single-line known conflicting or overlapping work, at most ${REVIEW_LIMITS.scopeItems}.` },
-            allowedPaths: { type: 'array', description: 'Optional repository-relative paths or globs this target may modify. Required, with at least one entry, when changeKind is implementation; analysis uses these only for artifacts.' },
+            allowedPaths: { type: 'array', description: 'Optional repository-relative paths or globs this target may modify. A path ending in "/" authorizes every path under that directory; a path containing "*" is a simple glob; otherwise the path must match exactly. Required, with at least one entry, when changeKind is implementation; analysis uses these only for artifacts.' },
             protectedPaths: { type: 'array', description: 'Optional repository-relative paths or globs that must not change. A change to a protected path fails verification even when the path is also allowed.' },
             verification: { type: 'array', description: 'Optional repository-relative checks or commands the target should run and report.' },
           },
@@ -484,9 +484,17 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           }
           const { events } = await handle.read(target.afterSeq + 1, MAX_REPORT_EVENTS, { signal: exec.signal })
           const report = objectiveReportDetail(events, target.requestId)
+          const reconciled = report === undefined
+            ? ctx.homeActivityResponsibilities.get(activity.id, target.responsibilityId as ActivityResponsibilityId)
+              ?.facts.findLast(fact => fact.kind === 'reported' && String(fact.promptRequestId) === target.requestId)
+            : undefined
           const baselineSummary = await summarizeTargetBaseline(ctx, ActivityId(receipt.activityId), target)
           const lines = [`## ${target.title} — Session ${sessionId} — responsibility ${target.responsibilityId}`, `Observed state at collection: ${describeState(observed)}.`]
-          if (report === undefined) {
+          if (report === undefined && reconciled?.kind === 'reported') {
+            reportedCount += 1
+            lines.push(`Owner-reconciled continuation report: ${reconciled.summary}`)
+            lines.push('Provenance: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
+          } else if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
             const lastEventTime = events.at(-1)?.time ?? 0
             const stalled = after.running && (after.queue?.length ?? 0) === 0
@@ -497,6 +505,16 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
               : after.running || (after.queue?.length ?? 0) > 0 || after.pendingInput.length > 0
                 ? 'Target is still running; no completed result yet. A progress notice will arrive when it settles; otherwise call collect again. Do not inspect or replace its work without evidence.'
                 : `No attributable completed result (${value?.reason ?? 'status-only'}); inspect the exact target before deciding whether more work is needed.`)
+            const turnsStarted = events.filter(event => event.type === 'turn/start').length
+            const turnsEnded = events.filter(event => event.type === 'turn/end').length
+            const lastEnd = events.findLast(event => event.type === 'turn/end')
+            const lastEndReason = lastEnd?.type === 'turn/end' ? lastEnd.data.reason.kind : undefined
+            const turnState = turnsStarted > turnsEnded
+              ? 'the newest turn has no turn/end event, so it did not finish (interrupted or still running)'
+              : lastEndReason !== undefined && lastEndReason !== 'completed'
+                ? `the newest turn ended with reason "${lastEndReason}", so it did not complete`
+                : 'every observed turn ended, so the missing report is not an interruption'
+            lines.push(`Target turn state from ${turnsStarted} observed turn(s): ${turnState}.`)
           } else {
             const reportWarning = await recordReport(ctx, activity.id, target, report)
             reportedCount += 1
@@ -729,6 +747,10 @@ function matchesAllowedPath(allowed: string, changed: string): boolean {
   if (pattern.endsWith('/**')) {
     const prefix = pattern.slice(0, -3)
     return path === prefix || path.startsWith(`${prefix}/`)
+  }
+  if (pattern.endsWith('/')) {
+    const prefix = pattern.replace(/\/+$/u, '')
+    return prefix.length > 0 && (path === prefix || path.startsWith(`${prefix}/`))
   }
   if (!pattern.includes('*')) return path === pattern
   const expression = pattern
