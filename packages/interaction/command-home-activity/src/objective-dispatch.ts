@@ -368,7 +368,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           interruption = `Prompt not sent to ${target.title}: ${delivery.reason}. Inspect the responsibility ledger before retrying. Remaining prompts were not sent.`
           break
         }
-        recorded.push(`${target.title} â€” responsibility ${delivery.responsibilityId}`)
+        recorded.push(`${target.title} — responsibility ${delivery.responsibilityId}`)
         if (delivery.kind === 'not-admitted') {
           interruption = `Prompt admission was not established for ${target.title}; the responsibility records the rejection and remaining prompts were not sent.`
           break
@@ -403,7 +403,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         // is what makes it recoverable through the same result whether or not every target admitted.
         ...(interruption === undefined ? [] : [interruption]),
         'Prompt admission confirmed for:',
-        ...dispatched.map(target => `- ${target.title} â€” ${target.sessionId}`),
+        ...dispatched.map(target => `- ${target.title} — ${target.sessionId}`),
         ...(dispatched.length === 0 ? ['No confirmed target admission.'] : [
           interruption === undefined
             ? 'Collect the attributed results using exactly the confirmed Session ids above.'
@@ -485,7 +485,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           const { events } = await handle.read(target.afterSeq + 1, MAX_REPORT_EVENTS, { signal: exec.signal })
           const report = objectiveReportDetail(events, target.requestId)
           const baselineSummary = await summarizeTargetBaseline(ctx, ActivityId(receipt.activityId), target)
-          const lines = [`## ${target.title} â€” Session ${sessionId} â€” responsibility ${target.responsibilityId}`, `Observed state at collection: ${describeState(observed)}.`]
+          const lines = [`## ${target.title} — Session ${sessionId} — responsibility ${target.responsibilityId}`, `Observed state at collection: ${describeState(observed)}.`]
           if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
             const lastEventTime = events.at(-1)?.time ?? 0
@@ -1425,7 +1425,7 @@ function renderResponsibility(target: PlannedTarget, index: number): string[] {
   const pathLabel = target.changeKind === 'implementation' ? 'Authorized paths' : 'Artifact paths'
   return [
     '',
-    `${index + 1}. ${target.title} â€” ${target.path} â€” ${session}`,
+    `${index + 1}. ${target.title} — ${target.path} — ${session}`,
     `   Change kind: ${target.changeKind}`,
     ...(target.alternatives.length === 0 ? [] : [`   Fallback idle Sessions if the selected one is busy: ${target.alternatives.join(', ')}`]),
     ...(target.allowedPaths.length === 0 ? [] : [`   ${pathLabel}: ${target.allowedPaths.join(' | ')}`]),
@@ -1507,7 +1507,7 @@ function renderTask(activity: Activity, target: Target, responsibilityId: Activi
         'Do not create, modify, or delete repository files. Report findings and uncertainty only.',
       ]
   return [
-    `Superagent objective from the owner â€” ${activity.name}`,
+    `Superagent objective from the owner — ${activity.name}`,
     `Activity ID: ${String(activity.id)}`,
     `Responsibility ID: ${String(responsibilityId)}`,
     `Objective: ${target.task}`,
@@ -1558,7 +1558,7 @@ function validateReceiptTarget(
  *
  * A later objective does not invalidate an earlier one: its admitted prompts are still exactly
  * identified by its own receipt, and dropping it would strand work this coordinator authorized.
- * What remains excluded is unchanged â€” a Session id no receipt names is never collectable, so
+ * What remains excluded is unchanged — a Session id no receipt names is never collectable, so
  * this is not a general Session read capability.
  * @param events - coordinator Session events.
  * @param coordinatorId - the calling coordinator Session identity.
@@ -1717,14 +1717,14 @@ function boundedReport(value: string, maximum: number): string {
   const head = characters.slice(0, Math.ceil(maximum * 0.6)).join('')
   const tail = characters.slice(-Math.floor(maximum * 0.35)).join('')
   const omitted = characters.length - Array.from(head).length - Array.from(tail).length
-  return `${head}\nâ€¦[${omitted} characters omitted]â€¦\n${tail}`
+  return `${head}\n…[${omitted} characters omitted]…\n${tail}`
 }
 
 /** Collapse one assistant report to the single safe line the durable ledger accepts. */
 function ledgerLine(summary: string): string {
   const collapsed = summary.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ').replace(/\s+/gu, ' ').trim()
   const characters = Array.from(collapsed)
-  return characters.length <= MAX_LEDGER_SUMMARY ? collapsed : `${characters.slice(0, MAX_LEDGER_SUMMARY - 1).join('')}â€¦`
+  return characters.length <= MAX_LEDGER_SUMMARY ? collapsed : `${characters.slice(0, MAX_LEDGER_SUMMARY - 1).join('')}…`
 }
 
 /** Render one attributed report for the coordinator conversation.
