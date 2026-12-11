@@ -36,6 +36,12 @@ The normal cycle is use, detection of a genuine impediment, a bounded repair, ve
 
 Success is actual integrated usage and reduced owner coordination burden, not the number of branches, tests, or documentation pages. This direction adds no sixth priority; it changes how the existing priorities are constructed and verified. ECC integration remains independent of the current stabilization frontier: it is used as optional engineering input only after a real focused responsibility demonstrates a useful contribution, and configuration alone establishes no model-quality claim.
 
+### What utilization has already exposed
+
+Genuine utilization has produced environment-level findings that deterministic scenarios did not. On Windows, the first `workspace-write` policy for a large dependency-installed checkout pays a one-time ACL propagation across the whole tree inside the Host's confinement call, before any child process exists; interrupting that call repeats the cost, and a checkout whose installed dependencies live behind a directory junction keeps the granted tree small. Confinement also denies piped child processes, so vitest/esbuild-based checks currently run outside a confined target while Git, lint, and compiler-only checks can run inside it. These are repair targets for the execution environment, not reasons to widen target authority or to switch target Sessions to Full Access.
+
+Operational promotion needs its own evidence: exact stable and candidate identities, a non-secret state backup with a verified manifest, loading that state on a copy under the candidate, restoring after an interrupted promotion, and keeping the previous Host serving until the candidate is qualified. When the candidate's delta is additive state only, rollback is source rollback plus restoring the prior state copy; resetting a source checkout is not a data rollback.
+
 ### Superagent v1 feature completion contract
 
 The owner wants to finish the usable Superagent feature and then develop the other capability families, not pursue an indefinitely expanding autonomous-development program. The bounded product is one central DSH root conversation from which the owner directs and supervises several existing DSH-native root Sessions in explicitly authorized repositories. Activities and responsibility records support that experience; they should not require repeated manual administration. Preserve the existing confirmation, resource access, sandbox, Session ownership and review contracts.
