@@ -345,6 +345,8 @@ describe('read-only multi-repository coordination', () => {
     for (const args of [
       ['diff', '--output=out.patch'],
       ['diff', '--output', 'out.patch'],
+      ['diff', '-o', 'out.patch'],
+      ['diff', '-oout.patch'],
       ['rev-parse', '--output=out.patch'],
       ['branch', '-D', 'main'],
       ['branch', '-d', 'main'],
@@ -355,6 +357,8 @@ describe('read-only multi-repository coordination', () => {
       ['branch', '--no-track', 'work', 'origin/main'],
       ['branch', '--create-reflog', 'work', 'HEAD'],
       ['branch', '--edit-description'],
+      ['branch', 'new-branch'],
+      ['branch', 'new-branch', 'HEAD'],
     ]) {
       let error: unknown
       try { assertReadOnlyGitCommand(args) } catch (caught: unknown) { error = caught }
@@ -363,6 +367,9 @@ describe('read-only multi-repository coordination', () => {
     // Listing forms and operand paths after `--` stay permitted.
     for (const args of [
       ['--literal-pathspecs', 'branch', '--list'],
+      ['branch', '--show-current'],
+      ['branch', '--list', 'feature/*'],
+      ['branch', '--contains', 'HEAD'],
       ['branch', '-a', '--contains', 'HEAD'],
       ['diff', '--no-index', '--', '--output=not-an-option'],
       ['ls-files', '--', '--output=not-an-option'],

@@ -30,10 +30,11 @@ function denyGitCommand(): never {
 
 /** Report whether an argument selects a file for Git to write instead of stdout.
  * @param argument - one Git argument.
- * @returns whether the argument is `--output` or carries an `--output=` value.
+ * @returns whether the argument is `--output`, `-o`, or carries an `=`/attached value.
  */
 function selectsGitOutputFile(argument: string): boolean {
   return argument === '--output' || argument.startsWith('--output=')
+    || argument === '-o' || (argument.startsWith('-o') && !argument.startsWith('--'))
 }
 
 /** Report whether a `git branch` argument deletes, moves, copies, or forces a ref.
@@ -45,6 +46,19 @@ function mutatesBranch(argument: string): boolean {
     return BRANCH_MUTATION_LONG_OPTIONS.some(option => argument === option || argument.startsWith(`${option}=`))
   }
   return /^-[^-]/.test(argument) && [...argument.slice(1)].some(flag => BRANCH_MUTATION_SHORT_FLAGS.has(flag))
+}
+
+/** Listing selectors that make a `git branch` positional operand a pattern or revision, not a new branch name. */
+const BRANCH_LISTING_SELECTORS = ['--list', '-l', '--contains', '--merged', '--no-merged', '--points-at']
+
+/** Report whether a `git branch` invocation can create or rename a ref through a positional operand.
+ * `git branch <name>` creates a branch; `git branch --list <pattern>` and `--contains <rev>` stay read-only.
+ * @param options - the invocation's options, excluding operands after `--`.
+ * @returns whether a positional operand could create a ref.
+ */
+function createsBranchThroughOperand(options: readonly string[]): boolean {
+  if (options.some(option => BRANCH_LISTING_SELECTORS.some(selector => option === selector || option.startsWith(`${selector}=`)))) return false
+  return options.some(argument => !argument.startsWith('-'))
 }
 
 /** Reject Git arguments whose first positional argument is not an approved read-only builtin,
@@ -61,6 +75,9 @@ export function assertReadOnlyGitCommand(args: readonly string[]): void {
   const separator = args.indexOf('--')
   const options = separator < 0 ? args : args.slice(0, separator)
   if (options.some(selectsGitOutputFile)) denyGitCommand()
-  if (verb === 'branch' && options.some(mutatesBranch)) denyGitCommand()
+  if (verb === 'branch') {
+    if (options.some(mutatesBranch)) denyGitCommand()
+    if (createsBranchThroughOperand(options.filter(argument => argument !== verb))) denyGitCommand()
+  }
   if (verb === undefined || !READ_ONLY_GIT_VERBS.has(verb)) denyGitCommand()
 }
