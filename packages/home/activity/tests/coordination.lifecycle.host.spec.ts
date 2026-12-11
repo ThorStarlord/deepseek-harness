@@ -709,6 +709,59 @@ it('observes and reconciles target state without activating, retrying, or confla
   expect(route.prompts).toEqual([])
 })
 
+it('binds one completed owner continuation to an interrupted admitted turn', async () => {
+  const { ctx, activity, fixtures } = await harness([coordinatorFixture, targetFixture])
+  await link(ctx, activity.id, [coordinatorFixture, targetFixture])
+  const proposal = await createProposal(ctx, activity.id, targetFixture)
+  const admittedPrompt = brandString<SessionRequestId>(requestId())
+  await recordAttempt(ctx, activity.id, proposal, admittedPrompt, 'accepted')
+  const target = fixtures.get(TARGET_SESSION)
+  if (target === undefined) throw new Error('Target fixture is missing.')
+  const request = {
+    activityId: activity.id,
+    responsibilityId: proposal.responsibilityId,
+    workspaceId: targetFixture.workspaceId,
+    sessionId: TARGET_SESSION,
+  }
+  target.events = [
+    turnStartEvent(59, 7),
+    userMessageEvent(60, 'Run the interrupted analysis.', admittedPrompt),
+    turnEndEvent(63, 7, { kind: 'interrupted' }),
+  ]
+  expect(await invoke(ctx, 'reconcileResponsibility', request)).toMatchObject({ reportState: 'no-completed-response' })
+
+  const continuationPrompt = brandString<SessionRequestId>(requestId())
+  target.events = [
+    ...target.events,
+    turnStartEvent(70, 8),
+    userMessageEvent(71, 'Continue and finish the analysis.', continuationPrompt),
+    assistantEvent(73, 'The completed analysis recommends the audit Skill.', 8),
+    turnEndEvent(74, 8, { kind: 'completed' }),
+  ]
+  // A completed continuation alone is not enough: it must declare readiness for this responsibility.
+  expect(await invoke(ctx, 'reconcileResponsibility', request)).toMatchObject({ reportState: 'no-completed-response' })
+
+  await ctx.homeActivityResponsibilities.recordTargetStatusReport({
+    activityId: activity.id,
+    responsibilityId: proposal.responsibilityId,
+    callerSessionId: TARGET_SESSION,
+    status: 'ready',
+    summary: 'The continuation completed the analysis.',
+    sourceEventSeq: 72,
+  })
+  const recovered = await invoke(ctx, 'reconcileResponsibility', request)
+  expect(recovered).toMatchObject({
+    reportState: 'reported',
+    report: {
+      kind: 'reported',
+      targetSessionId: TARGET_SESSION,
+      promptRequestId: admittedPrompt,
+      sourceEventSeqs: [71, 73, 74],
+      summary: 'The completed analysis recommends the audit Skill.',
+    },
+  })
+})
+
 it('retains the last known history when a post-observation history read is temporarily unavailable', async () => {
   const { ctx, activity } = await harness([coordinatorFixture, targetFixture])
   await link(ctx, activity.id, [coordinatorFixture, targetFixture])

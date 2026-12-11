@@ -484,9 +484,17 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           }
           const { events } = await handle.read(target.afterSeq + 1, MAX_REPORT_EVENTS, { signal: exec.signal })
           const report = objectiveReportDetail(events, target.requestId)
+          const reconciled = report === undefined
+            ? ctx.homeActivityResponsibilities.get(activity.id, target.responsibilityId as ActivityResponsibilityId)
+              ?.facts.findLast(fact => fact.kind === 'reported' && String(fact.promptRequestId) === target.requestId)
+            : undefined
           const baselineSummary = await summarizeTargetBaseline(ctx, ActivityId(receipt.activityId), target)
           const lines = [`## ${target.title} — Session ${sessionId} — responsibility ${target.responsibilityId}`, `Observed state at collection: ${describeState(observed)}.`]
-          if (report === undefined) {
+          if (report === undefined && reconciled?.kind === 'reported') {
+            reportedCount += 1
+            lines.push(`Owner-reconciled continuation report: ${reconciled.summary}`)
+            lines.push('Provenance: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
+          } else if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
             const lastEventTime = events.at(-1)?.time ?? 0
             const stalled = after.running && (after.queue?.length ?? 0) === 0
