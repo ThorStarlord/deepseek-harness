@@ -1,4 +1,4 @@
-import { afterAll, expect, it } from 'vitest'
+import { afterAll, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
@@ -9,14 +9,15 @@ import type { Agent, AgentStatus } from '@deepseek-ai/dsh-agent'
 import { createInboxStub, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
+import { ToolCallId, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolExecutionToken, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import HomeActivityService from '@deepseek-ai/dsh-home-activity'
 import HomeActivityAssociationService from '@deepseek-ai/dsh-home-activity/associations'
-import HomeActivityResponsibilityService from '@deepseek-ai/dsh-home-activity/responsibilities'
+import HomeActivityResponsibilityService, { activityResponsibilityRequestId } from '@deepseek-ai/dsh-home-activity/responsibilities'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
+import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
 
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
@@ -334,6 +335,50 @@ async function withTrustedAutonomy<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Seed one responsibility targeting the consumer Session, with optional settlement and prompt evidence. */
+async function seedTargetResponsibility(
+  test: Harness,
+  options: { settlement?: 'accepted' | 'uncertain'; prompt?: boolean } = {},
+): Promise<{ readonly responsibilityId: string; readonly promptRequestId: string }> {
+  const proposal = await test.ctx.homeActivityResponsibilities.createProposal({
+    activityId: test.activity.id,
+    requestId: activityResponsibilityRequestId(randomUUID()),
+    coordinatingSessionId: test.coordinator.session.id,
+    target: { workspaceId: WorkspaceId(test.consumerWorkspace.id), sessionId: test.consumer.session.id },
+    task: 'A bounded delivered assignment',
+    inScope: ['Read the named project'],
+    outOfScope: [],
+    expectedOutcome: 'A bounded report',
+    prerequisites: [],
+    conflictingWork: [],
+  })
+  await test.ctx.homeActivityResponsibilities.confirm({
+    activityId: test.activity.id,
+    responsibilityId: proposal.responsibilityId,
+    requestId: activityResponsibilityRequestId(randomUUID()),
+    proposalFactId: proposal.id,
+    proposal: proposal.proposal,
+    principal: { kind: 'owner' },
+  })
+  const promptRequestId = randomUUID()
+  const dispatch = {
+    activityId: test.activity.id,
+    responsibilityId: proposal.responsibilityId,
+    promptRequestId: activityResponsibilityRequestId(promptRequestId),
+  }
+  await test.ctx.homeActivityResponsibilities.beginDispatch(dispatch)
+  if (options.settlement !== undefined) {
+    await test.ctx.homeActivityResponsibilities.settleDispatch({ ...dispatch, outcome: options.settlement })
+  }
+  if (options.prompt === true) {
+    test.consumer.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'The assignment was delivered.' }],
+      source: { kind: 'user', rpcId: promptRequestId },
+    }), { surfaceOp: 'append' })
+  }
+  return { responsibilityId: proposal.responsibilityId, promptRequestId }
+}
+
 async function invoke(test: Harness, name: string, args: unknown, agent: Agent = test.coordinator): Promise<string> {
   const definition = test.registeredTools.get(name)
   if (definition === undefined) throw new Error(`${name} was not registered`)
@@ -509,6 +554,11 @@ it('refuses new coordination from an actively delegated target until its report 
   const first = receiptOf(firstResult)
   const sent = first.targets[0]
   if (sent === undefined) throw new Error('The dispatch did not confirm a target')
+  // The target's own Session history contains the exact assignment prompt.
+  test.consumer.session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text: 'The assignment was delivered.' }],
+    source: { kind: 'user', rpcId: sent.requestId },
+  }), { surfaceOp: 'append' })
   const call = test.coordinator.session.append('tool/call', {
     turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(firstArgs),
   })
@@ -574,6 +624,59 @@ it('does not lock a target Session out of coordination after an unresolved dispa
   }, test.consumer))
   expect(later).toContain('Objective authorization')
   expect(test.prompts).toHaveLength(1)
+})
+
+it('refuses coordination when the exact prompt arrived even without a durable settlement', async () => {
+  const test = await harness()
+  const seeded = await seedTargetResponsibility(test, { prompt: true })
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, {
+    activityName: 'Delivered target escalation',
+    objective: 'Attempt coordination while the exact prompt is present.',
+    targets: [target(test.apiWorkspace, 'Survey the api module')],
+  }, test.consumer)).catch((caught: unknown) => caught)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('exact assignment prompt is present')
+  expect((refusal as Error).message).toContain(seeded.responsibilityId)
+  expect(test.prompts).toHaveLength(0)
+  expect(test.ctx.homeActivities.list()).toHaveLength(1)
+})
+
+it('allows coordination when an accepted settlement has no delivered prompt', async () => {
+  const test = await harness()
+  const seeded = await seedTargetResponsibility(test, { settlement: 'accepted' })
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, {
+    activityName: 'Acknowledged-only recovery',
+    objective: 'Coordinate after an acknowledged but unexecuted admission.',
+    targets: [target(test.apiWorkspace, 'Survey the api module')],
+  }, test.consumer))
+  expect(result).toContain('Objective authorization')
+  expect(test.prompts).toHaveLength(1)
+  expect(test.ctx.homeActivities.list().map(activity => activity.name)).toContain('Acknowledged-only recovery')
+  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)
+    .find(history => history.id === seeded.responsibilityId)?.facts.find(fact => fact.kind === 'dispatch-settled'))
+    .toMatchObject({ outcome: 'accepted' })
+})
+
+it('refuses coordination when the Session history cannot establish the delegation state', async () => {
+  const test = await harness()
+  await seedTargetResponsibility(test, { settlement: 'accepted' })
+  const original = test.consumer.session.snapshotEvents
+  const spy = vi.spyOn(test.consumer.session, 'snapshotEvents').mockImplementation(() => {
+    throw new Error('Session history unavailable')
+  })
+  try {
+    const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, {
+      activityName: 'Unresolved delegation state',
+      objective: 'Attempt coordination without a readable Session history.',
+      targets: [target(test.apiWorkspace, 'Survey the api module')],
+    }, test.consumer)).catch((caught: unknown) => caught)
+    expect(refusal).toBeInstanceOf(Error)
+    expect((refusal as Error).message).toContain('could not be established')
+    expect(test.prompts).toHaveLength(0)
+  } finally {
+    spy.mockRestore()
+    expect(test.consumer.session.snapshotEvents).toBe(original)
+  }
 })
 
 it('creates the missing Activity and one root Session per empty target Workspace under one approval', async () => {

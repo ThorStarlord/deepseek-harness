@@ -449,22 +449,31 @@ export class HomeActivityResponsibilityService extends Service {
     }))
   }
 
-  /** The newest responsibility whose prompt this Session actually admitted and has not reported.
-   * An unresolved attempt or a rejected admission is not established delegation: the product cannot
-   * attribute work to a target it never confirmed, so those states do not make the Session a
-   * delegated target for coordinator eligibility. A recorded report resolves the admitted state.
+  /** Every responsibility attempt targeted at this Session that has no final report.
+   * The caller establishes actual delegation from the target Session's own prompt history:
+   * a settlement alone cannot distinguish an acknowledged-but-unexecuted prompt from one
+   * whose assignment arrived and is still active.
    * @param targetSessionId - Session identity considering new coordination.
-   * @returns The blocking history, or undefined when no admitted responsibility remains unreported.
+   * @returns Each unreported attempt with the exact prompt request identity, newest proposal first.
    */
-  admittedTargetResponsibility(targetSessionId: SessionId): ActivityResponsibilityHistory | undefined {
-    const matches = this.ctx.homeActivities.list()
-      .flatMap(activity => this.list(activity.id))
-      .filter((history) => {
-        if (history.proposal.proposal.target.sessionId !== targetSessionId) return false
-        const state = dispatchState(history)
-        return state !== undefined && state.settled?.outcome === 'accepted' && !state.reported
-      })
-    return matches.sort((left, right) => right.proposal.recordedAt.localeCompare(left.proposal.recordedAt))[0]
+  unreportedTargetAttempts(targetSessionId: SessionId): readonly {
+    readonly history: ActivityResponsibilityHistory
+    readonly promptRequestId: ActivityResponsibilityRequestId
+  }[] {
+    const rows: { history: ActivityResponsibilityHistory; promptRequestId: ActivityResponsibilityRequestId }[] = []
+    for (const activity of this.ctx.homeActivities.list()) {
+      for (const history of this.list(activity.id)) {
+        if (history.proposal.proposal.target.sessionId !== targetSessionId) continue
+        const attempt = history.facts.find((fact): fact is ActivityResponsibilityDispatchAttemptedFact =>
+          fact.kind === 'dispatch-attempted')
+        if (attempt === undefined) continue
+        const reported = history.facts.some(fact =>
+          fact.kind === 'reported' && fact.promptRequestId === attempt.promptRequestId)
+        if (reported) continue
+        rows.push({ history, promptRequestId: attempt.promptRequestId })
+      }
+    }
+    return rows.sort((left, right) => right.history.proposal.recordedAt.localeCompare(left.history.proposal.recordedAt))
   }
 
   /** Read immutable status reports without contacting or resuming the target Session.

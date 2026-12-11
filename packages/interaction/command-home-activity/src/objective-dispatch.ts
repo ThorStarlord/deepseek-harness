@@ -1142,21 +1142,37 @@ function requireLiveRoot(ctx: Context, agent: Agent | undefined): Agent {
 }
 
 /**
- * Refuse new coordination from a Session that has admitted delegated work without reporting it.
- * Only a settled, accepted prompt is established delegation: an unresolved attempt or a rejected
- * admission never handed this Session work, so it must not permanently restrict the Session's role.
- * A recorded report resolves the admitted state; a later responsibility then needs its own approval.
+ * Refuse new coordination from a Session whose own event history establishes active delegation.
+ * A durable settlement alone is not the delegation state: an accepted settlement can exist without
+ * a persisted prompt, and a missing settlement can accompany a delivered prompt. The exact prompt
+ * request identity in this Session's history distinguishes confirmed active delegation, confirmed
+ * absence, and an unresolved state that needs owner reconciliation.
  * @param ctx - application context carrying the durable responsibility ledger.
  * @param agent - live root Session attempting to become a coordinator.
- * @throws when an admitted responsibility targets this Session and has no recorded report.
+ * @throws when an unreported responsibility's exact prompt is present or cannot be classified.
  */
 function denyActiveDelegatedTarget(ctx: Context, agent: Agent): void {
-  const blocking = ctx.homeActivityResponsibilities.admittedTargetResponsibility(agent.session.id)
-  if (blocking !== undefined) {
-    const activity = ctx.homeActivities.get(blocking.activityId)
-    const label = activity === undefined ? '' : ` ("${activity.name}")`
-    throw new Error(`This Session is an actively delegated target for Activity ${String(blocking.activityId)}${label}, responsibility ${String(blocking.id)}: the prompt was admitted and no report is recorded. Complete and report that responsibility before initiating new coordination.`)
+  const attempts = ctx.homeActivityResponsibilities.unreportedTargetAttempts(agent.session.id)
+  if (attempts.length === 0) return
+  let promptIds: Set<string>
+  try {
+    promptIds = new Set(agent.session.snapshotEvents().flatMap(event =>
+      event.type === 'user/message'
+        && event.data.source.kind === 'user'
+        && 'rpcId' in event.data.source
+        && typeof event.data.source.rpcId === 'string'
+        ? [event.data.source.rpcId]
+        : []))
+  } catch (_error: unknown) {
+    const first = attempts[0]
+    if (first === undefined) return
+    throw new Error(`The actual delegation state of this Session could not be established from its Session event history for Activity ${String(first.history.activityId)}, responsibility ${String(first.history.id)}. Reconcile that responsibility in Coordinate Activity before initiating new coordination.`)
   }
+  const active = attempts.find(attempt => promptIds.has(String(attempt.promptRequestId)))
+  if (active === undefined) return
+  const activity = ctx.homeActivities.get(active.history.activityId)
+  const label = activity === undefined ? '' : ` ("${activity.name}")`
+  throw new Error(`This Session is an actively delegated target for Activity ${String(active.history.activityId)}${label}, responsibility ${String(active.history.id)}: the exact assignment prompt is present and no report is recorded. Complete and report that responsibility before initiating new coordination.`)
 }
 
 /** Find the single saved Activity with this exact name, or none when the plan may create it. */

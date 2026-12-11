@@ -390,13 +390,15 @@ it('rejects invalid, undispatched, and denied status reports while retaining unr
 
   const denied = await dispatchedStatusFixture(ctx, activity.id, 802, 'not-admitted')
   expect(ctx.homeActivityResponsibilities.hasReportableTargetSession(SessionId('target-session'))).toBe(false)
-  expect(ctx.homeActivityResponsibilities.admittedTargetResponsibility(SessionId('target-session'))).toBeUndefined()
+  expect(ctx.homeActivityResponsibilities.unreportedTargetAttempts(SessionId('target-session'))
+    .some(row => row.history.id === denied.responsibilityId)).toBe(true)
   await expect(ctx.homeActivityResponsibilities.recordTargetStatusReport(denied.request))
     .rejects.toMatchObject({ code: 'status-report-unavailable' })
 
   const unresolved = await dispatchedStatusFixture(ctx, activity.id, 803)
   expect(ctx.homeActivityResponsibilities.hasReportableTargetSession(SessionId('target-session'))).toBe(true)
-  expect(ctx.homeActivityResponsibilities.admittedTargetResponsibility(SessionId('target-session'))).toBeUndefined()
+  expect(ctx.homeActivityResponsibilities.unreportedTargetAttempts(SessionId('target-session'))
+    .some(row => row.history.id === unresolved.responsibilityId)).toBe(true)
   await expect(ctx.homeActivityResponsibilities.recordTargetStatusReport(unresolved.request)).resolves.toMatchObject({
     promptRequestId: unresolved.promptRequestId,
     sourceEventSeq: unresolved.request.sourceEventSeq,
@@ -404,7 +406,8 @@ it('rejects invalid, undispatched, and denied status reports while retaining unr
 
   const admitted = await dispatchedStatusFixture(ctx, activity.id, 804, 'accepted')
   expect(ctx.homeActivityResponsibilities.hasReportableTargetSession(SessionId('target-session'))).toBe(true)
-  expect(ctx.homeActivityResponsibilities.admittedTargetResponsibility(SessionId('target-session'))?.id).toBe(admitted.responsibilityId)
+  expect(ctx.homeActivityResponsibilities.unreportedTargetAttempts(SessionId('target-session'))
+    .some(row => row.history.id === admitted.responsibilityId)).toBe(true)
   await ctx.homeActivityResponsibilities.recordReport({
     activityId: activity.id,
     responsibilityId: admitted.responsibilityId,
@@ -414,7 +417,8 @@ it('rejects invalid, undispatched, and denied status reports while retaining unr
     summary: 'The admitted responsibility completed and reported.',
     reportedAt: '2026-11-25T12:00:00.000Z',
   })
-  expect(ctx.homeActivityResponsibilities.admittedTargetResponsibility(SessionId('target-session'))).toBeUndefined()
+  expect(ctx.homeActivityResponsibilities.unreportedTargetAttempts(SessionId('target-session'))
+    .some(row => row.history.id === admitted.responsibilityId)).toBe(false)
 })
 
 it('fails closed when target status storage, generated records, or history reads fail', async () => {
