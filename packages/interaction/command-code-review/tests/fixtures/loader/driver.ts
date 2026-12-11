@@ -23,7 +23,7 @@ if (configPath === undefined) throw new Error('code-review Loader driver require
 
 const eccPatch = process.env.DSH_TEST_ECC_PATCH
 const eccEnabled = Boolean(eccPatch)
-const eccSkillNames = ['ecc-packet-review', 'ecc-regression-first', 'ecc-security-review', 'ecc-verification']
+const eccSkillNames = ['ecc-packet-review', 'ecc-regression-first', 'ecc-security-review', 'ecc-verification', 'ecc-change-impact']
 const cwd = process.cwd()
 const repositoryRoot = join(cwd, 'repository')
 const forbiddenToolNames = ['bash', 'pwsh', 'write', 'edit', 'apply_patch', 'subagent', 'coordinate_repositories', 'set_sandbox_mode', 'request_sandbox_escalation'] as const
