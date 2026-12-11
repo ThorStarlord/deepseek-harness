@@ -441,18 +441,30 @@ export class HomeActivityResponsibilityService extends Service {
    */
   hasReportableTargetSession(targetSessionId: SessionId): boolean {
     return this.ctx.homeActivities.list().some(activity => this.list(activity.id).some((history) => {
-      const attempt = history.facts.find(fact => fact.kind === 'dispatch-attempted')
-      const settlement = attempt === undefined ? undefined : history.facts.find(
-        (fact): fact is ActivityResponsibilityDispatchSettledFact =>
-          fact.kind === 'dispatch-settled' && fact.promptRequestId === attempt.promptRequestId,
-      )
-      const finalReport = attempt === undefined ? undefined : history.facts.find(fact =>
-        fact.kind === 'reported' && fact.promptRequestId === attempt.promptRequestId)
-      return history.proposal.proposal.target.sessionId === targetSessionId
-        && attempt !== undefined
-        && (settlement === undefined || settlement.outcome !== 'not-admitted')
-        && finalReport === undefined
+      if (history.proposal.proposal.target.sessionId !== targetSessionId) return false
+      const state = dispatchState(history)
+      return state !== undefined
+        && (state.settled === undefined || state.settled.outcome !== 'not-admitted')
+        && !state.reported
     }))
+  }
+
+  /** The newest responsibility whose prompt this Session actually admitted and has not reported.
+   * An unresolved attempt or a rejected admission is not established delegation: the product cannot
+   * attribute work to a target it never confirmed, so those states do not make the Session a
+   * delegated target for coordinator eligibility. A recorded report resolves the admitted state.
+   * @param targetSessionId - Session identity considering new coordination.
+   * @returns The blocking history, or undefined when no admitted responsibility remains unreported.
+   */
+  admittedTargetResponsibility(targetSessionId: SessionId): ActivityResponsibilityHistory | undefined {
+    const matches = this.ctx.homeActivities.list()
+      .flatMap(activity => this.list(activity.id))
+      .filter((history) => {
+        if (history.proposal.proposal.target.sessionId !== targetSessionId) return false
+        const state = dispatchState(history)
+        return state !== undefined && state.settled?.outcome === 'accepted' && !state.reported
+      })
+    return matches.sort((left, right) => right.proposal.recordedAt.localeCompare(left.proposal.recordedAt))[0]
   }
 
   /** Read immutable status reports without contacting or resuming the target Session.
@@ -850,6 +862,24 @@ function payloadOf(fact: IdempotentFact): Record<string, unknown> {
     /* v8 ignore next -- findDuplicate calls payloadOf only after matching a member of the closed, schema-validated kind union. */
     default: return assertNever(fact)
   }
+}
+
+/** One history's matching dispatch settlement and final report for the same prompt. */
+interface DispatchState {
+  readonly settled: ActivityResponsibilityDispatchSettledFact | undefined
+  readonly reported: boolean
+}
+
+/** Resolve the facts that describe one dispatch attempt without mixing a later replacement attempt. */
+function dispatchState(history: ActivityResponsibilityHistory): DispatchState | undefined {
+  const attempt = history.facts.find((fact): fact is ActivityResponsibilityDispatchAttemptedFact =>
+    fact.kind === 'dispatch-attempted')
+  if (attempt === undefined) return undefined
+  const settled = history.facts.find((fact): fact is ActivityResponsibilityDispatchSettledFact =>
+    fact.kind === 'dispatch-settled' && fact.promptRequestId === attempt.promptRequestId)
+  const reported = history.facts.some(fact =>
+    fact.kind === 'reported' && fact.promptRequestId === attempt.promptRequestId)
+  return { settled, reported }
 }
 
 function toHistory(values: readonly ActivityResponsibilityFact[]): ActivityResponsibilityHistory {

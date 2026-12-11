@@ -522,8 +522,12 @@ it('refuses new coordination from an actively delegated target until its report 
     objective: 'Start another objective from the delegated target.',
     targets: [target(test.apiWorkspace, 'Survey the api module')],
   }
-  await expect(withTrustedAutonomy(() => invoke(test, PURSUE, escalation, test.consumer)))
-    .rejects.toThrow('actively delegated target')
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, escalation, test.consumer))
+    .catch((caught: unknown) => caught)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('actively delegated target')
+  expect((refusal as Error).message).toContain(String(test.activity.id))
+  expect((refusal as Error).message).toContain(sent.responsibilityId)
   expect(test.prompts).toHaveLength(1)
   expect(test.ctx.homeActivities.list().map(activity => activity.name)).not.toContain('Target escalation')
 
@@ -547,6 +551,29 @@ it('refuses new coordination from an actively delegated target until its report 
   }, test.consumer))
   expect(later).toContain('Objective authorization')
   expect(test.prompts).toHaveLength(2)
+})
+
+it('does not lock a target Session out of coordination after an unresolved dispatch', async () => {
+  const test = await harness()
+  test.unreachable.add(test.consumer.session.id)
+  const unresolved = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Survey the consumer module', [
+    target(test.consumerWorkspace, 'Survey the consumer module'),
+  ])))
+  expect(unresolved).toContain('uncertain')
+  expect(test.prompts).toEqual([])
+  const history = test.ctx.homeActivityResponsibilities.list(test.activity.id)[0]
+  expect(history?.facts.find(fact => fact.kind === 'dispatch-settled')).toMatchObject({ outcome: 'uncertain' })
+
+  // No prompt was admitted, so no delegation was established. The unresolved attempt remains visible
+  // and non-repeatable, but it is not authority over this Session.
+  test.unreachable.clear()
+  const later = await withTrustedAutonomy(() => invoke(test, PURSUE, {
+    activityName: 'Unresolved target may coordinate',
+    objective: 'Coordinate after an unresolved dispatch.',
+    targets: [target(test.apiWorkspace, 'Survey the api module')],
+  }, test.consumer))
+  expect(later).toContain('Objective authorization')
+  expect(test.prompts).toHaveLength(1)
 })
 
 it('creates the missing Activity and one root Session per empty target Workspace under one approval', async () => {
@@ -692,13 +719,17 @@ it('dispatches an explicitly authorized implementation with paths and verificati
   expect(test.approvalReasons[0]).toContain('Change authority: implementation')
   expect(test.approvalReasons[0]).toContain('Authorized paths: CONTRIBUTING.md | tests/test_repo_contract.py')
   expect(test.approvalReasons[0]).toContain('Verification: python -m pytest tests/test_repo_contract.py -q')
+  const receipt = receiptOf(result)
   expect(test.prompts).toHaveLength(2)
-  for (const prompt of test.prompts) {
+  for (const [index, prompt] of test.prompts.entries()) {
+    const dispatched = receipt.targets[index]
     expect(prompt.text).toContain('Change authority: implementation')
     expect(prompt.text).toContain('You may modify repository files only within those paths')
     expect(prompt.text).not.toContain('strictly read-only')
+    expect(prompt.text).toContain(`Activity ID: ${String(test.activity.id)}`)
+    expect(prompt.text).toContain(`Responsibility ID: ${String(dispatched?.responsibilityId)}`)
+    expect(prompt.text).toContain('report_activity_responsibility_status')
   }
-  const receipt = receiptOf(result)
   expect(receipt.targets).toHaveLength(2)
   expect(receipt.targets.every(target => target.changeKind === 'implementation')).toBe(true)
   expect(receipt.targets[0]?.allowedPaths).toEqual(['CONTRIBUTING.md', 'tests/test_repo_contract.py'])

@@ -800,7 +800,7 @@ async function deliver(
       requestId: requestId as SessionRequestId,
       sessionId: SessionId(target.sessionId),
       mode: 'queue',
-      content: [promptPart(renderTask(activity, target))],
+      content: [promptPart(renderTask(activity, target, responsibilityId))],
     }, signal)
     admitted = result.accepted === true
   } catch (_error: unknown) {
@@ -1142,17 +1142,20 @@ function requireLiveRoot(ctx: Context, agent: Agent | undefined): Agent {
 }
 
 /**
- * Refuse new coordination from a Session that is an actively delegated target.
- * One dispatch grants exactly one bounded responsibility; it is not authority to start
- * another objective. A target reports within its grant first, and only then can it act
- * as a coordinator for later work the owner explicitly requests.
+ * Refuse new coordination from a Session that has admitted delegated work without reporting it.
+ * Only a settled, accepted prompt is established delegation: an unresolved attempt or a rejected
+ * admission never handed this Session work, so it must not permanently restrict the Session's role.
+ * A recorded report resolves the admitted state; a later responsibility then needs its own approval.
  * @param ctx - application context carrying the durable responsibility ledger.
  * @param agent - live root Session attempting to become a coordinator.
  * @throws when an admitted responsibility targets this Session and has no recorded report.
  */
 function denyActiveDelegatedTarget(ctx: Context, agent: Agent): void {
-  if (ctx.homeActivityResponsibilities.hasReportableTargetSession(agent.session.id)) {
-    throw new Error('This Session is an actively delegated target: an admitted responsibility has no recorded report yet. Complete and report that responsibility instead of initiating new coordination.')
+  const blocking = ctx.homeActivityResponsibilities.admittedTargetResponsibility(agent.session.id)
+  if (blocking !== undefined) {
+    const activity = ctx.homeActivities.get(blocking.activityId)
+    const label = activity === undefined ? '' : ` ("${activity.name}")`
+    throw new Error(`This Session is an actively delegated target for Activity ${String(blocking.activityId)}${label}, responsibility ${String(blocking.id)}: the prompt was admitted and no report is recorded. Complete and report that responsibility before initiating new coordination.`)
   }
 }
 
@@ -1440,7 +1443,7 @@ function notAuthorized(review: string, outcome: string, policy: ApprovalPolicy, 
   ].join('\n')
 }
 
-function renderTask(activity: Activity, target: Target): string {
+function renderTask(activity: Activity, target: Target, responsibilityId: ActivityResponsibilityId): string {
   const authority = target.changeKind === 'implementation'
     ? [
       'Change authority: implementation.',
@@ -1461,6 +1464,8 @@ function renderTask(activity: Activity, target: Target): string {
       ]
   return [
     `Superagent objective from the owner — ${activity.name}`,
+    `Activity ID: ${String(activity.id)}`,
+    `Responsibility ID: ${String(responsibilityId)}`,
     `Objective: ${target.task}`,
     `Expected outcome: ${target.expectedOutcome}`,
     `In scope: ${target.inScope.join(' | ')}`,
@@ -1468,6 +1473,7 @@ function renderTask(activity: Activity, target: Target): string {
     ...(target.prerequisites.length === 0 ? [] : [`Prerequisites: ${target.prerequisites.join(' | ')}`]),
     ...(target.conflictingWork.length === 0 ? [] : [`Known conflicting work: ${target.conflictingWork.join(' | ')}`]),
     ...authority,
+    'For meaningful progress or blockers, call report_activity_responsibility_status with the Activity ID and Responsibility ID above. That report is only your self-report; it does not mark the work verified, accepted, or complete.',
     'Work under this Session\'s own runtime, permissions, and repository context; this authorization does not grant new permissions.',
   ].join('\n')
 }
