@@ -497,6 +497,16 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
               : after.running || (after.queue?.length ?? 0) > 0 || after.pendingInput.length > 0
                 ? 'Target is still running; no completed result yet. A progress notice will arrive when it settles; otherwise call collect again. Do not inspect or replace its work without evidence.'
                 : `No attributable completed result (${value?.reason ?? 'status-only'}); inspect the exact target before deciding whether more work is needed.`)
+            const turnsStarted = events.filter(event => event.type === 'turn/start').length
+            const turnsEnded = events.filter(event => event.type === 'turn/end').length
+            const lastEnd = events.findLast(event => event.type === 'turn/end')
+            const lastEndReason = lastEnd?.type === 'turn/end' ? lastEnd.data.reason.kind : undefined
+            const turnState = turnsStarted > turnsEnded
+              ? 'the newest turn has no turn/end event, so it did not finish (interrupted or still running)'
+              : lastEndReason !== undefined && lastEndReason !== 'completed'
+                ? `the newest turn ended with reason "${lastEndReason}", so it did not complete`
+                : 'every observed turn ended, so the missing report is not an interruption'
+            lines.push(`Target turn state from ${turnsStarted} observed turn(s): ${turnState}.`)
           } else {
             const reportWarning = await recordReport(ctx, activity.id, target, report)
             reportedCount += 1

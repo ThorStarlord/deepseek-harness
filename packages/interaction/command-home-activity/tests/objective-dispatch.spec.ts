@@ -978,6 +978,37 @@ it('collects one attributed report, records it once, and rejects ids outside the
     .rejects.toThrow('no objective receipt')
 })
 
+it('reports an unfinished or non-completed target turn when no report is attributable', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const args = pursueArgs(test, 'Survey interrupted', [target(test.consumerWorkspace, 'Survey the consumer module')])
+  const result = await invoke(test, PURSUE, args)
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(args),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('tool/call', 2, { turn: 1, step: 1, callId: ToolCallId(`read-${randomUUID()}`), name: 'read', arguments: '{}' }),
+  ])
+  const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collected).toContain('No attributable completed result')
+  expect(collected).toContain('has no turn/end event')
+
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('turn/end', 2, { turn: 1, reason: { kind: 'interrupted' } }),
+  ])
+  const closed = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(closed).toContain('ended with reason "interrupted"')
+})
+
 it('uses an approved previously unlinked fallback when the selected Session becomes busy', async () => {
   const test = await harness({ approval: 'allowed-once' })
   const alternative = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
