@@ -221,6 +221,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     async execute(args, exec) {
       const agent = requireLiveRoot(ctx, exec.agent)
       exec.signal.throwIfAborted()
+      denyActiveDelegatedTarget(ctx, agent)
       const activityName = singleLine(args.activityName, 'Activity name', 120)
       const objective = singleLine(args.objective, 'Objective', 2_000)
       const changeKind = objectiveChangeKind(args.changeKind)
@@ -262,6 +263,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       // Trusted mode is still an owner deployment choice; it does not excuse ambiguity.
       requireLiveRoot(ctx, agent)
       exec.signal.throwIfAborted()
+      denyActiveDelegatedTarget(ctx, agent)
       const currentActivity = findActivity(ctx, activityName)
       const currentCoordinator = requireCoordinatorWorkspace(ctx, agent)
       const currentTargets = await attachAll(ctx, drafts, agent.session.id)
@@ -1137,6 +1139,21 @@ function requireLiveRoot(ctx: Context, agent: Agent | undefined): Agent {
     throw new Error('An objective requires the live root coordinator Session.')
   }
   return agent
+}
+
+/**
+ * Refuse new coordination from a Session that is an actively delegated target.
+ * One dispatch grants exactly one bounded responsibility; it is not authority to start
+ * another objective. A target reports within its grant first, and only then can it act
+ * as a coordinator for later work the owner explicitly requests.
+ * @param ctx - application context carrying the durable responsibility ledger.
+ * @param agent - live root Session attempting to become a coordinator.
+ * @throws when an admitted responsibility targets this Session and has no recorded report.
+ */
+function denyActiveDelegatedTarget(ctx: Context, agent: Agent): void {
+  if (ctx.homeActivityResponsibilities.hasReportableTargetSession(agent.session.id)) {
+    throw new Error('This Session is an actively delegated target: an admitted responsibility has no recorded report yet. Complete and report that responsibility instead of initiating new coordination.')
+  }
 }
 
 /** Find the single saved Activity with this exact name, or none when the plan may create it. */

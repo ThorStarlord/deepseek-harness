@@ -500,6 +500,55 @@ it('dispatches two exact responsibilities under trusted autonomy and links both 
     .toEqual(new Set(test.prompts.map(prompt => prompt.requestId)))
 })
 
+it('refuses new coordination from an actively delegated target until its report is recorded', async () => {
+  const test = await harness()
+  const firstArgs = pursueArgs(test, 'Survey the consumer module', [
+    target(test.consumerWorkspace, 'Survey the consumer module'),
+  ])
+  const firstResult = await withTrustedAutonomy(() => invoke(test, PURSUE, firstArgs))
+  const first = receiptOf(firstResult)
+  const sent = first.targets[0]
+  if (sent === undefined) throw new Error('The dispatch did not confirm a target')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(firstArgs),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: firstResult }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+
+  // The consumer Session is now an admitted target with no recorded report.
+  const escalation = {
+    activityName: 'Target escalation',
+    objective: 'Start another objective from the delegated target.',
+    targets: [target(test.apiWorkspace, 'Survey the api module')],
+  }
+  await expect(withTrustedAutonomy(() => invoke(test, PURSUE, escalation, test.consumer)))
+    .rejects.toThrow('actively delegated target')
+  expect(test.prompts).toHaveLength(1)
+  expect(test.ctx.homeActivities.list().map(activity => activity.name)).not.toContain('Target escalation')
+
+  // A recorded attributed report ends the active delegation; later coordination is eligible again.
+  test.stateOf(test.consumer.session.id).cursor = 3
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('assistant/message', 2, {
+      turn: 1,
+      message: { source: { kind: 'model' }, content: [{ type: 'text', text: 'Consumer survey complete.' }] },
+    }),
+    event('turn/end', 3, { turn: 1, reason: { kind: 'completed' } }),
+  ])
+  await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+
+  const later = await withTrustedAutonomy(() => invoke(test, PURSUE, {
+    activityName: 'Later owner objective',
+    objective: 'Coordinate later work after the recorded report.',
+    targets: [target(test.apiWorkspace, 'Survey the api module later')],
+  }, test.consumer))
+  expect(later).toContain('Objective authorization')
+  expect(test.prompts).toHaveLength(2)
+})
+
 it('creates the missing Activity and one root Session per empty target Workspace under one approval', async () => {
   const test = await harness({ approval: 'allowed-once' })
   test.consumerWorkspace.sessionIds.length = 0
