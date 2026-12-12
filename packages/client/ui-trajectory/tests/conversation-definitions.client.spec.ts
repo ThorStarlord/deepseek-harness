@@ -12,6 +12,7 @@ import { inspectSystemPrompt } from '../../ui-conversation/src/client/contract/s
 import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm/assistant-stream'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { registerTrajectoryAssistantDefinition } from '../src/client/trajectory-assistant-definition.ts'
+import { registerTrajectoryApprovalDefinition } from '../src/client/trajectory-approval-definition.ts'
 import { registerTrajectoryCompactionDefinitions } from '../src/client/trajectory-compaction-definition.ts'
 import type { TrajectorySnapshot } from '../src/client/trajectory-contract.ts'
 import { registerTrajectoryMessageDefinitions } from '../src/client/trajectory-message-definitions.ts'
@@ -37,6 +38,7 @@ const registrationContext = {
 } as unknown as Context
 
 registerTrajectoryMessageDefinitions(registrationContext)
+registerTrajectoryApprovalDefinition(registrationContext)
 registerTrajectoryRequestHeaderDefinition(registrationContext)
 registerTrajectoryAssistantDefinition(registrationContext)
 registerTrajectoryToolDefinition(registrationContext)
@@ -1215,4 +1217,78 @@ describe('Trajectory conversation Definitions', () => {
       { kind: 'steering', seq: 16 },
     ])
   })
+})
+
+it('renders approval provenance without claiming a person decided', () => {
+  const current = snapshot(assembler([
+    at(1, 'turn/start', { turn: 1 }),
+    at(2, 'approval/asked', {
+      id: 'approval-1', toolName: 'coordinate_repositories', callId: 'call-1', reason: 'read two repositories',
+    }),
+    at(3, 'approval/decided', { id: 'approval-1', outcome: 'allowed-once', authorization: 'delegated-autonomy' }),
+    at(4, 'approval/asked', { id: 'approval-2', toolName: 'pursue_activity_objective' }),
+    at(5, 'approval/decided', { id: 'approval-2', outcome: 'rejected', authorization: 'policy-never' }),
+    at(6, 'approval/asked', { id: 'approval-3', toolName: 'read' }),
+    at(7, 'approval/decided', { id: 'approval-3', outcome: 'rejected' }),
+  ]))
+
+  expect(current.approvals).toMatchObject([
+    {
+      id: 'approval-1', toolName: 'coordinate_repositories', callId: 'call-1',
+      outcome: 'allowed-once', authorization: 'delegated-autonomy', questionLoaded: true,
+    },
+    { id: 'approval-2', outcome: 'rejected', authorization: 'policy-never' },
+    { id: 'approval-3', outcome: 'rejected', questionLoaded: true },
+  ])
+  const turns = deriveTrajectoryLayout({ ...current, nodes: current.eventNodes }, t)
+  const cells = turns.flatMap(value => value.groups.flatMap(group => group.cells))
+    .filter(cell => cell.kind === 'approval')
+  expect(cells.map(cell => cell.text)).toEqual([
+    expect.stringContaining('Delegated standing grant'),
+    expect.stringContaining('Policy rejection (never)'),
+    expect.stringContaining('Not recorded: answerer, withdrawal, no answerer, or a legacy policy denial'),
+  ])
+  expect(cells[2]?.text).toContain('Not recorded')
+  expect(cells[2]?.text).not.toContain('Delegated standing grant')
+  expect(cells[2]?.text).not.toContain('Policy rejection')
+})
+
+it('marks an approval decided outside the loaded window instead of inventing its question', () => {
+  const current = snapshot(assembler([
+    at(1, 'turn/start', { turn: 1 }),
+    at(2, 'approval/decided', { id: 'approval-4', outcome: 'cancelled' }),
+  ]))
+  expect(current.approvals).toMatchObject([{ id: 'approval-4', outcome: 'cancelled', questionLoaded: false }])
+  const turns = deriveTrajectoryLayout({ ...current, nodes: current.eventNodes }, t)
+  const text = turns.flatMap(value => value.groups.flatMap(group => group.cells))
+    .find(cell => cell.kind === 'approval')?.text
+  expect(text).toContain('question outside loaded window')
+  expect(text).toContain('Cancelled')
+})
+
+it('labels a waiting approval as pending instead of not recorded', () => {
+  const current = snapshot(assembler([
+    at(1, 'turn/start', { turn: 1 }),
+    at(2, 'approval/asked', { id: 'approval-5', toolName: 'coordinate_repositories' }),
+  ]))
+  expect(current.approvals).toMatchObject([{ id: 'approval-5', questionLoaded: true }])
+  const turns = deriveTrajectoryLayout({ ...current, nodes: current.eventNodes }, t)
+  const text = turns.flatMap(value => value.groups.flatMap(group => group.cells))
+    .find(cell => cell.kind === 'approval')?.text
+  expect(text).toContain('Pending')
+  expect(text).not.toContain('Not recorded')
+})
+
+it('pairs interleaved approval ids by identity rather than arrival order', () => {
+  const current = snapshot(assembler([
+    at(1, 'turn/start', { turn: 1 }),
+    at(2, 'approval/asked', { id: 'approval-a', toolName: 'first' }),
+    at(3, 'approval/asked', { id: 'approval-b', toolName: 'second' }),
+    at(4, 'approval/decided', { id: 'approval-b', outcome: 'rejected', authorization: 'policy-never' }),
+    at(5, 'approval/decided', { id: 'approval-a', outcome: 'allowed-once', authorization: 'delegated-autonomy' }),
+  ]))
+  expect(current.approvals).toMatchObject([
+    { id: 'approval-a', toolName: 'first', outcome: 'allowed-once', authorization: 'delegated-autonomy' },
+    { id: 'approval-b', toolName: 'second', outcome: 'rejected', authorization: 'policy-never' },
+  ])
 })
