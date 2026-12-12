@@ -589,6 +589,28 @@ describe('read-only multi-repository coordination', () => {
     expect(f.starts).toEqual([])
   }, 30_000)
 
+  it('counts an ignored directory as one entry instead of enumerating its files', async () => {
+    const f = await setup()
+    const tree = join(f.alphaPath, 'ignored-dependency-tree')
+    await mkdir(tree)
+    for (let index = 0; index < 40; index += 1) {
+      await writeFile(join(tree, `dependency-${index}.js`), 'content')
+    }
+    const existingIgnore = await readFile(join(f.alphaPath, '.gitignore'), 'utf8')
+    await writeFile(join(f.alphaPath, '.gitignore'), `${existingIgnore}\nignored-dependency-tree/\n`)
+    const tool = f.ctx.tools.get('coordinate_repositories')
+    expect(tool).toBeDefined()
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Inspect the ignored dependency tree.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+    const parentToolResult = f.parent.session.snapshotEvents().find(event => event.type === 'tool/result')
+    const text = parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : ''
+    expect(text).toContain('ignored untracked entries excluded: 3')
+    expect(text).not.toContain('dependency-0.js')
+  }, 60_000)
+
   it('coordinates two dirty repositories in one parent Session without exposing write tools', async () => {
     const f = await setup()
     const before = await Promise.all([f.alphaPath, f.betaPath, f.thirdPath].map(snapshotRepository))
@@ -647,7 +669,7 @@ describe('read-only multi-repository coordination', () => {
     expect(parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : '').toContain(f.alphaHead)
     expect(parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : '').toContain(f.betaHead)
     expect(parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : '')
-      .toContain('ignored untracked files excluded: 2')
+      .toContain('ignored untracked entries excluded: 2')
     expect(parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : '')
       .toContain('Git command enforcement: partial')
 

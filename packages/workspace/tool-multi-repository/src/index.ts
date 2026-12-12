@@ -693,7 +693,9 @@ async function captureSourceState(
       'GIT_STATE_TOO_LARGE',
     )
   }
-  const ignored = splitGitPaths((await runGit(ctx, root, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--'], signal)).stdout)
+  // Collapse ignored directories: a dependency tree or build-output directory is
+  // one ignored location, not tens of thousands of paths that can exceed the read bound.
+  const ignored = splitGitPaths((await runGit(ctx, root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--'], signal)).stdout)
   const workingPaths = [...new Set([...unstagedPaths, ...untrackedAll])]
   const workingVersions = await Promise.all(workingPaths.map(async (path) => {
     const info = await ctx.fs.lstat(path, { cwd: root }, signal)
@@ -900,7 +902,7 @@ function childPrompt(source: RepositorySource, task: string): string {
     `Staged paths (${source.state.stagedCount}; index version can be read with read_staged_file): ${JSON.stringify(source.state.stagedPaths)}.`,
     `Unstaged paths (${source.state.unstagedCount}): ${JSON.stringify(source.state.unstagedPaths)}.`,
     `Untracked, non-ignored paths (${source.state.untrackedCount}): ${JSON.stringify(source.state.untrackedPaths)}.`,
-    `Ignored untracked files are excluded from automatic inspection (${source.state.ignoredPathCount} present). Secret-like filenames are excluded.`,
+    `Ignored untracked entries are excluded from automatic inspection (${source.state.ignoredPathCount} present; ignored directories count once). Secret-like filenames are excluded.`,
     'repository_read_file inspects the live working tree, not an immutable snapshot; read_staged_file inspects one staged index version. Cite paths and line numbers for each finding, and identify which state supplied the evidence.',
     source.rootInstructions.length === 0 ? 'No root AGENTS.md or CLAUDE.md instructions were found.' : `Repository root instructions:\n${source.rootInstructions}`,
     'Read nested repository instructions relevant to the source files before analyzing them. Never claim to have made changes.',
@@ -1080,7 +1082,7 @@ function renderRepositoryResults(value: unknown): string {
     `${row.workspaceTitle} (${row.root}; Workspace ${row.workspaceId}) — ${row.execution}`,
     `Git command enforcement: ${row.gitCommandEnforcement}; partial enforcement uses fixed read-only Git commands without exposing subprocess access to the worker.`,
     `Git ${row.gitIdentity}; branch ${row.branch ?? '(detached)'}; committed HEAD ${row.head}.`,
-    `Staged paths (${row.stagedCount}): ${JSON.stringify(row.stagedPaths)}; unstaged paths (${row.unstagedCount}): ${JSON.stringify(row.unstagedPaths)}; untracked non-ignored paths (${row.untrackedCount}): ${JSON.stringify(row.untrackedPaths)}; ignored untracked files excluded: ${row.ignoredPathCount}.`,
+    `Staged paths (${row.stagedCount}): ${JSON.stringify(row.stagedPaths)}; unstaged paths (${row.unstagedCount}): ${JSON.stringify(row.unstagedPaths)}; untracked non-ignored paths (${row.untrackedCount}): ${JSON.stringify(row.untrackedPaths)}; ignored untracked entries excluded: ${row.ignoredPathCount}.`,
     `Child Session ${row.childSessionId ?? 'not started'}; run ${row.runId ?? 'not started'}; stop ${row.stopReason}.`,
     `Source changed during analysis: ${row.sourceChanged === null ? 'unknown' : String(row.sourceChanged)}; observation ${row.observedAtStart} to ${row.observedAtEnd ?? 'unfinished'}.`,
     row.sourceChanged === true || row.observationError !== null
