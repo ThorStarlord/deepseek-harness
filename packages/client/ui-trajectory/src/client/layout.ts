@@ -244,6 +244,7 @@ export function deriveTrajectoryLayout(
   let index = 0
   let prevAbsTime: number | null = null
   let lastAssistantTurn: number | null = null
+  let lastAssistantStep: number | null = null
 
   const bucket = (turn: number) => {
     let entry = turns.get(turn)
@@ -348,7 +349,6 @@ export function deriveTrajectoryLayout(
       })),
   ].sort((left, right) => layoutEntryOrder(left) - layoutEntryOrder(right))
 
-  const pendingApprovals = new Map<string, LaidCell[]>()
   for (const entry of entries) {
     if (entry.kind === 'request') {
       const { request } = entry
@@ -471,13 +471,7 @@ export function deriveTrajectoryLayout(
           startedAt: finiteTime(approval.time),
         },
       }
-      if (approval.callId === undefined) {
-        pushMessage(lastAssistantTurn ?? 1, laid)
-      } else {
-        const pending = pendingApprovals.get(approval.callId) ?? []
-        pending.push(laid)
-        pendingApprovals.set(approval.callId, pending)
-      }
+      pushStep(lastAssistantTurn ?? 1, lastAssistantStep ?? 1, [laid])
       prevAbsTime = finiteTime(approval.time) ?? prevAbsTime
       continue
     }
@@ -515,6 +509,7 @@ export function deriveTrajectoryLayout(
       if (last !== undefined) index = last.cell.index
       prevAbsTime = finiteTime(node.time) ?? prevAbsTime
       lastAssistantTurn = node.turn
+      if (node.step > 0) lastAssistantStep = node.step
       continue
     }
     if (node.kind === 'compaction') {
@@ -527,9 +522,7 @@ export function deriveTrajectoryLayout(
       if (!emittedCallIds.has(node.callId)) {
         const toolName = node.call?.name
         const resultPreview = summarizeResult(node, t)
-        const pending = pendingApprovals.get(node.callId)
-        pendingApprovals.delete(node.callId)
-        const laidList: LaidCell[] = [...(pending ?? []), {
+        const laidList: LaidCell[] = [{
           absTime: finiteTime(node.callTime ?? node.time),
           ...(toolName !== undefined ? { toolName } : {}),
           callId: node.callId,
@@ -560,10 +553,6 @@ export function deriveTrajectoryLayout(
       }
       prevAbsTime = finiteTime(node.time) ?? prevAbsTime
     }
-  }
-
-  for (const pending of pendingApprovals.values()) {
-    if (pending.length > 0) pushStep(0, 1, pending)
   }
 
   if (partial !== null) {

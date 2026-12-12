@@ -59,6 +59,9 @@ describe.skipIf(MODE === 'record')('web e2e: approval provenance in Trajectory',
     expect(text).not.toContain('Delegated standing grant')
     expect(text).not.toContain('Policy rejection')
     expect(await row.locator('[data-role-kind="approval"]').getAttribute('class')).not.toMatch(/undefined/)
+    if (process.env.DSH_TRAJECTORY_SHOT) {
+      await page.screenshot({ path: process.env.DSH_TRAJECTORY_SHOT, fullPage: true })
+    }
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 60_000)
