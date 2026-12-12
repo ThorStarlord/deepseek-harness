@@ -60,6 +60,8 @@ interface WorkflowOptions {
   readonly alphaRootMode?: 'ignored' | 'directory' | 'oversized' | 'outside-link' | 'claude'
   readonly malformedStagedIndex?: 'missing-separator' | 'missing-stage'
   readonly hangChildren?: boolean
+  readonly delegateApproval?: boolean
+  readonly approvalPolicy?: 'ask' | 'never'
 }
 
 interface Fixture {
@@ -279,7 +281,10 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(ApprovalService, { policy: 'ask' })
+  await ctx.plugin(ApprovalService, {
+    policy: options.approvalPolicy ?? 'ask',
+    ...options.delegateApproval ? { delegatedTools: ['coordinate_repositories'] } : {},
+  })
   await ctx.plugin(Sandbox)
   await ctx.plugin(SandboxPolicy, { mode: 'read-only', workspaceRoot: parentCwd })
   await ctx.plugin(SandboxedFileSystem, { cwd: parentCwd })
@@ -657,6 +662,40 @@ describe('read-only multi-repository coordination', () => {
       .not.toContain('fixture-private-secret')
     expect(JSON.stringify(parentToolResult?.type === 'tool/result' ? parentToolResult.data : {}))
       .not.toContain('THIRD REPOSITORY CONTENT')
+  }, 30_000)
+
+  it('grants a delegated coordinator read without an answerer and records the source', async () => {
+    const f = await setup({ delegateApproval: true })
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Compare the current source and instructions in Alpha and Beta.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.approvalRequests).toEqual([])
+    expect(f.starts).toHaveLength(2)
+    const approvals = f.parent.session.snapshotEvents().filter(event => event.type === 'approval/asked' || event.type === 'approval/decided')
+    expect(approvals).toHaveLength(2)
+    expect(approvals[0]?.data).toMatchObject({ toolName: 'coordinate_repositories', authorization: 'delegated-autonomy' })
+    expect(approvals[1]?.data).toMatchObject({ outcome: 'allowed-once', authorization: 'delegated-autonomy' })
+    const result = f.parent.session.snapshotEvents().find(event => event.type === 'tool/result')
+    expect(JSON.stringify(result?.type === 'tool/result' ? result.data : {})).toContain('Alpha repository')
+  }, 120_000)
+
+  it('keeps the never policy authoritative over a delegated coordinator read and names the denial', async () => {
+    const f = await setup({ delegateApproval: true, approvalPolicy: 'never' })
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Compare the current source and instructions in Alpha and Beta.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.approvalRequests).toEqual([])
+    expect(f.starts).toEqual([])
+    const approvals = f.parent.session.snapshotEvents().filter(event => event.type === 'approval/asked' || event.type === 'approval/decided')
+    expect(approvals).toHaveLength(2)
+    expect(approvals[0]?.data).not.toHaveProperty('authorization')
+    expect(approvals[1]?.data).toMatchObject({ outcome: 'rejected', authorization: 'policy-never' })
   }, 30_000)
 
   it('does not treat registration as read authorization for the current repository selection', async () => {
