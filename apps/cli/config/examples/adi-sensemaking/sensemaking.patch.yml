@@ -1,0 +1,12 @@
+# Opt-in pinned Sensemaking Skills for adaptive developmental intelligence work.
+# Snapshot: ThorStarlord/sensemaking-skills cd76840b46f03c775bd6ca66dc783921233c7002.
+# Set DSH_SENSEMAKING_SKILLS to this snapshot's absolute skills directory before loading.
+# Native project and preset providers remain intact. No default profile changes.
+- insert:
+    - id: sensemaking-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: sensemaking
+        includeDefaultRoots: false
+        watch: false
+        bundledSkillDir: !!js "(() => { const root = process.env.DSH_SENSEMAKING_SKILLS; const path = process.getBuiltinModule('node:path'); const fs = process.getBuiltinModule('node:fs'); if (!root || !path.isAbsolute(root) || !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error('DSH_SENSEMAKING_SKILLS must name an existing absolute skill directory'); return root })()"
