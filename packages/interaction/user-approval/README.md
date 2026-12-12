@@ -33,18 +33,20 @@ Answerers are `approval/request` waterfall listeners: return an outcome to answe
 
 ### Setting the policy
 
-The effective policy is the one set for the session, falling back to the configured default. `ask` (the default) delegates to the composed answerers; `never` rejects every request deterministically before interactive dispatch — the strict headless stance for CI and unattended runs.
+The effective policy is the one set for the session, falling back to the configured default. `ask` (the default) delegates to the composed answerers; `never` rejects every request deterministically before interactive dispatch — the strict headless stance for CI and unattended runs. A listed tool is granted as `delegated-autonomy` before answerers run; the `never` policy still rejects it, and an unlisted tool keeps the interactive path.
 
 ```yaml
 - name: '@deepseek-ai/dsh-session-projection'
 - name: '@deepseek-ai/dsh-user-approval'
   config:
     policy: ask
+    delegatedTools: []
 ```
 
 | Field | Default | Meaning |
 |---|---|---|
 | `policy` | `ask` | Default for sessions without an `approval/policy` override |
+| `delegatedTools` | `[]` | Tools granted as `delegated-autonomy` without an interactive answerer |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-user-approval) is the exhaustive source for every accepted field and its JSDoc. `setPolicy(agent, policy)` switches a live agent and queues the switch notice described under Model Experience for its next model step; `setApprovalPolicy(session, policy)` is the direct durable write path used by session initialization.
 

@@ -33,18 +33,20 @@ kind: "package-reference"
 
 ### 设置策略
 
-有效策略取会话中已设置的策略，并回退到配置的默认值。`ask`（默认）委托给已组合的应答者；`never` 在交互式分发之前确定性地拒绝每个请求——这是 CI 与无人值守运行采用的严格无头模式。
+有效策略取会话中已设置的策略，并回退到配置的默认值。`ask`（默认）委托给已组合的应答者；`never` 在交互式分发之前确定性地拒绝每个请求——这是 CI 与无人值守运行采用的严格无头模式。 列入的工具会在应答者运行前以 `delegated-autonomy` 授予；`never` 策略仍会拒绝它，未列入的工具保留交互路径。
 
 ```yaml
 - name: '@deepseek-ai/dsh-session-projection'
 - name: '@deepseek-ai/dsh-user-approval'
   config:
     policy: ask
+    delegatedTools: []
 ```
 
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `policy` | `ask` | 没有 `approval/policy` 覆盖的会话的默认策略 |
+| `delegatedTools` | `[]` | 无需交互应答者即以委托自主权授予的工具 |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-user-approval)是每个受支持字段及其 JSDoc 的穷尽式真源。`setPolicy(agent, policy)` 切换运行中的 agent 的策略，并为它的下一个模型步骤排队一条模型体验一节所述的切换通知；`setApprovalPolicy(session, policy)` 是会话初始化使用的直接持久写入路径。
 

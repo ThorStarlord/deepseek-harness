@@ -101,6 +101,22 @@ describe('ApprovalService.request', () => {
     expect(appended[1]?.data['id']).toBe(appended[0]?.data['id'])
   })
 
+  it('does not grant a delegated tool whose request is already aborted', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { delegatedTools: ['coordinate_repositories'] })
+    const { agent, appended } = fakeAgent(ctx)
+    const answerer = vi.fn(() => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    ctx.on('approval/request', answerer)
+    const controller = new AbortController()
+    controller.abort()
+
+    await expect(ctx.approval.request({ agent, toolName: 'coordinate_repositories', signal: controller.signal }))
+      .resolves.toBe('cancelled')
+    expect(answerer).not.toHaveBeenCalled()
+    expect(appended[1]?.data).toMatchObject({ outcome: 'cancelled' })
+    expect(appended[1]?.data).not.toHaveProperty('authorization')
+  })
+
   it('leaves unlisted tools to the answerer chain with no authorization field', async () => {
     const ctx = await context()
     await ctx.plugin(ApprovalService, { delegatedTools: ['coordinate_repositories'] })

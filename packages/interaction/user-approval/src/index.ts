@@ -262,7 +262,9 @@ export class ApprovalService extends Service {
       )
     }
     const id = ApprovalRequestId(randomUUID())
-    const delegated = this.delegates(req.toolName) && this.effectivePolicy(session) !== 'never'
+    const delegated = req.signal?.aborted !== true
+      && this.delegates(req.toolName)
+      && this.effectivePolicy(session) !== 'never'
     session.append('approval/asked', {
       id,
       toolName: req.toolName,

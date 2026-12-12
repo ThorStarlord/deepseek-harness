@@ -32,10 +32,10 @@ export function ApprovalRequestId(id: string): ApprovalRequestId {
 export type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
 
 /**
- * Who supplied an approval outcome when no interactive answerer did. Absence
- * from an audit event means an interactive answerer decided; the two named
- * kinds keep automated grants and policy denials distinguishable from a
- * person's answer.
+ * Who supplied an approval outcome when no answerer did. Absence
+ * from an audit event means an answerer returned the outcome; the two named
+ * kinds keep standing grants and policy denials distinguishable from an
+ * answerer's result. The field does not identify a person.
  */
 export type ApprovalAuthorization = 'delegated-autonomy' | 'policy-never'
 
