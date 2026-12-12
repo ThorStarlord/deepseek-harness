@@ -66,6 +66,8 @@ export interface TrajectoryApproval {
   readonly id: string
   readonly seq: number
   readonly time: number
+  /** Sequence of the decision when it is later than the ask. */
+  readonly decidedSeq?: number
   readonly toolName?: string
   readonly callId?: string
   readonly reason?: string

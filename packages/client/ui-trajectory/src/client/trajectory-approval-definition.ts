@@ -49,6 +49,7 @@ const trajectoryApprovalDefinition: ConversationNodeDefinition<ApprovalState> = 
       ...(decided === undefined ? {} : {
         outcome: decided.data.outcome,
         ...(decided.data.authorization === undefined ? {} : { authorization: decided.data.authorization }),
+        decidedSeq: decided.seq,
       }),
     }
     return trajectoryNode(context, seq, { kind: 'approval', approval })

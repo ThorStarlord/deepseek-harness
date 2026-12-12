@@ -183,7 +183,8 @@ export function TrajectoryView({
       eventNodes,
       requests: completeInspection.requests.filter(request =>
         request.startSeq >= firstSeq || (request.resultSeq ?? -1) >= firstSeq),
-      approvals: (completeInspection.approvals ?? []).filter(approval => approval.seq >= firstSeq),
+      approvals: (completeInspection.approvals ?? []).filter(approval =>
+        approval.seq >= firstSeq || (approval.decidedSeq ?? -1) >= firstSeq),
     }
   }, [completeInspection, historyStartIndex])
   const historyLoading = useSession(snapshot => snapshot.openState === 'loading')
