@@ -60,6 +60,8 @@ Preserve the six outcome-based milestones proposed in [PR #74](https://github.co
 
 Broader mission authority is not established by today's objective route. Dark Factory remains independent under the [fork foundation](../../../../docs/fork-foundation.md).
 
+The [heterogeneous execution environment orchestration proposal](2026-12-12-heterogeneous-execution-environment-orchestration.md) extends heterogeneous agent supervision with environment-aware execution placement. The owner can eventually direct work to an authorized cloud task, persistent remote Host or local specialized environment, then reconcile exact source and artifact identity with remote and local evidence. Running Superagent inside a cloud task and a persistent Superagent delegating to cloud tasks are separate unqualified capabilities. Preserve native execution-world, Session and authority owners.
+
 ### Utilization and developmental learning
 
 Distinguish procedural learning (better workflows), engineering learning (technical causes and practices), strategic learning (better direction), methodological learning (better intellectual operations), coordination learning (better allocation of responsibilities), product learning (beneficiary understanding) and harness learning (better execution arrangements). Each requires relevant observations, explanatory judgment, bounded applicability and receiving use. Record owner interventions, actual accomplishments, missed defects, unnecessary effort, and negative or null evidence. Repetition and confidence alone do not establish correctness or authorize behavior changes.
