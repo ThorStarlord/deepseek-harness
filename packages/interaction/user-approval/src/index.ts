@@ -47,7 +47,7 @@ declare module '@deepseek-ai/dsh-session/types' {
 }
 
 import { ApprovalRequestId } from './types.ts'
-import type { ApprovalOutcome, ApprovalRequestEvent } from './types.ts'
+import type { ApprovalAuthorization, ApprovalOutcome, ApprovalRequestEvent } from './types.ts'
 
 export { ApprovalRequestId } from './types.ts'
 export type { ApprovalOutcome } from './types.ts'
@@ -157,6 +157,18 @@ export interface Config {
    * prompting (the deterministic CI/unattended stance).
    */
   readonly policy?: ApprovalPolicy
+  /**
+   * Tools whose asks this deployment grants as `delegated-autonomy` before
+   * dispatch. Empty by default; the grant is explicit configuration, not an
+   * answerer, and the `'never'` policy still rejects every ask.
+   */
+  readonly delegatedTools?: string[]
+}
+
+/** One decision plus the non-interactive source that produced it, when any. */
+interface ApprovalDecision {
+  outcome: ApprovalOutcome
+  authorization?: ApprovalAuthorization
 }
 
 /**
@@ -169,6 +181,7 @@ export class ApprovalService extends Service {
 
   static Config: z<Config> = z.object({
     policy: z.union(['ask', 'never'] as const).default('ask'),
+    delegatedTools: z.array(z.string().min(1)).default([]),
   })
 
   private approvalProjectionHandle!: ProjectionHandle<ApprovalState>
@@ -249,15 +262,25 @@ export class ApprovalService extends Service {
       )
     }
     const id = ApprovalRequestId(randomUUID())
+    const delegated = this.delegates(req.toolName) && this.effectivePolicy(session) !== 'never'
     session.append('approval/asked', {
       id,
       toolName: req.toolName,
       ...req.callId !== undefined ? { callId: req.callId } : {},
       ...req.reason !== undefined ? { reason: req.reason } : {},
+      ...delegated ? { authorization: 'delegated-autonomy' as const } : {},
     })
-    const outcome = await this.decide(req, session)
-    session.append('approval/decided', { id, outcome })
-    return outcome
+    if (delegated) {
+      session.append('approval/decided', { id, outcome: 'allowed-once', authorization: 'delegated-autonomy' })
+      return 'allowed-once'
+    }
+    const decision = await this.decide(req, session)
+    session.append('approval/decided', {
+      id,
+      outcome: decision.outcome,
+      ...decision.authorization !== undefined ? { authorization: decision.authorization } : {},
+    })
+    return decision.outcome
   }
 
   /**
@@ -290,21 +313,26 @@ export class ApprovalService extends Service {
     return this.approvalProjectionHandle.stateOf(session)
   }
 
+  /** Whether the deployment's explicit standing grant covers this tool. */
+  private delegates(toolName: string): boolean {
+    return this.config.delegatedTools?.includes(toolName) === true
+  }
+
   /**
    * Dispatch the waterfall, contained and raced against the request signal.
    * @param req - the borrowed public request.
    * @param session - the request agent's session used for policy lookup.
-   * @returns the normalized closed outcome.
+   * @returns the normalized decision and the non-interactive source, when any.
    */
-  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalOutcome> {
+  private async decide(req: ApprovalRequest, session: Session): Promise<ApprovalDecision> {
     const signal = req.signal
-    if (signal?.aborted) return 'cancelled'
+    if (signal?.aborted) return { outcome: 'cancelled' }
     // The 'never' policy is decided HERE, before any dispatch: a listener
     // registered with `prepend: true` after this service mounts would sit
     // ahead of any gate LISTENER, so a listener-shaped gate cannot keep the
     // documented promise that 'never' rejects deterministically regardless
     // of registration order — only the service's own request path can.
-    if (this.effectivePolicy(session) === 'never') return 'rejected'
+    if (this.effectivePolicy(session) === 'never') return { outcome: 'rejected', authorization: 'policy-never' }
     // Enter the promise chain BEFORE dispatching: a listener that throws
     // SYNCHRONOUSLY (before its first await) must land in the same rejection
     // path as an async one — `Promise.resolve(call())` would let it escape
@@ -322,18 +350,18 @@ export class ApprovalService extends Service {
       // tool call open — the seam contains its callbacks.
       () => 'unavailable',
     )
-    if (signal === undefined) return answer
-    return await new Promise<ApprovalOutcome>((resolve) => {
+    if (signal === undefined) return { outcome: await answer }
+    return await new Promise<ApprovalDecision>((resolve) => {
       const onAbort = () => {
         signal.removeEventListener('abort', onAbort)
-        resolve('cancelled')
+        resolve({ outcome: 'cancelled' })
       }
       signal.addEventListener('abort', onAbort, { once: true })
       void answer.then((outcome) => {
         signal.removeEventListener('abort', onAbort)
         // After an abort won the race this resolve is a settled-promise no-op:
         // the late answer is discarded by construction.
-        resolve(outcome)
+        resolve({ outcome })
       })
     })
   }
