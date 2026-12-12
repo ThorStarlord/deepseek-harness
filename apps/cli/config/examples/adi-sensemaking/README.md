@@ -44,3 +44,24 @@ installed 837-line copy.
 - The installed user root still holds divergent copies; re-pinning it is a
   separate owner decision.
 - Product-level provider selection for `/activity assess` is unresolved.
+
+## Agent-scoped reads (for example `/activity assess`)
+
+The preset's `skill-filesystem` provider is composed inside the Agent, so its
+user-root copy wins a scoped read even though this overlay's custom root has the
+lower rank. To make an Agent-scoped read use the pinned content without changing
+the product:
+
+1. Create a plain directory, for example `sensemaking-pin-workspace`.
+2. Copy the Skills the read loads (`using-sensemaking` and
+   `multi-repository-strategic-analysis`) from the snapshot into
+   `.agents/skills/` under that directory.
+3. Register the directory as a DSH Workspace and start the reading Session there.
+   The Session's working directory supplies the Skills; the repositories under
+   review are selected separately by the command.
+4. Verify the content by the episode's `using-sensemaking` digest: the pinned
+   149-line body is `b70735e5ccf913fe073e9fe8d78d6cdb33ea970d0e00e1915ca91d978ded337a`;
+   the installed 837-line copy is `3125756d…`.
+
+This is an operational pin, not a product-level provider selection; the latter
+remains open.
