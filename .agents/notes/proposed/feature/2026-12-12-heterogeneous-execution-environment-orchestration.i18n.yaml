@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for 2026-12-12-heterogeneous-execution-environment-orchestration.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-12-12-heterogeneous-execution-environment-orchestration.md
+/agent-note-heterogeneous-execution-environment-orchestration:
+  en: 139cedfd98b2165a
+  zh: b31e507d5ef6ca0f
+/agent-note-heterogeneous-execution-environment-orchestration/problem:
+  en: e769c4dd29ce31a0
+  zh: a54d520da818b7f6
+/agent-note-heterogeneous-execution-environment-orchestration/proposal:
+  en: 517b7f1db49ba828
+  zh: 072842fdbce125d4
+/agent-note-heterogeneous-execution-environment-orchestration/proposal/execution-arrangements-and-ownership:
+  en: cabfc813fb5b1cc4
+  zh: 3fd78cb7fd46e778
+/agent-note-heterogeneous-execution-environment-orchestration/proposal/environment-aware-responsibilities:
+  en: 3f87c5115f47bb57
+  zh: d4819207cc6a8971
+/agent-note-heterogeneous-execution-environment-orchestration/proposal/representative-workloads-and-evidence-boundaries:
+  en: e4810980d69f6ff8
+  zh: 24e280f18451977a
+/agent-note-heterogeneous-execution-environment-orchestration/proposal/first-bounded-pilots:
+  en: 7c6b65985161065c
+  zh: e1f88f126838ba6b
+/agent-note-heterogeneous-execution-environment-orchestration/proposal/security-recovery-and-evidence:
+  en: 204acfae9465b556
+  zh: 39d994f45249587d
+/agent-note-heterogeneous-execution-environment-orchestration/alternatives-considered:
+  en: 3f6a33770898a9b0
+  zh: 63a467a52d4d7890
+/agent-note-heterogeneous-execution-environment-orchestration/acceptance-criteria:
+  en: 719786a398235ae8
+  zh: be0b7bb3baf2db06
+/agent-note-heterogeneous-execution-environment-orchestration/risks:
+  en: 106d4dbafeaf1e89
+  zh: e50204de0ff6d065

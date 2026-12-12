@@ -108,6 +108,14 @@ Status: proposed
 
 仅在仓库证据支持时，才从本路线图选择一项用户或维护者结果。先检查当前 package 所有者及其文档行为。若涉及外部材料，检查候选来源与许可证。区分已有机制和实际缺口，并在选择设计前写明集成、权限和来源追踪要求。定义小而可观察的验收结果以及相关的仓库规定检查。若权限、依赖或用户价值仍不明确，应记录决策界限，而不是实现未经确认的假设。
 
+### 后续产品与能力集成
+
+所有者认可在保持 Superagent v1 为主要构建路径的同时规划[个人 agentic 开发环境](2026-12-09-personal-agentic-development-environment.zh.md)及[ECC 与 ECC2 能力集成计划](2026-12-09-ecc-ecc2-capability-integration.zh.md)。这些提案细化现有能力分类及路线图候选（[PR #74](https://github.com/ThorStarlord/deepseek-harness/pull/74)、[PR #81](https://github.com/ThorStarlord/deepseek-harness/pull/81)），不替代这些候选或增加 v1 完成条件。工程智力、开发运营、知识与学习、异构监督以及持续任务或产品组合工作是可调整的后续成果。优先采用原生组合和选择性适配，外部权属确有需要时考虑可选联邦式集成。认可规划不等于实施、合并、发布或扩大执行权限。
+
+所有者同时认可[自适应开发智力计划](2026-12-12-adaptive-developmental-intelligence.zh.md)。该计划增加 Hermes Agent、Harness²、SkillOpt 和 Mnemosyne，分别作为经验学习、harness 优化、Skill 演进与记忆的候选来源。Sensemaking 智力集成与 ECC 工程集成仍互为补充。新说明负责扩展后的能力组合、发展活动区分、后续顺序及有界实现标准；保留现有路线图能力分类和基于成果的里程碑，不将新顺序视为替代方案或强制流程。
+
+所有者同时认可[异构执行环境编排提案](2026-12-12-heterogeneous-execution-environment-orchestration.zh.md)，即自适应开发智力计划 H。它区分临时云工作区、持久远程 Host 与本地专门执行，并增加 Godot 无头验证、Ren'Py CLI 和 Superagent 云运行的独立可行性试点。环境感知放置、产物传输、混合证据及连续性属于后续机会，而非当前保证或新的 v1 前提。优先现有执行提供者及显式外部权限界限。
+
 ## Alternatives considered
 
 **将一个框架整体作为产品架构。** 不采用，因为候选仓库的运行时、权限、持久化、成熟度和许可证各不相同。DSH 已有可复用的执行基础；整体采用会把无关的产品决策耦合起来。

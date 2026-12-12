@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for 2026-12-09-ecc-ecc2-capability-integration.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-12-09-ecc-ecc2-capability-integration.md
+/agent-note-ecc-and-ecc2-capability-integration:
+  en: 8613714af2dcafb8
+  zh: b57c5fd55a2c5138
+/agent-note-ecc-and-ecc2-capability-integration/problem:
+  en: 57d40221049b312e
+  zh: 0a46d66550b5af42
+/agent-note-ecc-and-ecc2-capability-integration/proposal:
+  en: 2936d4e8895ccd48
+  zh: 2e0a4e01280750a6
+/agent-note-ecc-and-ecc2-capability-integration/proposal/source-and-existing-substrate:
+  en: 395211ef13878c92
+  zh: 9ae8f0dd88d3284a
+/agent-note-ecc-and-ecc2-capability-integration/proposal/integration-forms:
+  en: d16a6e309e65e7c0
+  zh: 9637b9f77197d327
+/agent-note-ecc-and-ecc2-capability-integration/proposal/capability-integration-portfolio:
+  en: 6dc6e78e6df8b7cf
+  zh: 23132c2643702d52
+/agent-note-ecc-and-ecc2-capability-integration/proposal/program-a-engineering-capability-integration:
+  en: 0da13be20a35fbf0
+  zh: f75b08976c807328
+/agent-note-ecc-and-ecc2-capability-integration/proposal/program-b-intelligent-development-operations:
+  en: 9e1cb1c23366f4e0
+  zh: a709a4552c2ca5e2
+/agent-note-ecc-and-ecc2-capability-integration/proposal/program-c-developmental-intelligence-and-learning:
+  en: caf4a4b066473690
+  zh: c94647f8a323041f
+/agent-note-ecc-and-ecc2-capability-integration/proposal/program-d-heterogeneous-agent-interoperability:
+  en: 01cfc4671aca7589
+  zh: 310ea66028469f8a
+/agent-note-ecc-and-ecc2-capability-integration/proposal/first-realization-and-evaluation:
+  en: 2d1d01fb9e1cb213
+  zh: df692e940af28457
+/agent-note-ecc-and-ecc2-capability-integration/alternatives-considered:
+  en: 1aa45ba967ccc2b5
+  zh: f6033dabe0c3e4d6
+/agent-note-ecc-and-ecc2-capability-integration/acceptance-criteria:
+  en: 576be8e12ab8c6c2
+  zh: 39358a8811a44547
+/agent-note-ecc-and-ecc2-capability-integration/risks:
+  en: 66fad6ee5b225086
+  zh: d226470412552a7f
