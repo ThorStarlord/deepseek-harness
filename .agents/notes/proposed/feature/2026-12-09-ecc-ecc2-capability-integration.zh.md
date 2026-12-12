@@ -69,6 +69,8 @@ DSH 的[Codex provider](../../../../packages/subagent/subagent-codex/README.zh.m
 
 若观察确有用处，再单独设计启动、停止、恢复、派发与取消，并明确认证、授权、幂等、失败及恢复契约。不让两个控制器独立修改同一会话，不将状态视为授权，也不直接写入 ECC2 数据库。Pi 与 OpenCode 仍是选择性互操作或设计参考候选；Dark Factory 在其关系被另行选择前保持独立。
 
+[异构执行环境编排提案](2026-12-12-heterogeneous-execution-environment-orchestration.zh.md)区分 agent 运行时联邦、执行世界放置及 DSH 本身在 Codex Cloud 内的运行。评估现有[POSIX SSH 提供者](../../implemented/architecture/2026-09-11-posix-ssh-runtime.zh.md)对持久远程执行的适用性；将托管云任务视为生命周期及访问契约尚未验证的独立环境。从获授权观察和有界可行性试点开始，再仅设计有用的缺失操作。不假定 ECC2 适配器授予远程执行权限，也不假定 SSH 提供者可控制任意云任务。
+
 ### 首个实现与评估
 
 选择具有能识别缺陷的成果的真实有界开发修改。当比较影响决策时，对比普通 DSH、配备选定 ECC 能力的 DSH，以及同时配备 ECC 与 Sensemaking 的 DSH。保留基线、来源修订、任务范围、模型配置、工具和相关投入限制。记录实际成果、遗漏缺陷、评审质量、不必要工作、上下文使用、所有者干预及不利影响。小型试点属于定性证据，而非统计性能声明。隔离的构建可独立于 Superagent v1 推进；集成到活动分支栈须有相关兼容证据并遵循现行评审策略。

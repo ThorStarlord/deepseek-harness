@@ -114,6 +114,8 @@ The owner endorsed planning the [personal agentic development environment](2026-
 
 The owner also endorsed the [adaptive developmental intelligence program](2026-12-12-adaptive-developmental-intelligence.md). It adds Hermes Agent, Harness², SkillOpt and Mnemosyne as candidate sources for experiential learning, harness optimization, Skill evolution and memory, respectively. Sensemaking intellectual integration and ECC engineering integration remain complementary. The new note owns the expanded portfolio, developmental distinctions, successor sequence and bounded realization criteria; preserve the existing roadmap families and the outcome-based milestones rather than treating the new sequence as a replacement or a mandatory pipeline.
 
+The owner also endorsed the [heterogeneous execution environment orchestration proposal](2026-12-12-heterogeneous-execution-environment-orchestration.md), Program H of adaptive developmental intelligence. It distinguishes temporary cloud workspaces, persistent remote Hosts and local specialized execution, and adds independent feasibility pilots for Godot headless verification, Ren'Py CLI and Superagent cloud operation. Environment-aware placement, artifact transfer, hybrid evidence and continuity are successor opportunities, not current guarantees or new v1 prerequisites. Prefer existing execution providers and explicit external authority boundaries.
+
 ## Alternatives considered
 
 **Import one framework as the product architecture.** Rejected because the candidate repositories have different runtimes, permissions, persistence, maturity, and licensing. DSH already supplies useful execution infrastructure, and adopting a complete framework would couple unrelated product decisions.

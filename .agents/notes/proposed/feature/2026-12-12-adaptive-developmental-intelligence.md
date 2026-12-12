@@ -63,6 +63,7 @@ These are optional cooperating responsibilities, not mandatory stages or a secon
 | E — Recursive harness optimization | Use a disposable DSH configuration to compare a bounded prompt, Skill, specialist or tool-guidance change against an intact baseline. Preserve evidence, cost, regressions and null results; broaden component scope only when warranted. |
 | F — Adaptive developmental supervision | Develop ordinary autonomous collection, dependency handling, worktree conflict awareness, stalled-work recovery and responsibility selection from actual use. Draw on ECC2 operations and Dark Factory concepts without duplicating their state or assuming mission authority. |
 | G — Reciprocal developmental intelligence | Exercise a real development episode in which intellectual and engineering capabilities improve the product, consequential experience reveals an inadequacy or new opportunity, and a warranted change in Skill, method or harness enables a richer subsequent accomplishment. |
+| H — [Heterogeneous execution environment orchestration](2026-12-12-heterogeneous-execution-environment-orchestration.md) | Exercise bounded Godot and Ren'Py remote verification, isolated Superagent operation and a justified hybrid development journey. Select execution placement using observed capability and authority, preserve artifact identity and reconcile remote continuity before constructing general orchestration. |
 
 ### Developmental sequence and priorities
 
@@ -83,6 +84,8 @@ Retain the existing roadmap families and six proposed outcome-based milestones. 
 | 11 | Sustained mission and portfolio supervision | Longer-term ambition under explicit authority |
 
 Start with the exact integration candidate, ordinary use and a small Sensemaking review pilot. In parallel, inspect and qualify the existing SkillOpt plugin and evaluate one project-scoped memory retrieval/correction journey. Select further construction from actual beneficiary value and observations. Do not build an optimization framework before establishing useful adaptation.
+
+Program H is cross-cutting rather than a replacement milestone. Start independent, low-cost feasibility pilots (P1) for headless Godot, Ren'Py CLI and Superagent inside Codex Cloud where actual access and prerequisites permit. Develop hybrid verification and remote continuity (P2) from useful pilot evidence; persistent cross-environment delegation is a separate warranted integration decision. Preserve P0 integration and ordinary adoption.
 
 ### Evaluation and adoption
 

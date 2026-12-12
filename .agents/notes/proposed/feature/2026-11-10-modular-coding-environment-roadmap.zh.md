@@ -114,6 +114,8 @@ Status: proposed
 
 所有者同时认可[自适应开发智力计划](2026-12-12-adaptive-developmental-intelligence.zh.md)。该计划增加 Hermes Agent、Harness²、SkillOpt 和 Mnemosyne，分别作为经验学习、harness 优化、Skill 演进与记忆的候选来源。Sensemaking 智力集成与 ECC 工程集成仍互为补充。新说明负责扩展后的能力组合、发展活动区分、后续顺序及有界实现标准；保留现有路线图能力分类和基于成果的里程碑，不将新顺序视为替代方案或强制流程。
 
+所有者同时认可[异构执行环境编排提案](2026-12-12-heterogeneous-execution-environment-orchestration.zh.md)，即自适应开发智力计划 H。它区分临时云工作区、持久远程 Host 与本地专门执行，并增加 Godot 无头验证、Ren'Py CLI 和 Superagent 云运行的独立可行性试点。环境感知放置、产物传输、混合证据及连续性属于后续机会，而非当前保证或新的 v1 前提。优先现有执行提供者及显式外部权限界限。
+
 ## Alternatives considered
 
 **将一个框架整体作为产品架构。** 不采用，因为候选仓库的运行时、权限、持久化、成熟度和许可证各不相同。DSH 已有可复用的执行基础；整体采用会把无关的产品决策耦合起来。
