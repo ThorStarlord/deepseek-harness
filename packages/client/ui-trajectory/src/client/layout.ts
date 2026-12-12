@@ -348,6 +348,7 @@ export function deriveTrajectoryLayout(
       })),
   ].sort((left, right) => layoutEntryOrder(left) - layoutEntryOrder(right))
 
+  const pendingApprovals = new Map<string, LaidCell[]>()
   for (const entry of entries) {
     if (entry.kind === 'request') {
       const { request } = entry
@@ -461,6 +462,7 @@ export function deriveTrajectoryLayout(
           index: ++index,
           kind: 'approval',
           text: approvalSummary(approval, t),
+          recordId: approval.id,
           sourceSeq: approval.seq,
           outputDetail: approvalDetail(approval, t),
           ...(approval.toolName === undefined ? {} : { toolName: approval.toolName }),
@@ -469,7 +471,13 @@ export function deriveTrajectoryLayout(
           startedAt: finiteTime(approval.time),
         },
       }
-      pushMessage(lastAssistantTurn ?? 1, laid)
+      if (approval.callId === undefined) {
+        pushMessage(lastAssistantTurn ?? 1, laid)
+      } else {
+        const pending = pendingApprovals.get(approval.callId) ?? []
+        pending.push(laid)
+        pendingApprovals.set(approval.callId, pending)
+      }
       prevAbsTime = finiteTime(approval.time) ?? prevAbsTime
       continue
     }
@@ -519,7 +527,9 @@ export function deriveTrajectoryLayout(
       if (!emittedCallIds.has(node.callId)) {
         const toolName = node.call?.name
         const resultPreview = summarizeResult(node, t)
-        const laidList: LaidCell[] = [{
+        const pending = pendingApprovals.get(node.callId)
+        pendingApprovals.delete(node.callId)
+        const laidList: LaidCell[] = [...(pending ?? []), {
           absTime: finiteTime(node.callTime ?? node.time),
           ...(toolName !== undefined ? { toolName } : {}),
           callId: node.callId,
@@ -550,6 +560,10 @@ export function deriveTrajectoryLayout(
       }
       prevAbsTime = finiteTime(node.time) ?? prevAbsTime
     }
+  }
+
+  for (const pending of pendingApprovals.values()) {
+    if (pending.length > 0) pushStep(0, 1, pending)
   }
 
   if (partial !== null) {

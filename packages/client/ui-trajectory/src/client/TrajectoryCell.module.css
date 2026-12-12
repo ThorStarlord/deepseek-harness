@@ -138,5 +138,5 @@
 }
 
 .tagApproval {
-  color: var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-secondary));
+  color: var(--dsw-alias-state-warn-label, var(--dsw-alias-label-secondary));
 }

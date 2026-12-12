@@ -1246,9 +1246,11 @@ it('renders approval provenance without claiming a person decided', () => {
   expect(cells.map(cell => cell.text)).toEqual([
     expect.stringContaining('Delegated standing grant'),
     expect.stringContaining('Policy rejection (never)'),
-    expect.stringContaining('Not recorded: answerer, withdrawal, or no answerer'),
+    expect.stringContaining('Not recorded: answerer, withdrawal, no answerer, or a legacy policy denial'),
   ])
-  expect(cells[2]?.text).not.toContain('owner approval')
+  expect(cells[2]?.text).toContain('Not recorded')
+  expect(cells[2]?.text).not.toContain('Delegated standing grant')
+  expect(cells[2]?.text).not.toContain('Policy rejection')
 })
 
 it('marks an approval decided outside the loaded window instead of inventing its question', () => {
@@ -1275,4 +1277,18 @@ it('labels a waiting approval as pending instead of not recorded', () => {
     .find(cell => cell.kind === 'approval')?.text
   expect(text).toContain('Pending')
   expect(text).not.toContain('Not recorded')
+})
+
+it('pairs interleaved approval ids by identity rather than arrival order', () => {
+  const current = snapshot(assembler([
+    at(1, 'turn/start', { turn: 1 }),
+    at(2, 'approval/asked', { id: 'approval-a', toolName: 'first' }),
+    at(3, 'approval/asked', { id: 'approval-b', toolName: 'second' }),
+    at(4, 'approval/decided', { id: 'approval-b', outcome: 'rejected', authorization: 'policy-never' }),
+    at(5, 'approval/decided', { id: 'approval-a', outcome: 'allowed-once', authorization: 'delegated-autonomy' }),
+  ]))
+  expect(current.approvals).toMatchObject([
+    { id: 'approval-a', toolName: 'first', outcome: 'allowed-once', authorization: 'delegated-autonomy' },
+    { id: 'approval-b', toolName: 'second', outcome: 'rejected', authorization: 'policy-never' },
+  ])
 })

@@ -1736,5 +1736,6 @@ it('renders approval provenance in the shipped Trajectory ledger', () => {
   render(<TrajectoryView {...props} />)
   const row = screen.getByRole('row', { name: /审批.*coordinate_repositories/ })
   expect(row.textContent).toContain('委托的常设授权')
-  expect(row.textContent).not.toContain('所有者批准')
+  expect(row.textContent).not.toContain('未记录')
+  expect(row.querySelector('[data-role-kind="approval"]')?.className).not.toMatch(/undefined/)
 })
