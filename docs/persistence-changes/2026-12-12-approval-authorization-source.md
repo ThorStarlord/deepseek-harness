@@ -39,12 +39,12 @@ changes:
 <a id="compatibility"></a>
 ## Compatibility
 
-Existing records without authorization stay valid and mean an interactive answerer decided. New records set the field only for delegated-autonomy or policy-never outcomes; the outcome and id are unchanged, so readers that ignore the field behave as before.
+Existing records without authorization stay valid and mean no non-interactive source claims the outcome: an answerer answered, the request was withdrawn, or no answerer was available. Absence does not identify a person and does not distinguish a historical policy-never rejection from a human rejection; readers must not present absence as owner approval. New records set the field only for delegated-autonomy or policy-never outcomes; the outcome and id are unchanged, so readers that ignore the field behave as before.
 
 <a id="verification"></a>
 ## Verification
 
-pnpm exec vitest run packages/interaction/user-approval/tests/approval.spec.ts: 36 tests passed.
+pnpm exec vitest run packages/interaction/user-approval/tests/approval.spec.ts: 39 tests passed.
 
 <a id="dev-note"></a>
 ## Dev Note

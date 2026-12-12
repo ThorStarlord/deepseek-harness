@@ -4,6 +4,7 @@
 
 [dsh-user-approval](../../packages/interaction/user-approval) 的用户审批 seam 回答一个问题：这个具体操作是否可以继续？它拥有共享的请求/结果词汇、`ctx.approval` 分发服务、`approval/request` 应答者 waterfall（瀑布式事件）、仅记录日志的审计事件对，以及按会话的 `ask`/`never` 策略。UI 通道可以提供人类应答者；[ACP（Agent Client Protocol）自动化桥接层](../../packages/acp/acp)为其拥有的 agent（智能体）提供一次性机器决策。调用方如 [dsh-tools](../../packages/core/tools) 和 [dsh-tool-bash](../../packages/shell/tool-bash) 消费闭合的结果，除非结果为 `allowed-once`，否则一律拒绝。
 
+`approval/asked` 与 `approval/decided` 可携带 `ApprovalAuthorization`，标明非交互来源：`delegated-autonomy` 表示配置的 `delegatedTools` 常设授权在应答者链之前作答；`policy-never` 表示确定性的策略拒绝。缺少该字段表示没有任何非交互来源声称该结果：可能是应答者作答、请求被撤回，或没有可用应答者；它不标识个人，也不能区分历史上的策略拒绝与人工拒绝。委托授权按工具名匹配、作用于整个部署；同名的作用域工具会继承该授权，除会话的 `never` 策略外没有按会话收窄或运行时撤销。
 源码：[`packages/interaction/user-approval/src/index.ts`](../../packages/interaction/user-approval/src/index.ts)
 
 ## 标识与结果
@@ -152,6 +153,16 @@ effectivePolicy(session: Session): ApprovalPolicy
  * @returns the last logged policy, or `undefined` without one.
  */
 overrideOf(session: Session): ApprovalPolicy | undefined
+
+/**
+ * Whether the deployment's configured standing grant covers this tool.
+ * Consumer API for callers that record why an allowed outcome happened; it
+ * reads configuration, not a past decision, and does not prove that a
+ * request used the grant.
+ * @param toolName - the tool whose configured delegation to report.
+ * @returns true when `delegatedTools` names the tool.
+ */
+delegatesTo(toolName: string): boolean
 ```
 
 Types: [Agent](core.zh.md) · [Session](session.zh.md)

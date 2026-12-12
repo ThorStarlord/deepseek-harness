@@ -140,6 +140,26 @@ describe('ApprovalService.request', () => {
     expect(appended[1]?.data).toMatchObject({ outcome: 'rejected', authorization: 'policy-never' })
   })
 
+  it('keeps a session never override authoritative over a delegated tool', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { delegatedTools: ['coordinate_repositories'] })
+    const { agent, appended } = fakeAgent(ctx)
+    setApprovalPolicy(agent.session, 'never')
+    const answerer = vi.fn(() => Promise.resolve<ApprovalOutcome>('allowed-once'))
+    ctx.on('approval/request', answerer)
+
+    await expect(ctx.approval.request({ agent, toolName: 'coordinate_repositories' })).resolves.toBe('rejected')
+    expect(answerer).not.toHaveBeenCalled()
+    expect(appended[0]?.data).not.toHaveProperty('authorization')
+    expect(appended[1]?.data).toMatchObject({ outcome: 'rejected', authorization: 'policy-never' })
+  })
+
+  it('rejects a malformed delegated tool list at load', async () => {
+    const ctx = await context()
+    await expect(ctx.plugin(ApprovalService, { delegatedTools: [' coordinate_repositories'] })).rejects.toThrow(/whitespace/)
+    await expect(ctx.plugin(ApprovalService, { delegatedTools: ['coordinate_repositories', 'coordinate_repositories'] })).rejects.toThrow(/unique/)
+  })
+
   it('leaves an interactive rejection unattributed', async () => {
     const ctx = await mounted()
     const { agent, appended } = fakeAgent(ctx)

@@ -1,6 +1,7 @@
 /**
  * Service Definition for the approval capability seam, covering requests, cancellation, audit, and per-session policy. Missing
- * answerers fail closed; grants apply only to the requested action.
+ * answerers fail closed; interactive grants apply only to the requested action, while configured
+ * delegated tools are standing grants recorded with their non-interactive source.
  * @module @deepseek-ai/dsh-user-approval
  */
 
@@ -188,6 +189,11 @@ export class ApprovalService extends Service {
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'approval')
+    const delegated = config.delegatedTools ?? []
+    if (delegated.some(toolName => toolName.trim() !== toolName))
+      throw new Error('delegatedTools entries must not have leading or trailing whitespace')
+    if (new Set(delegated).size !== delegated.length)
+      throw new Error('delegatedTools entries must be unique')
   }
 
   protected async [Service.init](): Promise<void> {
@@ -313,6 +319,18 @@ export class ApprovalService extends Service {
 
   private approvalStateOf(session: Session): ApprovalState {
     return this.approvalProjectionHandle.stateOf(session)
+  }
+
+  /**
+   * Whether the deployment's configured standing grant covers this tool.
+   * Consumer API for callers that record why an allowed outcome happened; it
+   * reads configuration, not a past decision, and does not prove that a
+   * request used the grant.
+   * @param toolName - the tool whose configured delegation to report.
+   * @returns true when `delegatedTools` names the tool.
+   */
+  delegatesTo(toolName: string): boolean {
+    return this.delegates(toolName)
   }
 
   /** Whether the deployment's explicit standing grant covers this tool. */
