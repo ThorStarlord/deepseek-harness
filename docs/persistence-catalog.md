@@ -216,7 +216,7 @@ Source: [`packages/preset/agent-preset-registry/src/session.ts:30`](../packages/
 
 ```ts persistence-catalog
 /**
- * An approval question was put to the answerer chain — log-only audit
+ * An approval question was presented for a decision — log-only audit
  * (like `hook/*`; NOT a surface event, carries no `surfaceOp`). `id` pairs
  * it with the `approval/decided` that always follows; `toolName` is the
  * tool the question is about, `callId` the exact tool call when the asker
@@ -235,7 +235,7 @@ Source: [`packages/preset/agent-preset-registry/src/session.ts:30`](../packages/
 
 Types: [ToolCallId](subsystems/core.md)
 
-Source: [`packages/interaction/user-approval/src/types.ts:53`](../packages/interaction/user-approval/src/types.ts)
+Source: [`packages/interaction/user-approval/src/types.ts:54`](../packages/interaction/user-approval/src/types.ts)
 
 <a id="approvaldecided--log-only"></a>
 
@@ -246,7 +246,9 @@ Source: [`packages/interaction/user-approval/src/types.ts:53`](../packages/inter
  * The outcome of a prior `approval/asked` (same `id`) — log-only audit.
  * Exactly one per ask, appended when the outcome is known: a decision, a
  * cancellation, or the fail-closed `'unavailable'`. `authorization` names
- * a non-interactive source; absence means the answerer chain decided.
+ * a non-interactive source; absence means no such source claims the
+ * outcome: an answerer returned it, the request was withdrawn, or no
+ * answerer was available.
  */
 'approval/decided': {
   id: ApprovalRequestId
@@ -255,7 +257,7 @@ Source: [`packages/interaction/user-approval/src/types.ts:53`](../packages/inter
 }
 ```
 
-Source: [`packages/interaction/user-approval/src/types.ts:66`](../packages/interaction/user-approval/src/types.ts)
+Source: [`packages/interaction/user-approval/src/types.ts:69`](../packages/interaction/user-approval/src/types.ts)
 
 <a id="approvalpolicy--log-only"></a>
 
@@ -277,7 +279,7 @@ Source: [`packages/interaction/user-approval/src/types.ts:66`](../packages/inter
 }
 ```
 
-Source: [`packages/interaction/user-approval/src/index.ts:41`](../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:42`](../packages/interaction/user-approval/src/index.ts)
 
 ### `assistant/*`
 
@@ -3240,7 +3242,7 @@ One of:
 
 SHA-256: `05d2ae1e0c7f8770f83f9a09047afb39a335d8ac986df3193659aa1e581472cf`
 
-Sources: [`packages/interaction/user-approval/src/index.ts:68`](../packages/interaction/user-approval/src/index.ts)
+Sources: [`packages/interaction/user-approval/src/index.ts:69`](../packages/interaction/user-approval/src/index.ts)
 
 One of:
 
@@ -5968,7 +5970,7 @@ Sources: [`packages/core/session/src/types.ts:369`](../packages/core/session/src
 
 SHA-256: `6e58a0f6bc61419f80d1dc43708b462e7265db0559d778d5404aa16c732685d6`
 
-Sources: [`packages/interaction/user-approval/src/types.ts:53`](../packages/interaction/user-approval/src/types.ts)
+Sources: [`packages/interaction/user-approval/src/types.ts:54`](../packages/interaction/user-approval/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -5984,7 +5986,7 @@ Sources: [`packages/interaction/user-approval/src/types.ts:53`](../packages/inte
 
 SHA-256: `8312681741c8de1efd7113fad75c2eb29a4a45264c91e4e8730bd8bc580a259e`
 
-Sources: [`packages/interaction/user-approval/src/types.ts:66`](../packages/interaction/user-approval/src/types.ts)
+Sources: [`packages/interaction/user-approval/src/types.ts:69`](../packages/interaction/user-approval/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -8080,7 +8082,7 @@ Sources: [`packages/sandbox/sandbox-policy/src/session-mode.ts:33`](../packages/
 
 SHA-256: `11f70b595aa76897fc4e25a352bfa718c659f44b799e5aa14e84e5a38fe72912`
 
-Sources: [`packages/interaction/user-approval/src/index.ts:41`](../packages/interaction/user-approval/src/index.ts)
+Sources: [`packages/interaction/user-approval/src/index.ts:42`](../packages/interaction/user-approval/src/index.ts)
 
 | Property | Presence | Type |
 |---|---|---|
