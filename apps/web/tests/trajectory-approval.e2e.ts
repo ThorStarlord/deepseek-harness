@@ -25,7 +25,11 @@ describe.skipIf(MODE === 'record')('web e2e: approval provenance in Trajectory',
   beforeAll(async () => {
     scaffold = await launchWebScaffold()
     const fixture = await readFile(FIXTURE, 'utf8')
-    await seedSession(scaffold, fixture, SEED_ID, undefined, { createdAt: WEB_FIXTURE_TIME })
+    const decided = '{"type":"approval/decided","data":{"id":"{{approval:1}}","outcome":"allowed-once"}}'
+    const delegated = '{"type":"approval/asked","data":{"id":"approval-2","toolName":"read","callId":"approval-write","reason":"delegated read"}}\n{"type":"approval/decided","data":{"id":"approval-2","outcome":"allowed-once","authorization":"delegated-autonomy"}}'
+    const policy = '{"type":"approval/asked","data":{"id":"approval-3","toolName":"grep"}}\n{"type":"approval/decided","data":{"id":"approval-3","outcome":"rejected","authorization":"policy-never"}}'
+    expect(fixture).toContain(decided)
+    await seedSession(scaffold, fixture.replace(decided, `${decided}\n${delegated}\n${policy}`), SEED_ID, undefined, { createdAt: WEB_FIXTURE_TIME })
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     await page.clock.setFixedTime(WEB_FIXTURE_TIME)
@@ -58,6 +62,12 @@ describe.skipIf(MODE === 'record')('web e2e: approval provenance in Trajectory',
     expect(text).toContain('legacy policy denial')
     expect(text).not.toContain('Delegated standing grant')
     expect(text).not.toContain('Policy rejection')
+    const delegated = ledger.locator('tr[data-kind="approval"]').filter({ hasText: 'Delegated standing grant' })
+    await delegated.waitFor({ timeout: 15_000 })
+    expect(await delegated.textContent()).toContain('read')
+    const policy = ledger.locator('tr[data-kind="approval"]').filter({ hasText: 'Policy rejection (never)' })
+    await policy.waitFor({ timeout: 15_000 })
+    expect(await policy.textContent()).toContain('grep')
     expect(await row.locator('[data-role-kind="approval"]').getAttribute('class')).not.toMatch(/undefined/)
     if (process.env.DSH_TRAJECTORY_SHOT) {
       await page.screenshot({ path: process.env.DSH_TRAJECTORY_SHOT, fullPage: true })
