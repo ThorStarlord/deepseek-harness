@@ -61,6 +61,8 @@ ECC2 的[alpha 文档](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d15
 
 区分观察、假设、暂定经验、经佐证知识和受治理的行为变更。ECC2 有界评估器比较已记录的测量及注册表晋升；它不执行候选 agent 或自动部署其配置。未来评估须将证据绑定到实际配置与执行，允许纠正或回滚，并保留负面结果。置信分数本身不改变策略。
 
+[自适应开发智力计划](2026-12-12-adaptive-developmental-intelligence.zh.md)将比较扩展至 Hermes Agent 的经验学习、Mnemosyne 的记忆后端、SkillOpt 的暂存式 Skill 演进和 Harness² 的递归 harness 实验。区分 ECC 工程实践与 ECC2 运营职责及这些候选能力。选择接收权属前比较重叠的记忆与学习机制，复用 DSH 原生 Skill 和评审路径。首个 ECC 集成包与组合式 Superagent 候选记录于[PR #84](https://github.com/ThorStarlord/deepseek-harness/pull/84)和[PR #87](https://github.com/ThorStarlord/deepseek-harness/pull/87)；两者均不证明更广泛学习组合已获采用。
+
 ### 计划 D — 异构 agent 互操作
 
 DSH 的[Codex provider](../../../../packages/subagent/subagent-codex/README.zh.md)与[Claude Code provider](../../../../packages/subagent/subagent-claude-code/README.zh.md)提供有界原生委派，而非对独立启动的持久会话的无限制监督。评估 ECC 的[规范会话适配契约](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/docs/architecture/session-adapter-contract.md)与 ECC2 作为可选观察后端。先只读观察真实外部运行，保留运行时、仓库、checkout、会话、任务、观察时间、输出与不支持或陈旧信号。
