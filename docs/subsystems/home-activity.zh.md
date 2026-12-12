@@ -446,6 +446,15 @@ recordTargetStatusReport(request: RecordActivityResponsibilityStatusReportReques
  */
 hasReportableTargetSession(targetSessionId: SessionId): boolean
 
+/** Every responsibility attempt targeted at this Session that has no final report.
+ * The caller establishes actual delegation from the target Session's own prompt history:
+ * a settlement alone cannot distinguish an acknowledged-but-unexecuted prompt from one
+ * whose assignment arrived and is still active.
+ * @param targetSessionId - Session identity considering new coordination.
+ * @returns Each unreported attempt with the exact prompt request identity, newest proposal first.
+ */
+unreportedTargetAttempts(targetSessionId: SessionId): readonly { readonly history: ActivityResponsibilityHistory readonly promptRequestId: ActivityResponsibilityRequestId }[]
+
 /** Read immutable status reports without contacting or resuming the target Session.
  * @param activityId - Owning Activity identity.
  * @param responsibilityId - Stable responsibility identity.

@@ -424,6 +424,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'session', description: 'session whose log supplies the override.' }],
         returns: 'the last logged policy, or `undefined` without one.',
       },
+      {
+        signature: 'delegatesTo(toolName: string): boolean',
+        description: 'Whether the deployment\'s configured standing grant covers this tool. Consumer API for callers that record why an allowed outcome happened; it reads configuration, not a past decision, and does not prove that a request used the grant.',
+        parameters: [{ name: 'toolName', description: 'the tool whose configured delegation to report.' }],
+        returns: 'true when `delegatedTools` names the tool.',
+      },
     ],
   },
   {
@@ -2029,6 +2035,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Whether one Session has an unresolved or admitted responsibility that can accept a self-report.',
         parameters: [{ name: 'targetSessionId', description: 'Session identity from a live ToolActivationContext Agent.' }],
         returns: 'True only when an existing responsibility is dispatched to this Session and has no final report.',
+      },
+      {
+        signature: 'unreportedTargetAttempts(targetSessionId: SessionId): readonly { readonly history: ActivityResponsibilityHistory readonly promptRequestId: ActivityResponsibilityRequestId }[]',
+        description: 'Every responsibility attempt targeted at this Session that has no final report. The caller establishes actual delegation from the target Session\'s own prompt history: a settlement alone cannot distinguish an acknowledged-but-unexecuted prompt from one whose assignment arrived and is still active.',
+        parameters: [{ name: 'targetSessionId', description: 'Session identity considering new coordination.' }],
+        returns: 'Each unreported attempt with the exact prompt request identity, newest proposal first.',
       },
       {
         signature: 'listTargetStatusReports( activityId: ActivityId, responsibilityId: ActivityResponsibilityId, ): readonly ActivityResponsibilityStatusReport[]',

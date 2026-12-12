@@ -1,5 +1,5 @@
 ---
-description: "Channel-neutral one-shot approval seam for users and maintainers composing answerers, setting policy, or debugging fail-closed permission decisions."
+description: "Channel-neutral approval seam for users and maintainers composing answerers, setting policy, configuring delegated-tool grants, or debugging fail-closed permission decisions."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use this package to require a one-shot decision before a sensitive tool action proceeds. The `ask` policy sends each request to the deployment's human or machine answerers; `never` rejects it without prompting. Missing or failed answerers return `unavailable`, so the action fails closed, and an approval applies only to that request. Every request and outcome is recorded in the requesting session's audit log. The model sees the resulting tool outcome and current policy, but not the human permission UI or audit events.
+Use this package to require a decision before a sensitive tool action proceeds. The `ask` policy sends each request to the deployment's human or machine answerers; `never` rejects it without prompting. Missing or failed answerers return `unavailable`, so the action fails closed, and an interactive approval applies only to that request. A deployment may also configure `delegatedTools`: those tools receive a standing `delegated-autonomy` grant before the answerer chain, recorded in the audit pair, and the session `never` policy still rejects them. Every request and outcome is recorded in the requesting session's audit log. The model sees the resulting tool outcome and current policy, but not the human permission UI or audit events.
 
 ## Table of Contents
 
@@ -33,18 +33,20 @@ Answerers are `approval/request` waterfall listeners: return an outcome to answe
 
 ### Setting the policy
 
-The effective policy is the one set for the session, falling back to the configured default. `ask` (the default) delegates to the composed answerers; `never` rejects every request deterministically before interactive dispatch — the strict headless stance for CI and unattended runs.
+The effective policy is the one set for the session, falling back to the configured default. `ask` (the default) delegates to the composed answerers; `never` rejects every request deterministically before interactive dispatch — the strict headless stance for CI and unattended runs. A listed tool is granted as `delegated-autonomy` before answerers run; the `never` policy still rejects it, and an unlisted tool keeps the interactive path.
 
 ```yaml
 - name: '@deepseek-ai/dsh-session-projection'
 - name: '@deepseek-ai/dsh-user-approval'
   config:
     policy: ask
+    delegatedTools: []
 ```
 
 | Field | Default | Meaning |
 |---|---|---|
 | `policy` | `ask` | Default for sessions without an `approval/policy` override |
+| `delegatedTools` | `[]` | Tools granted as `delegated-autonomy` without an interactive answerer |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-user-approval) is the exhaustive source for every accepted field and its JSDoc. `setPolicy(agent, policy)` switches a live agent and queues the switch notice described under Model Experience for its next model step; `setApprovalPolicy(session, policy)` is the direct durable write path used by session initialization.
 
@@ -162,10 +164,11 @@ Append-only; newly visible content follows the reusable request prefix and does 
 These limits define when the seam is a poor fit or needs special composition care. They are current package constraints, not a general permission comparison.
 
 - **Requests are valid only inside an open turn** — an idle or between-turn caller throws before auditing; a durable out-of-turn approval workflow is deferred.
-- **Only one-shot grants exist** — the outcome vocabulary has `allowed-once` but no `allow-always`, remembered rule, revocation, or grant store; session policy is only `ask` / `never`.
+- **Interactive grants are one-shot; delegated grants are standing** — the outcome vocabulary has `allowed-once` but no `allow-always`, remembered interactive rule, revocation, or grant store; session policy is only `ask` / `never`. Configured `delegatedTools` are a deployment-wide, name-keyed standing grant with no per-session narrowing or runtime revocation, and a shadowed scoped tool with the same name inherits it.
+- **Approval audit absence is not a person** — `authorization` is present only for `delegated-autonomy` or `policy-never`; absence covers an answerer result, a withdrawn request, or an unavailable answerer, and does not distinguish a historical policy rejection from a human rejection.
 - **The request carries no tool arguments** — an answerer sees the tool name, reason, and optional call id; the ACP machine channel requires a call id and delegates requests without one.
 - **No built-in answerer** — headless or incompletely composed deployments resolve `unavailable` and fail closed; the service itself never prompts a human.
-- **Pending approvals are process-local** — checkpoints restore policy and turn state, not pending answerer promises or one-shot grants. Recovery does not resubmit questions or repeat runtime effects.
+- **Pending approvals are process-local** — checkpoints restore policy and turn state, not pending answerer promises or interactive one-shot grants. Recovery does not resubmit questions or repeat runtime effects.
 
 <a id="dev-note"></a>
 ### Dev Note

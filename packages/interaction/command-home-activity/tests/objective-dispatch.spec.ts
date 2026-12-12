@@ -99,6 +99,7 @@ interface Receipt {
 async function harness(options: {
   approval?: 'allowed-once' | 'rejected'
   policy?: 'ask' | 'never'
+  delegated?: boolean
   userQuestionAnswer?: 'Allow once' | 'Reject'
   userQuestions?: boolean
 } = {}) {
@@ -194,6 +195,9 @@ async function harness(options: {
     },
     effectivePolicy() {
       return options.policy ?? 'ask'
+    },
+    delegatesTo() {
+      return options.delegated === true
     },
   } as never)
 
@@ -488,6 +492,14 @@ it('asks the owner directly when the approval policy cannot prompt', async () =>
   expect(test.userQuestionAsks).toBe(1)
   expect(test.prompts).toHaveLength(1)
   expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toHaveLength(1)
+})
+
+it('records a configured delegated grant instead of calling it owner approval', async () => {
+  const test = await harness({ approval: 'allowed-once', delegated: true })
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the consumer module', [
+    target(test.consumerWorkspace, 'Survey the consumer module'),
+  ]))
+  expect(result).toContain('Objective authorization (delegated-autonomy)')
 })
 
 it('dispatches two exact responsibilities under trusted autonomy and links both targets', async () => {

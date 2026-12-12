@@ -4664,6 +4664,12 @@ export interface Config {
    * prompting (the deterministic CI/unattended stance).
    */
   readonly policy?: ApprovalPolicy
+  /**
+   * Tools whose asks this deployment grants as `delegated-autonomy` before
+   * dispatch. Empty by default; the grant is explicit configuration, not an
+   * answerer, and the `'never'` policy still rejects every ask.
+   */
+  readonly delegatedTools?: string[]
 }
 
 /**
