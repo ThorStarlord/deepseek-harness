@@ -32,7 +32,7 @@ Both selected paths must resolve to absolute registered Workspace roots and dist
 
 ### Repository state
 
-Each child receives one repository's root instructions, current branch and committed `HEAD`, staged paths, unstaged paths, untracked non-ignored paths, and an ignored-file count. Working-tree reads observe live file contents; staged reads use the Git index. DSH does not create an immutable snapshot, stash changes, or copy, commit, reset, or clean the source repositories.
+Each child receives one repository's root instructions, current branch and committed `HEAD`, staged paths, unstaged paths, untracked non-ignored paths, and an ignored-entry count. Ignored entries count directories once, so a large ignored dependency or build tree does not exhaust the bounded Git read. Working-tree reads observe live file contents; staged reads use the Git index. DSH does not create an immutable snapshot, stash changes, or copy, commit, reset, or clean the source repositories.
 
 The result identifies each Workspace and Git directory, child Session, run, stop reason, and findings. It reports the observation interval and whether a final Git and filesystem check detected a source-state change. Treat findings as potentially stale when the source changed or could not be rechecked.
 
