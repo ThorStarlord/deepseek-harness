@@ -5,7 +5,7 @@ import type {
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { COMPACTION_INTERRUPTED_ERROR } from './copy-codes.ts'
 import type {
-  TrajectoryConversationViewNode, TrajectoryRequestHeaderState,
+  TrajectoryApproval, TrajectoryConversationViewNode, TrajectoryRequestHeaderState,
   TrajectorySnapshot,
 } from './trajectory-contract.ts'
 
@@ -18,6 +18,7 @@ export const EMPTY_TRAJECTORY_SNAPSHOT: TrajectorySnapshot = {
   eventNodes: EMPTY_LIST,
   eventLocations: new Map(),
   requests: EMPTY_LIST,
+  approvals: EMPTY_LIST,
   callSchemas: new Map(),
   partial: null,
   runningCalls: EMPTY_LIST,
@@ -205,6 +206,7 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
     const finalized: ConversationNode[] = []
     const eventLocations = new Map<number, TrajectoryConversationViewNode['location']>()
     const requests: RequestView[] = []
+    const approvals: TrajectoryApproval[] = []
     const boundaries: { seq: number; time: number }[] = []
     const turnEndings: {
       turn: number
@@ -258,6 +260,10 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
         }
         continue
       }
+      if (data.kind === 'approval') {
+        approvals.push(data.approval)
+        continue
+      }
       if (data.kind === 'compaction') {
         requests.push(data.request)
         continue
@@ -275,6 +281,7 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
     }
 
     requests.sort((left, right) => left.startSeq - right.startSeq)
+    approvals.sort((left, right) => left.seq - right.seq)
     interruptCompactions(requests, boundaries)
     applyTurnErrors(requests, turnEndings)
     finalized.sort((left, right) => left.seq - right.seq)
@@ -284,6 +291,7 @@ export class TrajectorySnapshotBuilder implements ConversationViewBuilder<
       ...systemPrompts.length > 0 ? { systemPrompts } : {},
       eventLocations,
       requests,
+      approvals,
       callSchemas,
       partial,
       runningCalls,

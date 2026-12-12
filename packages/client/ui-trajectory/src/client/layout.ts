@@ -17,9 +17,9 @@ import type {
   TrajectoryCellProps,
   TrajectorySourceBlock,
 } from './trajectory-record.ts'
-import type { TrajectoryPartialAssistant, TrajectorySnapshot } from './trajectory-contract.ts'
+import type { TrajectoryApproval, TrajectoryPartialAssistant, TrajectorySnapshot } from './trajectory-contract.ts'
 import { formatElapsedSeconds } from './trajectory-record.ts'
-import type { TrajectoryTranslate } from './locales.ts'
+import type { TrajectoryKey, TrajectoryTranslate } from './locales.ts'
 import { COMPACTION_INTERRUPTED_ERROR } from './copy-codes.ts'
 
 /** One Message or Step group inside a turn. */
@@ -43,6 +43,7 @@ export interface TrajectoryLayoutInput {
   partial: TrajectorySnapshot['partial']
   runningCalls: TrajectorySnapshot['runningCalls']
   requests?: readonly RequestView[]
+  approvals?: readonly TrajectoryApproval[]
   callSchemas?: RequestInspectionSnapshot['callSchemas']
 }
 
@@ -103,6 +104,11 @@ type OrderedLayoutEntry =
     kind: 'request'
     seq: number
     request: AssistantRequestView
+  }
+  | {
+    kind: 'approval'
+    seq: number
+    approval: TrajectoryApproval
   }
 
 function layoutEntryOrder(entry: OrderedLayoutEntry): number {
@@ -165,6 +171,43 @@ function inputCellDetail(node: InputNode, t: TrajectoryTranslate): Pick<
     timeSeconds: 0,
     startedAt: finiteTime(node.time),
   }
+}
+
+const APPROVAL_OUTCOME_KEY: Record<NonNullable<TrajectoryApproval['outcome']> | 'none' | 'pending', TrajectoryKey> = {
+  'allowed-once': 'approval.outcome.allowed',
+  rejected: 'approval.outcome.rejected',
+  cancelled: 'approval.outcome.cancelled',
+  unavailable: 'approval.outcome.unavailable',
+  none: 'approval.outcome.none',
+  pending: 'approval.outcome.pending',
+}
+
+const APPROVAL_SOURCE_KEY: Record<NonNullable<TrajectoryApproval['authorization']> | 'none', TrajectoryKey> = {
+  'delegated-autonomy': 'approval.source.delegated',
+  'policy-never': 'approval.source.policy',
+  none: 'approval.source.notRecorded',
+}
+
+function approvalSummary(approval: TrajectoryApproval, t: TrajectoryTranslate): string {
+  const pending = approval.outcome === undefined && approval.questionLoaded
+  const summary = t('approval.summary', {
+    tool: approval.toolName ?? t('approval.unknownTool'),
+    outcome: t(APPROVAL_OUTCOME_KEY[approval.outcome ?? (pending ? 'pending' : 'none')]),
+    source: pending ? t('approval.source.pending') : t(APPROVAL_SOURCE_KEY[approval.authorization ?? 'none']),
+  })
+  return approval.questionLoaded ? summary : t('approval.withoutQuestion', { summary })
+}
+
+function approvalDetail(approval: TrajectoryApproval, t: TrajectoryTranslate): string {
+  const pending = approval.outcome === undefined && approval.questionLoaded
+  return [
+    t('approval.detail.tool', { tool: approval.toolName ?? t('approval.unknownTool') }),
+    ...(approval.callId === undefined ? [] : [t('approval.detail.call', { call: approval.callId })]),
+    ...(approval.reason === undefined ? [] : [t('approval.detail.reason', { reason: approval.reason })]),
+    t('approval.detail.outcome', { outcome: t(APPROVAL_OUTCOME_KEY[approval.outcome ?? (pending ? 'pending' : 'none')]) }),
+    t('approval.detail.source', { source: pending ? t('approval.source.pending') : t(APPROVAL_SOURCE_KEY[approval.authorization ?? 'none']) }),
+    ...(approval.questionLoaded ? [] : [t('approval.detail.noQuestion')]),
+  ].join('\n')
 }
 
 /**
@@ -287,6 +330,11 @@ export function deriveTrajectoryLayout(
         request,
         change: request.promptChange,
       }]),
+    ...(input.approvals ?? []).map(approval => ({
+      kind: 'approval' as const,
+      seq: approval.seq,
+      approval,
+    })),
     ...requests
       .filter((request): request is AssistantRequestView =>
         request.purpose === 'assistant')
@@ -403,6 +451,26 @@ export function deriveTrajectoryLayout(
       if (request.turn === null) standaloneCompactions.push(compaction)
       else bucket(request.turn).groups.push(...compaction.groups)
       prevAbsTime = finiteTime(request.completedAt) ?? finiteTime(request.startedAt) ?? prevAbsTime
+      continue
+    }
+    if (entry.kind === 'approval') {
+      const approval = entry.approval
+      const laid: LaidCell = {
+        absTime: finiteTime(approval.time),
+        cell: {
+          index: ++index,
+          kind: 'approval',
+          text: approvalSummary(approval, t),
+          sourceSeq: approval.seq,
+          outputDetail: approvalDetail(approval, t),
+          ...(approval.toolName === undefined ? {} : { toolName: approval.toolName }),
+          ...(approval.callId === undefined ? {} : { callId: approval.callId }),
+          timeSeconds: 0,
+          startedAt: finiteTime(approval.time),
+        },
+      }
+      pushMessage(lastAssistantTurn ?? 1, laid)
+      prevAbsTime = finiteTime(approval.time) ?? prevAbsTime
       continue
     }
     const { node, nodeIndex: i } = entry

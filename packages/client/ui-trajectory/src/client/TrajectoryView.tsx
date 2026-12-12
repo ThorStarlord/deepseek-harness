@@ -183,6 +183,7 @@ export function TrajectoryView({
       eventNodes,
       requests: completeInspection.requests.filter(request =>
         request.startSeq >= firstSeq || (request.resultSeq ?? -1) >= firstSeq),
+      approvals: (completeInspection.approvals ?? []).filter(approval => approval.seq >= firstSeq),
     }
   }, [completeInspection, historyStartIndex])
   const historyLoading = useSession(snapshot => snapshot.openState === 'loading')
@@ -324,13 +325,14 @@ export function TrajectoryView({
         : { turn: partialTurn, step: partialStep, blocks: [] },
       runningCalls,
       requests,
+      approvals: inspection.approvals ?? [],
       systemPrompts: inspection.systemPrompts,
       callSchemas,
     }, t)
     return { turns, lastIndex: lastCellIndex(turns) }
   }, [
     nodes, eventLocations, partialTurn, partialStep,
-    runningCalls, requests, inspection.systemPrompts, callSchemas, t,
+    runningCalls, requests, inspection.approvals, inspection.systemPrompts, callSchemas, t,
   ])
   const timelinePartialSignature = partialStructureSignature(partial)
   const partialStartTime = partial?.timing?.stepStartTime
