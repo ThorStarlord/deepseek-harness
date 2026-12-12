@@ -60,6 +60,8 @@ Sensemaking Skill 应保持一个规范来源。DSH 可以使用共享 `.agents/
 
 [个人 agentic 开发环境](../.agents/notes/proposed/feature/2026-12-09-personal-agentic-development-environment.zh.md)描述拟议的所有者体验及后续成果。[ECC 与 ECC2 能力集成计划](../.agents/notes/proposed/feature/2026-12-09-ecc-ecc2-capability-integration.zh.md)细化路线图中的工程和开发运营机会。两者仍为提案；Superagent v1 保留自身完成范围及现有权限与 Dark Factory 界限。
 
+[自适应开发智力计划](../.agents/notes/proposed/feature/2026-12-12-adaptive-developmental-intelligence.zh.md)提出在 ECC 和 Superagent 之外选择性集成 Sensemaking、Hermes Agent、Mnemosyne、SkillOpt 和 Harness²。该计划区分开发知识、经验学习、Skill 演进、harness 实验与自适应监督。这些属于可选的后续能力，而非安装指南、当前运行时契约或修改在线状态的授权。
+
 ## Dev Note
 
 待解问题：真实使用后 A/B/C 哪种关系适合、已安装的原生 host 版本能否以相同方式使用共享 Skill 目录、哪些执行事实能够成为持久语义证据，以及未来任何整合是否值得迁移现有 Dark Factory 状态。路线图记录了这些决策，但没有选定集成关系。

@@ -1,0 +1,43 @@
+# Bilingual-pair consistency record for 2026-12-12-adaptive-developmental-intelligence.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-12-12-adaptive-developmental-intelligence.md
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement:
+  en: 149c5792b32dadbd
+  zh: 9999f0d9b2a42c11
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/problem:
+  en: cc490cdb23d5d6cb
+  zh: f290cb238483480b
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/proposal:
+  en: 3ad3b3ed3888cd6c
+  zh: fc09ae1fe7918168
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/proposal/current-starting-point:
+  en: bbb6a008a539a53f
+  zh: 38c111470c5b4d1a
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/proposal/distinct-developmental-responsibilities:
+  en: 3b9e863eb2bc4752
+  zh: 9bc317f107b5290f
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/proposal/candidate-source-portfolio:
+  en: c31f994a00e49c22
+  zh: cc4b09fff765af07
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/proposal/productive-relationships-and-authority:
+  en: 8d5b98fa81e8eda4
+  zh: 9df1cc376bdf5b29
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/proposal/successor-programs:
+  en: d45945d725c28273
+  zh: 749cafce1fcee03f
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/proposal/developmental-sequence-and-priorities:
+  en: 7685391e0b47c8e4
+  zh: 16455f5ba56a81f9
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/proposal/evaluation-and-adoption:
+  en: 45d1d3a3ee72a807
+  zh: 35ef958cef8bdf9b
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/alternatives-considered:
+  en: 7637fc584f38052c
+  zh: 2c4c8eec5da38ef0
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/acceptance-criteria:
+  en: eb7a2897a6bf1b82
+  zh: 5f9cd47e137b47e3
+/agent-note-adaptive-developmental-intelligence-and-recursive-self-improvement/risks:
+  en: 229178ce99c4e75d
+  zh: 867a31aa45620855

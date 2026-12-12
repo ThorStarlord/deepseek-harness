@@ -60,6 +60,8 @@ The owner-confirmed Windows pilot exercised multi-model delegation through the e
 
 The [personal agentic development environment](../.agents/notes/proposed/feature/2026-12-09-personal-agentic-development-environment.md) describes the proposed owner experience and successor outcomes. The [ECC and ECC2 capability integration program](../.agents/notes/proposed/feature/2026-12-09-ecc-ecc2-capability-integration.md) develops the roadmap's engineering and operations opportunities. Both remain proposals; Superagent v1 retains its own completion scope and existing authority and Dark Factory boundaries.
 
+The [adaptive developmental intelligence program](../.agents/notes/proposed/feature/2026-12-12-adaptive-developmental-intelligence.md) proposes selective integration of Sensemaking, Hermes Agent, Mnemosyne, SkillOpt and Harness² alongside ECC and Superagent. It distinguishes developmental knowledge, experiential learning, Skill evolution, harness experiments and adaptive supervision. These are optional successor capabilities, not an installation guide, current runtime contract or authorization to alter live state.
+
 ## Dev Note
 
 Open questions: which of A/B/C is appropriate after real use, whether a shared Skill directory is supported identically by the installed native host versions, which execution facts can be promoted into durable semantic evidence, and whether any future consolidation earns the cost of migrating existing Dark Factory state. The roadmap records these decisions without selecting an integration.
