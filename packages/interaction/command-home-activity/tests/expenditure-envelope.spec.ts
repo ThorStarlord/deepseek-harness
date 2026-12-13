@@ -58,3 +58,21 @@ describe('ExpenditureEnvelope', () => {
     expect(() => envelope.release(1)).toThrow(TypeError)
   })
 })
+
+describe('ExpenditureEnvelope.restore', () => {
+  it('restores consumed and unknown state so a restart cannot reset the envelope', () => {
+    const restored = ExpenditureEnvelope.restore(100, 80, false, false)
+    expect(restored.consumed).toBe(80)
+    expect(() => restored.reserve(21)).toThrow(/cannot admit/)
+  })
+
+  it('restores an exhausted envelope as blocked', () => {
+    const restored = ExpenditureEnvelope.restore(100, 101, false, false)
+    expect(restored.blocked).toBe(true)
+  })
+
+  it('restores unknown usage as blocked', () => {
+    const restored = ExpenditureEnvelope.restore(100, 10, true, false)
+    expect(restored.blocked).toBe(true)
+  })
+})

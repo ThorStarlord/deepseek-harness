@@ -37,6 +37,23 @@ export class ExpenditureEnvelope {
     if (!Number.isSafeInteger(limitTokens) || limitTokens <= 0) throw new TypeError('An expenditure envelope needs a positive integer token limit.')
   }
 
+  /**
+   * Rebuild an envelope from durable authorization and settlement state.
+   * @param limitTokens - authorized limit.
+   * @param consumedTokens - already settled usage.
+   * @param unknownUsage - whether a prior request lacked provider usage.
+   * @param exhausted - whether settled usage already exceeded the limit.
+   * @returns the reconstructed envelope.
+   */
+  static restore(limitTokens: number, consumedTokens: number, unknownUsage: boolean, exhausted: boolean): ExpenditureEnvelope {
+    if (!Number.isSafeInteger(consumedTokens) || consumedTokens < 0) throw new TypeError('Consumed tokens must be a non-negative safe integer.')
+    const envelope = new ExpenditureEnvelope(limitTokens)
+    envelope.consumedTokens = consumedTokens
+    envelope.unknownUsage = unknownUsage
+    envelope.exhausted = exhausted || consumedTokens > limitTokens
+    return envelope
+  }
+
   /** Tokens already settled from provider usage. */
   get consumed(): number {
     return this.consumedTokens
@@ -50,6 +67,11 @@ export class ExpenditureEnvelope {
   /** Whether a request was seen without provider usage and future requests are blocked. */
   get usageUnknown(): boolean {
     return this.unknownUsage
+  }
+
+  /** Whether settled usage already exceeded the limit. */
+  get isExhausted(): boolean {
+    return this.exhausted
   }
 
   /** Whether the envelope can no longer admit a provider request. */

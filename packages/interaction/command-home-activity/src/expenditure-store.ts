@@ -1,0 +1,92 @@
+/**
+ * Durable authorization state for estimated-hard expenditure envelopes.
+ *
+ * The enforcement map is process-local; this table keeps the authorization and
+ * settled state so a restarted Host can reconstruct the same envelope instead
+ * of silently allowing a fresh spend.
+ */
+import { z } from 'zod'
+import type { Context } from '@deepseek-ai/cordis'
+import { defineDomain, domainTable, type KvTable } from '@deepseek-ai/dsh-storage-domain'
+
+/** One persisted envelope for a target Session. */
+export interface ExpenditureEnvelopeRecord {
+  readonly sessionId: string
+  readonly responsibilityId: string
+  readonly limitTokens: number
+  readonly consumedTokens: number
+  readonly unknownUsage: boolean
+  readonly exhausted: boolean
+  readonly updatedAt: string
+}
+
+const recordSchema = z.object({
+  sessionId: z.string().min(1).max(256),
+  responsibilityId: z.string().min(1).max(128),
+  limitTokens: z.number().int().positive().max(2_000_000),
+  consumedTokens: z.number().int().nonnegative(),
+  unknownUsage: z.boolean(),
+  exhausted: z.boolean(),
+  updatedAt: z.iso.datetime(),
+}).strict() satisfies z.ZodType<ExpenditureEnvelopeRecord>
+
+/** Additive durable table owned by the objective route. */
+export const expenditureEnvelopeDomain = defineDomain({
+  name: 'command_home_activity_expenditure',
+  version: 1,
+  tables: {
+    envelopes: domainTable<string, ExpenditureEnvelopeRecord>(recordSchema),
+  },
+})
+
+/** Read/write access to durable envelope state, opened lazily on first use. */
+export class ExpenditureEnvelopeStore {
+  private table: KvTable<string, ExpenditureEnvelopeRecord> | undefined
+  private opening: Promise<KvTable<string, ExpenditureEnvelopeRecord>> | undefined
+  private domain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
+
+  constructor(private readonly ctx: Context) {}
+
+  /** Open the domain once and retain its table until disposal. */
+  private async open(): Promise<KvTable<string, ExpenditureEnvelopeRecord>> {
+    this.opening ??= this.ctx.storageDomain.open(expenditureEnvelopeDomain).then((domain) => {
+      this.domain = domain
+      this.table = domain.table('envelopes')
+      return this.table
+    })
+    return this.opening
+  }
+
+  /**
+   * Read one durable envelope.
+   * @param sessionId - target Session identity.
+   * @returns the stored record, or undefined when none was authorized.
+   */
+  async get(sessionId: string): Promise<ExpenditureEnvelopeRecord | undefined> {
+    return (await this.open()).get(sessionId)
+  }
+
+  /**
+   * Replace one durable envelope after an authorization or settlement change.
+   * @param record - complete current envelope state.
+   */
+  async put(record: ExpenditureEnvelopeRecord): Promise<void> {
+    await (await this.open()).put(record.sessionId, record)
+  }
+
+  /**
+   * Remove one envelope after its responsibility is released.
+   * @param sessionId - target Session identity.
+   */
+  async delete(sessionId: string): Promise<void> {
+    await (await this.open()).delete(sessionId)
+  }
+
+  /** Close the storage domain, if it was opened. */
+  async close(): Promise<void> {
+    await this.domain?.close()
+    this.domain = undefined
+    this.table = undefined
+    this.opening = undefined
+  }
+}

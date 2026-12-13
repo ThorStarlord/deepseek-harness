@@ -19,6 +19,7 @@ import { lstatSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { captureDirtyPathSet, captureRepositoryEvidence, compareRepositoryEvidence, type RepositoryEvidence } from './repository-evidence.ts'
 import { ExpenditureEnvelope, type EnvelopeUsage } from './expenditure-envelope.ts'
+import { ExpenditureEnvelopeStore } from './expenditure-store.ts'
 import { StallWatchdog } from './stall-watchdog.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -28,7 +29,7 @@ import type { ActivityResponsibilityId } from '@deepseek-ai/dsh-home-activity/re
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createUserMessage, lastAssistantStreamChunk, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, lastAssistantStreamChunk, type GenerateOptions, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { PromptContentPart, SessionRequestId, SessionState } from '@deepseek-ai/dsh-api-session-controller/types'
@@ -101,6 +102,12 @@ function addUsage(cache: CachedTokenUsage, turn: number, step: number, usage: To
 /** Structural token-meter reader used only for request-pressure estimates. */
 interface TokenMeterReader {
   measure(session: unknown): { readonly totalTokens: number }
+}
+
+/** One in-memory envelope plus the responsibility that authorized it. */
+interface EnvelopeEntry {
+  readonly envelope: ExpenditureEnvelope
+  responsibilityId: string
 }
 
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
@@ -236,30 +243,11 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     if (!WRITE_TOOL_NAMES.has(execution.name)) return
     return `This Session is executing a strictly read-only objective responsibility. Tool "${execution.name}" is blocked before dispatch; report findings without changing files.`
   })
-  const expenditureEnvelopes = new Map<string, ExpenditureEnvelope>()
-  const stopExpenditureGuard = ctx.on('llm/stream', (options, next): AsyncIterable<StreamChunk> => {
-    const sessionId = options.sessionId === undefined ? undefined : String(options.sessionId)
-    const envelope = sessionId === undefined ? undefined : expenditureEnvelopes.get(sessionId)
-    if (envelope === undefined) return next()
-    const meter = ctx.get('tokenMeter') as TokenMeterReader | undefined
-    const session = options.sessionId === undefined ? undefined : ctx.sessions.get(options.sessionId)
-    const estimated = meter !== undefined && session !== undefined
-      ? meter.measure(session).totalTokens
-      : Math.ceil(JSON.stringify({
-        messages: options.messages,
-        ...(options.tools === undefined ? {} : { tools: options.tools }),
-        ...(options.toolHistory === undefined ? {} : { toolHistory: options.toolHistory }),
-      }).length / 4)
-    const reservation = envelope.reserve(estimated, options.maxTokens ?? 0)
-    let stream: AsyncIterable<StreamChunk>
-    try {
-      stream = next()
-    } catch (error: unknown) {
-      envelope.release(reservation)
-      throw error
-    }
-    return trackExpenditure(stream, envelope, reservation)
-  }, { prepend: true })
+  const expenditureStore = new ExpenditureEnvelopeStore(ctx)
+  ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.expenditureStoreClose')
+  const expenditureEnvelopes = new Map<string, EnvelopeEntry>()
+  const stopExpenditureGuard = ctx.on('llm/stream', (options, next) =>
+    governedExpenditureStream(ctx, options, next, expenditureEnvelopes, expenditureStore), { prepend: true })
   const tokenTotals = new Map<string, CachedTokenUsage>()
   const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
     const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0, last: null }
@@ -539,7 +527,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           activityName: activity.name,
         }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline ?? 0)
         if (target.hardTokenEnvelope !== undefined) {
-          expenditureEnvelopes.set(target.sessionId, new ExpenditureEnvelope(target.hardTokenEnvelope))
+          expenditureEnvelopes.set(target.sessionId, { envelope: new ExpenditureEnvelope(target.hardTokenEnvelope), responsibilityId: '' })
           hardEnvelopeTargets.add(target.sessionId)
         } else {
           expenditureEnvelopes.delete(target.sessionId)
@@ -559,7 +547,14 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           if (delivery.kind !== 'uncertain') readOnlyTargets.delete(target.sessionId)
           expenditureEnvelopes.delete(target.sessionId)
           hardEnvelopeTargets.delete(target.sessionId)
+          await expenditureStore.delete(target.sessionId).catch(() => undefined)
           supervisor.retract(target.sessionId)
+        } else {
+          const envelopeEntry = expenditureEnvelopes.get(target.sessionId)
+          if (envelopeEntry !== undefined) {
+            envelopeEntry.responsibilityId = delivery.responsibilityId
+            await persistEnvelope(expenditureStore, target.sessionId, envelopeEntry).catch(() => undefined)
+          }
         }
         if (delivery.kind === 'admission-unavailable') {
           interruption = `Prompt not sent to ${target.title}: ${delivery.reason}. Inspect the responsibility ledger before retrying. Remaining prompts were not sent.`
@@ -2227,12 +2222,52 @@ function normalize(value: string): string {
   return value.trim().replace(/\\/gu, '/').replace(/\/+$/u, '').toLocaleLowerCase()
 }
 
-/** Settle one estimated-hard envelope reservation from the provider stream's usage chunk. */
-async function* trackExpenditure(
-  stream: AsyncIterable<StreamChunk>,
-  envelope: ExpenditureEnvelope,
-  reservation: number,
+/** Recover or reserve one estimated-hard envelope around a provider stream. */
+async function* governedExpenditureStream(
+  ctx: Context,
+  options: GenerateOptions,
+  next: () => AsyncIterable<StreamChunk>,
+  envelopes: Map<string, EnvelopeEntry>,
+  store: ExpenditureEnvelopeStore,
 ): AsyncIterable<StreamChunk> {
+  const sessionId = options.sessionId === undefined ? undefined : String(options.sessionId)
+  let entry = sessionId === undefined ? undefined : envelopes.get(sessionId)
+  if (sessionId !== undefined && entry === undefined) {
+    const record = await store.get(sessionId).catch(() => undefined)
+    if (record !== undefined) {
+      entry = {
+        envelope: ExpenditureEnvelope.restore(
+          record.limitTokens,
+          record.consumedTokens,
+          record.unknownUsage,
+          record.exhausted,
+        ),
+        responsibilityId: record.responsibilityId,
+      }
+      envelopes.set(sessionId, entry)
+    }
+  }
+  if (entry === undefined || sessionId === undefined) {
+    yield* next()
+    return
+  }
+  const meter = ctx.get('tokenMeter') as TokenMeterReader | undefined
+  const session = ctx.sessions.get(SessionId(sessionId))
+  const estimated = meter !== undefined && session !== undefined
+    ? meter.measure(session).totalTokens
+    : Math.ceil(JSON.stringify({
+      messages: options.messages,
+      ...(options.tools === undefined ? {} : { tools: options.tools }),
+      ...(options.toolHistory === undefined ? {} : { toolHistory: options.toolHistory }),
+    }).length / 4)
+  const reservation = entry.envelope.reserve(estimated, options.maxTokens ?? 0)
+  let stream: AsyncIterable<StreamChunk>
+  try {
+    stream = next()
+  } catch (error: unknown) {
+    entry.envelope.release(reservation)
+    throw error
+  }
   let usage: EnvelopeUsage | undefined
   let started = false
   try {
@@ -2242,9 +2277,26 @@ async function* trackExpenditure(
       yield chunk
     }
   } finally {
-    if (started) envelope.settle(reservation, usage)
-    else envelope.release(reservation)
+    if (started) {
+      entry.envelope.settle(reservation, usage)
+      await persistEnvelope(store, sessionId, entry).catch(() => undefined)
+    } else {
+      entry.envelope.release(reservation)
+    }
   }
+}
+
+/** Persist the current authorization and settled state of one envelope. */
+async function persistEnvelope(store: ExpenditureEnvelopeStore, sessionId: string, entry: EnvelopeEntry): Promise<void> {
+  await store.put({
+    sessionId,
+    responsibilityId: entry.responsibilityId || 'pending',
+    limitTokens: entry.envelope.limitTokens,
+    consumedTokens: entry.envelope.consumed,
+    unknownUsage: entry.envelope.usageUnknown,
+    exhausted: entry.envelope.isExhausted,
+    updatedAt: new Date().toISOString(),
+  })
 }
 
 /** Add two provider usage records without losing optional cache buckets. */
