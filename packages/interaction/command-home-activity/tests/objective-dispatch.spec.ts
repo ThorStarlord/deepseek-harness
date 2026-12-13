@@ -1,6 +1,6 @@
 import { afterAll, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,7 +18,7 @@ import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
+import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, governedExpenditureStream, registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
 
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 const PURSUE = 'pursue_activity_objective'
@@ -1658,4 +1658,42 @@ it('blocks further provider calls when the hard envelope sees no usage', async (
     for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
   })()).rejects.toThrow(/already blocked/)
   expect(invocations).toBe(1)
+})
+
+it('persists a dispatch envelope and recovers it in a fresh map', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Durable dispatch envelope', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  const stored = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8')) as {
+    tables: { envelopes: Record<string, { sessionId: string; limitTokens: number; consumedTokens: number }> }
+  }
+  expect(stored.tables.envelopes[sent.sessionId]).toMatchObject({ sessionId: sent.sessionId, limitTokens: 10, consumedTokens: 0 })
+  const record = stored.tables.envelopes[sent.sessionId]
+  if (record === undefined) throw new Error('The dispatch did not persist an envelope')
+  const store = {
+    get: async () => record,
+    put: async () => undefined,
+    delete: async () => undefined,
+  }
+  let invocations = 0
+  const next = () => {
+    invocations += 1
+    return (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 0 } }
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+  }
+  const options = {
+    sessionId: sent.sessionId,
+    provider: 'test',
+    model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(1_000) }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of governedExpenditureStream(test.ctx, options as never, next, new Map(), store as never)) { /* consume */ }
+  })()).rejects.toThrow(/envelope/)
+  expect(invocations).toBe(0)
 })
