@@ -177,7 +177,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0 }
     const handle = await ctx.sessionPersistence.open(SessionId(sessionId), 'read', { signal })
     try {
-      const { events } = await handle.read(cached.seq + 1, 1_000, { signal })
+      const { events } = await handle.read(cached.seq + 1, undefined, { signal })
       let tokens = cached.tokens
       for (const event of events) tokens += providerTokenTotal(event)
       const seq = events.at(-1)?.seq ?? cached.seq
