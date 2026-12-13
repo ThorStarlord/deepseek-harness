@@ -247,6 +247,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
   })
   const stopExpenditureGuard = ctx.on('llm/stream', (options, next) =>
     governedExpenditureStream(ctx, options, next, expenditureEnvelopes, expenditureStore), { prepend: true })
+  const releaseExpenditure = async (sessionId: string): Promise<void> => {
+    expenditureEnvelopes.delete(sessionId)
+    await expenditureStore.delete(sessionId).catch(() => undefined)
+  }
   const tokenTotals = new Map<string, CachedTokenUsage>()
   const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
     const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0, last: null }
@@ -575,8 +579,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             // collection or an explicit intervention reconciles the responsibility.
           } else {
             readOnlyTargets.delete(target.sessionId)
-            expenditureEnvelopes.delete(target.sessionId)
-            await expenditureStore.delete(target.sessionId).catch(() => undefined)
+            await releaseExpenditure(target.sessionId)
             supervisor.retract(target.sessionId)
           }
         } else {
@@ -829,6 +832,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         await handle.close()
       }
       ctx.sessionController.cancel({ sessionId })
+      await releaseExpenditure(String(sessionId))
       return `Intervention requested for ${located.target.title} (${sessionId}) under ${activity.name}: ${reason}. Cancellation was admitted; the turn ends aborted. Collection may report the aborted state without recording a completed responsibility report, so reconcile or replace the responsibility. This is not a completion or failure judgment.`
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
