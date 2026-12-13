@@ -246,10 +246,15 @@ async function harness(options: {
   ctx.provide('sessionPersistence', persistence as never)
 
   const registeredTools = new Map<string, ToolDefinition>()
+  const guards: ((execution: { name: string; agent?: Agent }) => string | undefined)[] = []
   ctx.provide('tools', {
     register(definition: ToolDefinition) {
       registeredTools.set(definition.name, definition)
       return () => { registeredTools.delete(definition.name) }
+    },
+    guard(guard: (execution: { name: string; agent?: Agent }) => string | undefined) {
+      guards.push(guard)
+      return () => { guards.splice(guards.indexOf(guard), 1) }
     },
   } as never)
 
@@ -314,6 +319,7 @@ async function harness(options: {
     prompts,
     creations,
     cancellations,
+    guards,
     stateOf,
     unreachable,
     storedEvents,
@@ -1264,4 +1270,21 @@ it('cancels one running receipt target and refuses a repeated intervention', asy
   const repeated = await invoke(test, INTERRUPT, { sessionId: sent.sessionId, reason: 'Again' })
   expect(repeated).toContain('not running')
   expect(test.cancellations).toEqual([sent.sessionId])
+})
+
+it('blocks write tools for a strictly read-only target until its turn ends', async () => {
+  const test = await harness()
+  await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Read-only enforcement', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ])))
+  const guard = test.guards[0]
+  if (guard === undefined) throw new Error('The read-only guard was not registered')
+
+  expect(guard({ name: 'write', agent: test.consumer })).toContain('strictly read-only')
+  expect(guard({ name: 'edit', agent: test.consumer })).toContain('strictly read-only')
+  expect(guard({ name: 'read', agent: test.consumer })).toBeUndefined()
+  expect(guard({ name: 'write', agent: test.api })).toBeUndefined()
+
+  test.consumer.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  expect(guard({ name: 'write', agent: test.consumer })).toBeUndefined()
 })

@@ -165,6 +165,13 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
  * @returns The disposer removing both registrations.
  */
 export function registerActivityObjectiveTools(ctx: Context): () => void {
+  const readOnlyTargets = new Set<string>()
+  const stopReadOnlyGuard = ctx.tools.guard((execution) => {
+    const sessionId = execution.agent?.session.id
+    if (sessionId === undefined || !readOnlyTargets.has(String(sessionId))) return
+    if (!WRITE_TOOL_NAMES.has(execution.name)) return
+    return `This Session is executing a strictly read-only objective responsibility. Tool "${execution.name}" is blocked before dispatch; report findings without changing files.`
+  })
   const tokenTotals = new Map<string, { seq: number; tokens: number }>()
   const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
     const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0 }
@@ -231,6 +238,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
   })
   const stopTargetNotifications = ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
+    readOnlyTargets.delete(String(session.id))
     supervisor.settle(String(session.id))
   })
 
@@ -411,14 +419,20 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           title: target.title,
           activityName: activity.name,
         }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline)
+        if (target.changeKind === 'read-only') readOnlyTargets.add(target.sessionId)
+        else readOnlyTargets.delete(target.sessionId)
         let delivery: Awaited<ReturnType<typeof deliver>>
         try {
           delivery = await deliver(ctx, activity, agent, target, baseline, exec.signal)
         } catch (error: unknown) {
+          readOnlyTargets.delete(target.sessionId)
           supervisor.retract(target.sessionId)
           throw error
         }
-        if (delivery.kind !== 'accepted') supervisor.retract(target.sessionId)
+        if (delivery.kind !== 'accepted') {
+          readOnlyTargets.delete(target.sessionId)
+          supervisor.retract(target.sessionId)
+        }
         if (delivery.kind === 'admission-unavailable') {
           interruption = `Prompt not sent to ${target.title}: ${delivery.reason}. Inspect the responsibility ledger before retrying. Remaining prompts were not sent.`
           break
@@ -733,7 +747,15 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
-  return () => { supervisor.dispose(); stopTargetNotifications(); pursue(); collect(); interrupt(); verify() }
+  return () => {
+    supervisor.dispose()
+    stopTargetNotifications()
+    stopReadOnlyGuard()
+    pursue()
+    collect()
+    interrupt()
+    verify()
+  }
 }
 
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
