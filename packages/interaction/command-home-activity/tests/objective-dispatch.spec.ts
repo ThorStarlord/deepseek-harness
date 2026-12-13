@@ -1286,6 +1286,7 @@ it('blocks write tools for a strictly read-only target beyond its turn end', asy
 
   expect(guard({ name: 'write', agent: test.consumer })).toContain('strictly read-only')
   expect(guard({ name: 'edit', agent: test.consumer })).toContain('strictly read-only')
+  expect(guard({ name: 'subagent', agent: test.consumer })).toContain('Delegation is blocked')
   expect(guard({ name: 'read', agent: test.consumer })).toBeUndefined()
   expect(guard({ name: 'write', agent: test.api })).toBeUndefined()
 

@@ -84,6 +84,9 @@ function addUsage(cache: CachedTokenUsage, turn: number, step: number, usage: To
 /** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
 
+/** Delegation tools can create a child that writes outside the parent Session's guard. */
+const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork'])
+
 /** Bounds for the bounded path-level comparison shown at collection and verification. */
 const MAX_BASELINE_EXAMPLES = 5
 const MAX_COMPARISON_PATHS = 8
@@ -196,6 +199,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
   const stopReadOnlyGuard = ctx.tools.guard((execution) => {
     const sessionId = execution.agent?.session.id
     if (sessionId === undefined || !readOnlyTargets.has(String(sessionId))) return
+    if (DELEGATION_TOOL_NAMES.has(execution.name)) {
+      return 'This Session is executing a strictly read-only objective responsibility. Delegation is blocked because a spawned agent could write outside this Session\'s guard.'
+    }
     if (!WRITE_TOOL_NAMES.has(execution.name)) return
     return `This Session is executing a strictly read-only objective responsibility. Tool "${execution.name}" is blocked before dispatch; report findings without changing files.`
   })
