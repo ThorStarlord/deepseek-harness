@@ -126,9 +126,11 @@ async function harness(options: {
   const coordinatorWorkspace = workspace('00000000-0000-4000-8000-000000000001', 'Coordinator', join(root, 'coordinator'))
   const consumerWorkspace = workspace('00000000-0000-4000-8000-000000000002', 'Consumer project', join(root, 'consumer'))
   const apiWorkspace = workspace('00000000-0000-4000-8000-000000000003', 'API project', join(root, 'api'))
+  const archivedSessionIds: SessionId[] = []
   ctx.provide('workspaceRegistry', {
     get: (id: string) => workspaces.get(id),
     list: () => [...workspaces.values()],
+    archivedSessionIds,
   } as never)
 
   const agents = new Map<string, Agent>()
@@ -320,6 +322,7 @@ async function harness(options: {
     creations,
     cancellations,
     guards,
+    archivedSessionIds,
     stateOf,
     unreachable,
     storedEvents,
@@ -1384,4 +1387,18 @@ it('refuses to interrupt a running receipt target whose admitted prompt is absen
   const interrupted = await invoke(test, INTERRUPT, { sessionId: sent.sessionId, reason: 'Budget exceeded' })
   expect(interrupted).toContain('does not contain this responsibility')
   expect(test.cancellations).toEqual([])
+})
+
+it('never selects an archived root Session for a new objective', async () => {
+  const test = await harness()
+  const archived = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(archived.id)
+  test.archivedSessionIds.push(archived.id)
+
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Skip archived work', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  expect(sent).toBeDefined()
+  expect(sent?.sessionId).not.toBe(String(archived.id))
 })

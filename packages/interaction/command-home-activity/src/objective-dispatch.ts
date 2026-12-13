@@ -1481,8 +1481,9 @@ export async function resolveTargets(ctx: Context, paths: readonly string[], coo
     if (workspace === undefined) throw new Error(`No registered Workspace has the path "${path}".`)
     if (matches.length > 1) throw new Error(`Workspace path "${path}" is ambiguous.`)
     const candidates: { readonly id: SessionId; readonly createdAt: number; readonly busy: boolean; readonly blank: boolean }[] = []
+    const archived = ctx.workspaceRegistry.archivedSessionIds
     for (const id of new Set(workspace.sessionIds)) {
-      if (id === coordinatorId) continue
+      if (id === coordinatorId || archived.includes(id)) continue
       const header = ctx.agents.get(id)?.session.header ?? (await ctx.sessionPersistence.stat(id))?.header
       if (header?.id !== id || header.origin === 'subagent' || header.cwd !== workspace.path) continue
       candidates.push({
@@ -1638,7 +1639,7 @@ function renderReview(
         : 'Targets are instructed not to create, modify, or delete repository files; their own Session permissions are unchanged.',
     'It creates only the listed root Sessions, using the current default permission preset for new Sessions. It does not change existing Session permissions or repository permissions.',
     'The approved authority, allowed paths, and instruction-only enforcement boundary are recorded with each responsibility. Detected changes remain target self-reports until the coordinator inspects the working tree.',
-    'An existing idle root Session is reused; when several exist, the newest idle one is selected and named above.',
+    'Archived root Sessions are excluded from reuse; when several eligible idle Sessions exist, the newest is selected and named above.',
     'Targets answer under their own Session permissions; these instructions do not grant permissions beyond them.',
   ].join('\n')
 }
