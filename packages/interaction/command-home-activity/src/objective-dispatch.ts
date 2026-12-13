@@ -2241,7 +2241,7 @@ export async function* governedExpenditureStream(
   const sessionId = options.sessionId === undefined ? undefined : String(options.sessionId)
   let entry = sessionId === undefined ? undefined : envelopes.get(sessionId)
   if (sessionId !== undefined && entry === undefined) {
-    const record = await store.get(sessionId).catch(() => undefined)
+    const record = await store.get(sessionId)
     if (record !== undefined) {
       entry = {
         envelope: ExpenditureEnvelope.restore(

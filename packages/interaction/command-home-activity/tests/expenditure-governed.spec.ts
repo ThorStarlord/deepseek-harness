@@ -93,3 +93,21 @@ describe('governed expenditure restart recovery', () => {
     expect(invocations).toBe(0)
   })
 })
+
+it('refuses to invoke the provider when durable state cannot be read', async () => {
+  const store = {
+    async get() {
+      throw new Error('storage unavailable')
+    },
+    async put() {},
+    async delete() {},
+  }
+  let invocations = 0
+  const next = () => {
+    invocations += 1
+    return stream([{ type: 'finish', reason: { kind: 'completed' } }])
+  }
+  await expect(consume(governedExpenditureStream(fakeContext() as never, options as never, next, new Map() as never, store as never)))
+    .rejects.toThrow(/storage unavailable/)
+  expect(invocations).toBe(0)
+})
