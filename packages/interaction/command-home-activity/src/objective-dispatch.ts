@@ -287,7 +287,15 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       } catch (_error: unknown) {
         // Token usage is advisory; an unreadable log leaves the inactivity signal intact.
       }
-      return { cursor: state.cursor, running: state.running, ...(tokens === undefined ? {} : { tokens }) }
+      const expenditure = expenditureEnvelopes.get(sessionId)
+      return {
+        cursor: state.cursor,
+        running: state.running,
+        ...(tokens === undefined ? {} : { tokens }),
+        ...(expenditure === undefined ? {} : {
+          expenditure: { consumed: expenditure.envelope.consumed, limit: expenditure.envelope.limitTokens },
+        }),
+      }
     },
     onSettle: (sessionId, target) => {
       const coordinator = ctx.agents.get(target.coordinatorId)
@@ -308,6 +316,18 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         content: [{
           type: 'text',
           text: `Activity objective progress: target "${target.title}" (${sessionId}) has produced no new session event for more than ${Math.round(STALL_AFTER_MS / 60_000)} minutes. Do not infer completion. Collect the status, then prepare a bounded replacement responsibility with a new approval or ask the owner to cancel.`,
+        }],
+      }))
+      return true
+    },
+    onExpenditure: (sessionId, target, consumedTokens, limitTokens) => {
+      const coordinator = ctx.agents.get(target.coordinatorId)
+      if (coordinator === undefined) return false
+      coordinator.inject(createUserMessage({
+        source: { kind: 'user' },
+        content: [{
+          type: 'text',
+          text: `Activity hard-envelope review: target "${target.title}" (${sessionId}) has consumed ${consumedTokens.toLocaleString('en-US')} provider tokens against its estimated-hard envelope of ${limitTokens.toLocaleString('en-US')} for "${target.activityName}". This is a soft review threshold, not a completion or failure claim. Assess marginal value now; later requests will be refused once the envelope is exhausted.`,
         }],
       }))
       return true
