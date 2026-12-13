@@ -1419,3 +1419,17 @@ it('targets an explicitly selected root Session instead of the automatic newest 
   expect(test.approvalReasons[0]).toContain('(explicitly selected)')
   expect(test.prompts[0]?.sessionId).toBe(chosen.id)
 })
+
+it('refuses an explicitly selected archived root Session', async () => {
+  const test = await harness()
+  const archived = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(archived.id)
+  test.archivedSessionIds.push(archived.id)
+
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Archived explicit target', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { sessionId: String(archived.id) }),
+  ]))).catch((cause: unknown) => cause)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('archived')
+  expect(test.prompts).toEqual([])
+})
