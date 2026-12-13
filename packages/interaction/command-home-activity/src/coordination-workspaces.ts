@@ -27,6 +27,7 @@ interface WorkspaceTarget {
   readonly coordinator: boolean
   readonly rootSessions: number
   readonly loaded: number
+  readonly archived: number
 }
 
 /** One registered Workspace whose stored Session headers could not be read. */
@@ -47,7 +48,7 @@ const OUTPUT = {
 export function registerActivityCoordinationWorkspacesTool(ctx: Context): () => void {
   return ctx.tools.register(defineTool({
     name: TOOL_NAME,
-    description: 'List the project Workspaces this Harness has registered, with the exact absolute root to name and the number of existing root Sessions each holds. Call it before proposing an objective so the owner does not have to type repository paths, and instead of inspecting Harness storage. Read-only: it never starts, resumes, or messages a Session, and reads no Session content. The owner still chooses the coordination scope.',
+    description: 'List the project Workspaces this Harness has registered, with the exact absolute root to name and the eligible/loaded/archived root Session counts each holds. Call it before proposing an objective so the owner does not have to type repository paths, and instead of inspecting Harness storage. Read-only: it never starts, resumes, or messages a Session, and reads no Session content. The owner still chooses the coordination scope.',
     parameters: {},
     output: OUTPUT,
     async execute(_args, exec) {
@@ -64,11 +65,17 @@ export function registerActivityCoordinationWorkspacesTool(ctx: Context): () => 
         exec.signal.throwIfAborted()
         const roots: SessionId[] = []
         let loaded = 0
+        let archived = 0
         let readable = true
+        const archivedIds = ctx.workspaceRegistry.archivedSessionIds
         for (const sessionId of new Set(workspace.sessionIds)) {
           try {
             const header = ctx.agents.get(sessionId)?.session.header ?? (await ctx.sessionPersistence.stat(sessionId))?.header
             if (header?.id !== sessionId || header.origin === 'subagent' || header.cwd !== workspace.path) continue
+            if (archivedIds.includes(sessionId)) {
+              archived += 1
+              continue
+            }
             roots.push(sessionId)
             if (ctx.agents.get(sessionId) !== undefined) loaded += 1
           } catch (_error: unknown) {
@@ -85,6 +92,7 @@ export function registerActivityCoordinationWorkspacesTool(ctx: Context): () => 
           coordinator: roots.includes(agent.session.id),
           rootSessions: roots.length,
           loaded,
+          archived,
         })
       }
       return render(targets, unreadable, workspaces.length - Math.min(workspaces.length, MAX_WORKSPACES))
@@ -133,7 +141,7 @@ function render(targets: readonly WorkspaceTarget[], unreadable: readonly Unread
   }
   lines.push(
     '',
-    'An objective target may have one existing root Session, which is reused, or no root Session, in which case the objective route creates one. When several root Sessions exist, the objective route reuses the newest idle one and names its exact identity in the approval review; the owner can use Coordinate Activity to target a different Session explicitly.',
+    'An objective target may have one eligible root Session, which is reused, or no eligible root Session, in which case the objective route creates one. Archived root Sessions are excluded. When several eligible root Sessions exist, the objective route reuses the newest idle one and names its exact identity in the approval review. This route does not yet accept an explicit Session target; Coordinate Activity is for previewing context, not for selecting this objective\'s target.',
     'For an objective that spans these Workspaces, call pursue_activity_objective with one bounded responsibility per Workspace instead of investigating several repositories directly in this conversation. It reuses the single existing root Session and creates one when none exists.',
     'Choose the Workspace whose registered purpose matches the objective. Do not target this conversation, and do not read Harness storage to identify a Session.',
   )
@@ -141,9 +149,12 @@ function render(targets: readonly WorkspaceTarget[], unreadable: readonly Unread
 }
 
 function describeTargets(target: WorkspaceTarget): string {
-  if (target.rootSessions === 0) return 'no existing root Session'
-  if (target.rootSessions === 1) return target.loaded === 1 ? '1 root Session, loaded' : '1 root Session, not loaded'
-  return `${target.rootSessions} root Sessions; the owner must choose one in Coordinate Activity`
+  const archived = target.archived > 0 ? `; ${target.archived} archived ignored` : ''
+  if (target.rootSessions === 0) return target.archived > 0
+    ? `${target.archived} archived root Sessions ignored; no eligible root Session`
+    : 'no existing root Session'
+  if (target.rootSessions === 1) return `1 eligible root Session, ${target.loaded === 1 ? 'loaded' : 'not loaded'}${archived}`
+  return `${target.rootSessions} eligible root Sessions, ${target.loaded} loaded${archived}`
 }
 
 /** Trim one model-visible field to a bounded length without splitting a surrogate pair. */

@@ -16,6 +16,7 @@ interface FixtureOptions {
   readonly stored?: readonly SessionId[]
   readonly failFor?: readonly SessionId[]
   readonly child?: readonly SessionId[]
+  readonly archived?: readonly SessionId[]
 }
 
 /** A live Agent stand-in whose identity is stable, because the tool requires the exact registered instance. */
@@ -53,9 +54,11 @@ async function fixture(options: FixtureOptions = {}) {
     }
   }
   ctx.provide('agents', { get: (id: SessionId) => agents.get(id) } as never)
+  const archivedSessionIds = [...(options.archived ?? [])]
   ctx.provide('workspaceRegistry', {
     list: () => workspaces,
     get: (id: WorkspaceId) => workspaces.find(item => item.id === id),
+    archivedSessionIds,
   } as never)
   const originOf = (id: SessionId): 'subagent' | undefined => (options.child?.includes(id) === true ? 'subagent' : undefined)
   const stored = options.stored ?? workspaces.flatMap(workspace => workspace.sessionIds)
@@ -93,8 +96,8 @@ it('names the coordinator Workspace, counts root Sessions, and never prints a Se
   const f = await fixture()
   const text = await f.run()
   expect(text).toContain('- Coordinator — C:/Projects/coordinator — this conversation (not a target)')
-  expect(text).toContain('- Consumer — C:/Projects/consumer — 3 root Sessions; the owner must choose one in Coordinate Activity')
-  expect(text).toContain('no root Session, in which case the objective route creates one')
+  expect(text).toContain('- Consumer — C:/Projects/consumer — 3 eligible root Sessions, 1 loaded')
+  expect(text).toContain('no eligible root Session, in which case the objective route creates one')
   expect(text).toContain('call pursue_activity_objective with one bounded responsibility per Workspace')
   expect(text).not.toContain('other')
   expect(text).not.toContain('child')
@@ -114,14 +117,14 @@ it('counts only real root Sessions and marks a loaded one', async () => {
     child: [child],
   })
   const text = await f.run()
-  expect(text).toContain('- Single — C:/Projects/single — 1 root Session, loaded')
+  expect(text).toContain('- Single — C:/Projects/single — 1 eligible root Session, loaded')
 })
 
 it('reports unreadable Workspaces instead of inventing a target count', async () => {
   const f = await fixture({ failFor: [missing] })
   const text = await f.run()
   expect(text).toContain('- Consumer — C:/Projects/consumer — Session headers unreadable')
-  expect(text).not.toContain('root Sessions; the owner must choose one')
+  expect(text).not.toContain('must choose one')
 })
 
 it('refuses a child, a missing or an unregistered Agent', async () => {
@@ -131,4 +134,10 @@ it('refuses a child, a missing or an unregistered Agent', async () => {
   await expect(f.runWithoutAgent()).rejects.toThrow('requires the live root DSH Agent')
   await expect(f.run({ id: 'stranger', session: { id: 'stranger', header: { id: 'stranger', cwd: 'C:/x' } } }))
     .rejects.toThrow('requires the live root DSH Agent')
+})
+
+it('reports archived root Sessions separately instead of counting them as eligible', async () => {
+  const f = await fixture({ archived: [other] })
+  const text = await f.run()
+  expect(text).toContain('- Consumer — C:/Projects/consumer — 2 eligible root Sessions, 0 loaded; 1 archived ignored')
 })
