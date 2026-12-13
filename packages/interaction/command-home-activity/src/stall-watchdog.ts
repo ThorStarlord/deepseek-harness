@@ -1,4 +1,4 @@
-/** Supervision of admitted objective targets: settlement notices and inactivity stalls. */
+/** Supervision of admitted objective targets: settlement notices, inactivity stalls, and token-budget notices. */
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { observeProgress, type ProgressClock } from './progress-clock.ts'
 
@@ -18,6 +18,8 @@ export interface SupervisedTargetState {
   readonly cursor: number
   /** Whether the target is running. */
   readonly running: boolean
+  /** Cumulative provider-reported tokens observed for the target, when readable. */
+  readonly tokens?: number
 }
 
 /** External effects one watchdog instance depends on. */
@@ -34,11 +36,18 @@ export interface StallWatchdogOptions {
    * @returns True when the notice was delivered; false re-arms the next interval.
    */
   readonly onStall: (sessionId: string, target: SupervisedTarget) => boolean
+  /** Called at most once when a target's consumed token total reaches its budget.
+   * @returns True when the notice was delivered; false retries on the next observation.
+   */
+  readonly onBudget?: (sessionId: string, target: SupervisedTarget, consumedTokens: number, tokenBudget: number) => boolean
 }
 
 interface SupervisedEntry {
   readonly target: SupervisedTarget
   readonly progress: ProgressClock
+  readonly tokenBudget: number | undefined
+  readonly tokenBaseline: number
+  budgetNotified: boolean
   checking: boolean
 }
 
@@ -65,12 +74,24 @@ export class StallWatchdog {
    * @param target - Routing facts for notices.
    * @param cursor - Cursor observed when the prompt was admitted.
    * @param now - Admission time in milliseconds, the origin of the first inactivity interval.
+   * @param tokenBudget - Optional cumulative provider-token budget for this responsibility.
+   * @param tokenBaseline - Provider tokens already observed in the target before admission.
    */
-  watch(sessionId: string, target: SupervisedTarget, cursor: number, now = Date.now()): void {
+  watch(
+    sessionId: string,
+    target: SupervisedTarget,
+    cursor: number,
+    now = Date.now(),
+    tokenBudget?: number,
+    tokenBaseline = 0,
+  ): void {
     if (this.disposed) return
     this.entries.set(sessionId, {
       target,
       progress: { cursor, lastProgressAt: now, notified: false },
+      tokenBudget,
+      tokenBaseline,
+      budgetNotified: false,
       checking: false,
     })
   }
@@ -119,6 +140,16 @@ export class StallWatchdog {
     try {
       const state = await this.options.readState(sessionId, AbortSignal.timeout(5_000))
       if (this.entries.get(sessionId) !== entry) return
+      if (!entry.budgetNotified && entry.tokenBudget !== undefined && state.tokens !== undefined
+        && state.tokens - entry.tokenBaseline >= entry.tokenBudget) {
+        const onBudget = this.options.onBudget
+        if (onBudget === undefined) {
+          entry.budgetNotified = true
+        } else if (onBudget(sessionId, entry.target, state.tokens - entry.tokenBaseline, entry.tokenBudget)) {
+          entry.budgetNotified = true
+          return
+        }
+      }
       if (!observeProgress(entry.progress, state.cursor, state.running, now, this.options.stallAfterMs)) return
       if (!this.options.onStall(sessionId, entry.target)) entry.progress.notified = false
     } catch (_error: unknown) {

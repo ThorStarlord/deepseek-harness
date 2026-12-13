@@ -23,6 +23,7 @@ import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, regis
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 const PURSUE = 'pursue_activity_objective'
 const COLLECT = 'collect_activity_objective_results'
+const INTERRUPT = 'interrupt_activity_objective'
 const VERIFY = 'record_activity_verification'
 
 const roots: string[] = []
@@ -72,6 +73,7 @@ interface TargetInput {
   readonly allowedPaths?: string[]
   readonly protectedPaths?: string[]
   readonly verification?: string[]
+  readonly tokenBudget?: number
 }
 
 /** Minimal structural view of the receipt the pursue result ends with. */
@@ -86,6 +88,7 @@ interface ReceiptTarget {
   readonly changeKind?: string
   readonly allowedPaths?: string[]
   readonly verification?: string[]
+  readonly tokenBudget?: number
   readonly baselinePathCount: number
 }
 
@@ -141,6 +144,7 @@ async function harness(options: {
   }
   const prompts: PromptRecord[] = []
   const creations: string[] = []
+  const cancellations: string[] = []
   const unreachable = new Set<string>()
   ctx.provide('sessionController', {
     async state(request: { sessionId: SessionId }) {
@@ -161,6 +165,11 @@ async function harness(options: {
         sessionId: request.sessionId,
         text: request.content.map(part => part.text).join('\n'),
       })
+      return { accepted: true }
+    },
+    async cancel(request: { sessionId: SessionId }) {
+      cancellations.push(request.sessionId)
+      stateOf(request.sessionId).running = false
       return { accepted: true }
     },
     async wait(request: { sessionId: SessionId }) {
@@ -304,6 +313,7 @@ async function harness(options: {
     get userQuestionAsks() { return userQuestionAsks },
     prompts,
     creations,
+    cancellations,
     stateOf,
     unreachable,
     storedEvents,
@@ -321,6 +331,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
   allowedPaths?: string[]
   protectedPaths?: string[]
   verification?: string[]
+  tokenBudget?: number
 } = {}): TargetInput {
   return {
     path: workspace.path,
@@ -333,6 +344,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
     ...(options.allowedPaths === undefined ? {} : { allowedPaths: options.allowedPaths }),
     ...(options.protectedPaths === undefined ? {} : { protectedPaths: options.protectedPaths }),
     ...(options.verification === undefined ? {} : { verification: options.verification }),
+    ...(options.tokenBudget === undefined ? {} : { tokenBudget: options.tokenBudget }),
   }
 }
 
@@ -1211,3 +1223,45 @@ it('compares the current tree with the dispatch baseline for collected write wor
   expect(unavailable).toContain('Host baseline comparison unavailable')
   expect(unavailable).toContain('Do not treat missing evidence as no change')
 }, 60_000)
+
+it('carries a responsibility token budget into the review, prompt and receipt', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Audit with a resource bound', [
+    target(test.consumerWorkspace, 'Audit the consumer loader', { tokenBudget: 1_234 }),
+  ]))
+
+  expect(test.approvalReasons[0]).toContain('Token budget: 1,234 provider tokens')
+  expect(test.prompts[0]?.text).toContain('cumulative provider-token budget of 1,234 tokens')
+  expect(receiptOf(result).targets[0]?.tokenBudget).toBe(1_234)
+})
+it('cancels one running receipt target and refuses a repeated intervention', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Stop an unproductive target', [
+    target(test.consumerWorkspace, 'Audit the consumer loader'),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  expect(sent).toBeDefined()
+  if (sent === undefined) throw new Error('dispatch did not produce a target receipt')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify({}),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1,
+    step: 1,
+    message: createToolResultMessage({
+      callId: call.data.callId,
+      content: [{ type: 'text', text: result }],
+      isError: false,
+    }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  test.stateOf(SessionId(sent.sessionId)).running = true
+
+  const interrupted = await invoke(test, INTERRUPT, { sessionId: sent.sessionId, reason: 'Budget exceeded' })
+  expect(interrupted).toContain('Intervention requested')
+  expect(interrupted).toContain('Budget exceeded')
+  expect(test.cancellations).toEqual([sent.sessionId])
+
+  const repeated = await invoke(test, INTERRUPT, { sessionId: sent.sessionId, reason: 'Again' })
+  expect(repeated).toContain('not running')
+  expect(test.cancellations).toEqual([sent.sessionId])
+})

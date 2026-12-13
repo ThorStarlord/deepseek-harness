@@ -37,6 +37,7 @@ import { z } from 'zod'
 const PURSUE = 'pursue_activity_objective'
 const COLLECT = 'collect_activity_objective_results'
 const RECORD_VERIFICATION = 'record_activity_verification'
+const INTERRUPT = 'interrupt_activity_objective'
 const MAX_TARGETS = 4
 const MAX_RECEIPTS = 8
 const MAX_RESULT_CHARS = 6_000
@@ -45,6 +46,14 @@ const MAX_LEDGER_SUMMARY = 4_000
 const STALL_AFTER_MS = 5 * 60_000
 const MAX_COLLECT_WAIT_MS = 10_000
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
+
+/** Sum one durable assistant settlement's provider usage, when present. */
+function providerTokenTotal(event: SessionEvent): number {
+  if (event.type !== 'assistant/message') return 0
+  const usage = event.data.usage
+  if (usage === undefined) return 0
+  return usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+}
 
 /** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
@@ -93,6 +102,8 @@ interface ResponsibilityDraft {
   readonly allowedPaths: readonly string[]
   readonly protectedPaths: readonly string[]
   readonly verification: readonly string[]
+  /** Optional cumulative provider-token budget for this responsibility. */
+  readonly tokenBudget?: number | undefined
 }
 
 /** One resolved target Session with the responsibility authorized for it. */
@@ -142,6 +153,7 @@ const receiptSchema = z.object({
     allowedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     protectedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     verification: z.array(z.string().min(1).max(300)).max(8).default([]),
+    tokenBudget: z.number().int().positive().max(2_000_000).optional(),
     baselinePathCount: z.number().int().nonnegative().default(0),
   })).min(1).max(MAX_TARGETS),
 })
@@ -153,12 +165,33 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
  * @returns The disposer removing both registrations.
  */
 export function registerActivityObjectiveTools(ctx: Context): () => void {
+  const tokenTotals = new Map<string, { seq: number; tokens: number }>()
+  const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
+    const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0 }
+    const handle = await ctx.sessionPersistence.open(SessionId(sessionId), 'read', { signal })
+    try {
+      const { events } = await handle.read(cached.seq + 1, 1_000, { signal })
+      let tokens = cached.tokens
+      for (const event of events) tokens += providerTokenTotal(event)
+      const seq = events.at(-1)?.seq ?? cached.seq
+      tokenTotals.set(sessionId, { seq, tokens })
+      return tokens
+    } finally {
+      await handle.close()
+    }
+  }
   const supervisor = new StallWatchdog({
     intervalMs: 30_000,
     stallAfterMs: STALL_AFTER_MS,
     readState: async (sessionId, signal) => {
       const state = await ctx.sessionController.state({ sessionId: SessionId(sessionId) }, signal)
-      return { cursor: state.cursor, running: state.running }
+      let tokens: number | undefined
+      try {
+        tokens = await readTargetTokens(sessionId, signal)
+      } catch (_error: unknown) {
+        // Token usage is advisory; an unreadable log leaves the inactivity signal intact.
+      }
+      return { cursor: state.cursor, running: state.running, ...(tokens === undefined ? {} : { tokens }) }
     },
     onSettle: (sessionId, target) => {
       const coordinator = ctx.agents.get(target.coordinatorId)
@@ -179,6 +212,18 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         content: [{
           type: 'text',
           text: `Activity objective progress: target "${target.title}" (${sessionId}) has produced no new session event for more than ${Math.round(STALL_AFTER_MS / 60_000)} minutes. Do not infer completion. Collect the status, then prepare a bounded replacement responsibility with a new approval or ask the owner to cancel.`,
+        }],
+      }))
+      return true
+    },
+    onBudget: (sessionId, target, consumedTokens, tokenBudget) => {
+      const coordinator = ctx.agents.get(target.coordinatorId)
+      if (coordinator === undefined) return false
+      coordinator.inject(createUserMessage({
+        source: { kind: 'user' },
+        content: [{
+          type: 'text',
+          text: `Activity resource notice: target "${target.title}" (${sessionId}) has consumed ${consumedTokens.toLocaleString('en-US')} provider tokens against its ${tokenBudget.toLocaleString('en-US')} budget for "${target.activityName}". This is an early warning, not a completion or failure claim. Collect the current status, then decide whether to continue, narrow the responsibility, replace it with a new approval, or ask the owner to cancel.`,
         }],
       }))
       return true
@@ -214,6 +259,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             allowedPaths: { type: 'array', description: 'Optional repository-relative paths or globs this target may modify. A path ending in "/" authorizes every path under that directory; a path containing "*" is a simple glob; otherwise the path must match exactly. Required, with at least one entry, when changeKind is implementation; analysis uses these only for artifacts.' },
             protectedPaths: { type: 'array', description: 'Optional repository-relative paths or globs that must not change. A change to a protected path fails verification even when the path is also allowed.' },
             verification: { type: 'array', description: 'Optional repository-relative checks or commands the target should run and report.' },
+            tokenBudget: { type: 'number', description: 'Optional positive cumulative provider-token budget for this responsibility, at most 2,000,000. The supervisor observes durable provider usage every 30 seconds and sends one early budget notice at the threshold; it never cancels the target automatically.' },
           },
         },
       },
@@ -351,11 +397,20 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           interruption = `Target ${target.title} became busy before dispatch; remaining prompts were not sent.`
           break
         }
+        let tokenBaseline = 0
+        if (target.tokenBudget !== undefined) {
+          try {
+            tokenBaseline = await readTargetTokens(target.sessionId, exec.signal)
+          } catch (error: unknown) {
+            if (exec.signal.aborted) throw error
+            tokenBaseline = 0
+          }
+        }
         supervisor.watch(target.sessionId, {
           coordinatorId: agent.session.id,
           title: target.title,
           activityName: activity.name,
-        }, state.cursor)
+        }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline)
         let delivery: Awaited<ReturnType<typeof deliver>>
         try {
           delivery = await deliver(ctx, activity, agent, target, baseline, exec.signal)
@@ -382,6 +437,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           allowedPaths: [...target.allowedPaths],
           protectedPaths: [...target.protectedPaths],
           verification: [...target.verification],
+          ...(target.tokenBudget === undefined ? {} : { tokenBudget: target.tokenBudget }),
           baselinePathCount: baseline?.entries.length ?? 0,
           responsibilityId: delivery.responsibilityId,
           requestId: delivery.requestId,
@@ -538,6 +594,42 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
+  const interrupt = ctx.tools.register(defineTool({
+    name: INTERRUPT,
+    description: 'Cancel the current turn of one running target named by a native objective receipt in this coordinating Session. Use it when a budget or stall notice shows that continuing is unlikely to produce useful progress. It records no completion or failure judgment; collect the target afterward to preserve its partial report and decide the next responsibility. It cannot cancel a Session no recent receipt names and cannot change the target\'s permissions.',
+    parameters: {
+      sessionId: { type: 'string', required: true, description: 'Exact target Session id named by a native objective receipt of this coordinator.' },
+      reason: { type: 'string', required: true, description: 'One-line reason for the intervention, shown in the result.' },
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      const agent = requireLiveRoot(ctx, exec.agent)
+      exec.signal.throwIfAborted()
+      const reason = singleLine(args.reason, 'Intervention reason', 500)
+      const receipts = objectiveReceipts(agent.session.snapshotEvents(), agent.session.id)
+      const candidates = receiptTargetsFor(receipts, args.sessionId)
+      const located = candidates.find(candidate => !hasRecordedReport(ctx, candidate.receipt.activityId, candidate.target))
+        ?? candidates[0]
+      if (located === undefined) {
+        throw new Error('Interrupt only a Session named by a recent native objective receipt in this coordinator.')
+      }
+      const activity = ctx.homeActivities.get(ActivityId(located.receipt.activityId))
+      if (activity === undefined) throw new Error('The receipt Activity is no longer available.')
+      validateReceiptTarget(ctx, activity, located.receipt.coordinatorWorkspaceId, agent.session.id, located.target)
+      const sessionId = SessionId(located.target.sessionId)
+      const header = ctx.agents.get(sessionId)?.session.header ?? (await ctx.sessionPersistence.stat(sessionId))?.header
+      if (header?.id !== sessionId || header.origin === 'subagent' || header.cwd !== located.target.path) {
+        throw new Error('The receipt target no longer matches its root Session.')
+      }
+      const state = await ctx.sessionController.state({ sessionId }, exec.signal)
+      if (!state.running) {
+        return `Intervention not requested for ${located.target.title} (${sessionId}): the target is not running. Reason supplied: ${reason}`
+      }
+      ctx.sessionController.cancel({ sessionId })
+      return `Intervention requested for ${located.target.title} (${sessionId}) under ${activity.name}: ${reason}. Cancellation was admitted; collect the target to preserve its partial report and decide the next responsibility. This is not a completion or failure judgment.`
+    },
+  }), { when: ({ agent }) => isCandidate(ctx, agent) })
+
   const verify = ctx.tools.register(defineTool({
     name: RECORD_VERIFICATION,
     description: 'Record independent verification evidence for one target report already collected from a native objective receipt in this coordinating Session. Use it after inspecting the exact target working tree, diff, and checks; it records what was detected and whether the responsibility appears accomplished. The evidence is attributed to this coordinator Session and remains separate from the target self-report. It does not accept or decline the result on the owner\'s behalf and does not dispatch work.',
@@ -641,7 +733,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
-  return () => { supervisor.dispose(); stopTargetNotifications(); pursue(); collect(); verify() }
+  return () => { supervisor.dispose(); stopTargetNotifications(); pursue(); collect(); interrupt(); verify() }
 }
 
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
@@ -704,6 +796,7 @@ function responsibilityDrafts(value: readonly unknown[], changeKind: ChangeKind)
       allowedPaths,
       protectedPaths: allowedPathList(record.protectedPaths, `Target ${index + 1} protectedPaths`, false),
       verification: scopeList(record.verification, `Target ${index + 1} verification`, false),
+      tokenBudget: tokenBudgetValue(record.tokenBudget, index + 1),
     }
     const authorization = durableAuthorization(draft)
     if (authorization.inScope.length > 32 || authorization.outOfScope.length > 32) {
@@ -718,6 +811,15 @@ function objectiveChangeKind(value: unknown): ChangeKind {
   if (value === undefined || value === null) return 'read-only'
   if (value === 'read-only' || value === 'analysis' || value === 'implementation') return value
   throw new Error('changeKind must be read-only, analysis, or implementation.')
+}
+
+/** Validate an optional responsibility token budget. */
+function tokenBudgetValue(value: unknown, index: number): number | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > 2_000_000) {
+    throw new Error(`Target ${index} tokenBudget must be a positive integer no greater than 2,000,000.`)
+  }
+  return value
 }
 
 /** Validate repository-relative implementation paths; absolute paths and traversal are refused. */
@@ -1453,6 +1555,7 @@ function renderResponsibility(target: PlannedTarget, index: number): string[] {
     ...(target.allowedPaths.length === 0 ? [] : [`   ${pathLabel}: ${target.allowedPaths.join(' | ')}`]),
     ...(target.protectedPaths.length === 0 ? [] : [`   Protected paths: ${target.protectedPaths.join(' | ')}`]),
     ...(target.verification.length === 0 ? [] : [`   Verification: ${target.verification.join(' | ')}`]),
+    ...(target.tokenBudget === undefined ? [] : [`   Token budget: ${target.tokenBudget.toLocaleString('en-US')} provider tokens (early notice only; no automatic cancellation)`]),
     `   Task: ${target.task}`,
     `   Expected outcome: ${target.expectedOutcome}`,
     `   In scope: ${target.inScope.join(' | ')}`,
@@ -1538,6 +1641,7 @@ function renderTask(activity: Activity, target: Target, responsibilityId: Activi
     ...(target.outOfScope.length === 0 ? [] : [`Out of scope: ${target.outOfScope.join(' | ')}`]),
     ...(target.prerequisites.length === 0 ? [] : [`Prerequisites: ${target.prerequisites.join(' | ')}`]),
     ...(target.conflictingWork.length === 0 ? [] : [`Known conflicting work: ${target.conflictingWork.join(' | ')}`]),
+    ...(target.tokenBudget === undefined ? [] : [`Resource supervision: this responsibility has a cumulative provider-token budget of ${target.tokenBudget.toLocaleString('en-US')} tokens. The coordinator receives one early notice at the threshold and decides whether to continue, narrow, or stop the work.`]),
     ...authority,
     'For meaningful progress or blockers, call report_activity_responsibility_status with the Activity ID and Responsibility ID above. That report is only your self-report; it does not mark the work verified, accepted, or complete.',
     'Work under this Session\'s own runtime, permissions, and repository context; this authorization does not grant new permissions.',
