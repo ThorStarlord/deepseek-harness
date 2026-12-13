@@ -1697,3 +1697,16 @@ it('persists a dispatch envelope and recovers it in a fresh map', async () => {
   })()).rejects.toThrow(/envelope/)
   expect(invocations).toBe(0)
 })
+
+it('refuses to replace an explicitly selected busy target with a fallback', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const explicit = target(test.consumerWorkspace, 'Survey the consumer module', {
+    sessionId: String(test.consumer.session.id),
+  })
+  test.stateOf(test.consumer.session.id).running = true
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Explicit target identity', [explicit]))
+  expect(result).toContain('explicitly selected Session')
+  expect(result).toContain('was not replaced with a fallback')
+  expect(test.prompts).toHaveLength(0)
+  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toHaveLength(0)
+})

@@ -477,6 +477,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, reviewed)
         let state = await ctx.sessionController.state({ sessionId: SessionId(target.sessionId) }, exec.signal)
         if (state.running || (state.queue?.length ?? 0) > 0 || state.pendingInput.length > 0) {
+          if (reviewed.selection === 'explicit') {
+            interruption = `Target ${reviewed.title} is busy. The explicitly selected Session ${reviewed.sessionId} was not replaced with a fallback; no responsibility was recorded for it. Reuse that Session when it is idle, or prepare a new objective without sessionId to allow automatic selection.`
+            break
+          }
           const alternateCandidates = reviewed.alternatives
           let selectedFallback: string | undefined
           for (const alternative of alternateCandidates) {
