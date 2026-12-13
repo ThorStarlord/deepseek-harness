@@ -755,7 +755,6 @@ it('refuses coordination when the exact assignment is queued but not yet in the 
 it('refuses coordination when the Session history cannot establish the delegation state', async () => {
   const test = await harness()
   await seedTargetResponsibility(test, { settlement: 'accepted' })
-  const original = test.consumer.session.snapshotEvents
   const spy = vi.spyOn(test.consumer.session, 'snapshotEvents').mockImplementation(() => {
     throw new Error('Session history unavailable')
   })
@@ -770,7 +769,6 @@ it('refuses coordination when the Session history cannot establish the delegatio
     expect(test.prompts).toHaveLength(0)
   } finally {
     spy.mockRestore()
-    expect(test.consumer.session.snapshotEvents).toBe(original)
   }
 })
 
@@ -1086,7 +1084,7 @@ it('delivers an owner-reconciled continuation report at collection', async () =>
     activityId: test.activity.id,
     responsibilityId: history.id,
     requestId: activityResponsibilityRequestId(randomUUID()),
-    promptRequestId: activityResponsibilityRequestId(String(sent.requestId)),
+    promptRequestId: activityResponsibilityRequestId(sent.requestId),
     sourceEventSeqs: [1],
     summary: 'The owner reconciled a completed continuation turn.',
     reportedAt: new Date().toISOString(),
@@ -1623,5 +1621,41 @@ it('admits a below-limit request then refuses the next request from settled usag
   await expect((async () => {
     for await (const _chunk of test.ctx.waterfall('llm/stream', large as never, next)) { /* consume */ }
   })()).rejects.toThrow(/envelope/)
+  expect(invocations).toBe(1)
+})
+
+it('blocks delegation from a target with a hard expenditure envelope', async () => {
+  const test = await harness()
+  await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Hard envelope delegation guard', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10_000 }),
+  ])))
+  const guard = test.guards[0]
+  if (guard === undefined) throw new Error('The objective guard was not registered')
+  expect(guard({ name: 'subagent', agent: test.consumer })).toContain('child Session would not inherit')
+})
+it('blocks further provider calls when the hard envelope sees no usage', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Hard envelope unknown usage', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 5_000 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  let invocations = 0
+  const next = (): AsyncIterable<never> => {
+    invocations += 1
+    return (async function* () {
+      yield { type: 'text-delta', index: 0, text: 'x' }
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+  }
+  const options = {
+    sessionId: sent.sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+  expect(invocations).toBe(1)
+  await expect((async () => {
+    for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+  })()).rejects.toThrow(/already blocked/)
   expect(invocations).toBe(1)
 })

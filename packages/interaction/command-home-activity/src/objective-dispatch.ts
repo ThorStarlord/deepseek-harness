@@ -98,6 +98,11 @@ function addUsage(cache: CachedTokenUsage, turn: number, step: number, usage: To
 }
 
 /** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
+/** Structural token-meter reader used only for request-pressure estimates. */
+interface TokenMeterReader {
+  measure(session: unknown): { readonly totalTokens: number }
+}
+
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
 
 /** Delegation tools can create a child that writes outside the parent Session's guard. */
@@ -236,11 +241,15 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     const sessionId = options.sessionId === undefined ? undefined : String(options.sessionId)
     const envelope = sessionId === undefined ? undefined : expenditureEnvelopes.get(sessionId)
     if (envelope === undefined) return next()
-    const estimated = Math.ceil(JSON.stringify({
-      messages: options.messages,
-      ...(options.tools === undefined ? {} : { tools: options.tools }),
-      ...(options.toolHistory === undefined ? {} : { toolHistory: options.toolHistory }),
-    }).length / 4)
+    const meter = ctx.get('tokenMeter') as TokenMeterReader | undefined
+    const session = options.sessionId === undefined ? undefined : ctx.sessions.get(options.sessionId)
+    const estimated = meter !== undefined && session !== undefined
+      ? meter.measure(session).totalTokens
+      : Math.ceil(JSON.stringify({
+        messages: options.messages,
+        ...(options.tools === undefined ? {} : { tools: options.tools }),
+        ...(options.toolHistory === undefined ? {} : { toolHistory: options.toolHistory }),
+      }).length / 4)
     const reservation = envelope.reserve(estimated, options.maxTokens ?? 0)
     let stream: AsyncIterable<StreamChunk>
     try {
@@ -360,7 +369,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             protectedPaths: { type: 'array', description: 'Optional repository-relative paths or globs that must not change. A change to a protected path fails verification even when the path is also allowed.' },
             verification: { type: 'array', description: 'Optional repository-relative checks or commands the target should run and report.' },
             tokenBudget: { type: 'number', description: 'Optional positive cumulative provider-token budget for this responsibility, at most 2,000,000. The supervisor observes durable provider usage every 30 seconds and sends one early budget notice at the threshold; it never cancels the target automatically.' },
-            hardTokenEnvelope: { type: 'number', description: 'Optional separately authorized estimated-hard expenditure envelope in provider tokens, at most 2,000,000. The route reserves estimated request pressure before each provider call in that target Session and refuses calls that cannot fit. This is an estimated containment contract, not an exact ceiling: one in-flight request may settle above its reservation, which then blocks subsequent requests. Missing usage blocks future requests.' },
+            hardTokenEnvelope: { type: 'number', description: 'Optional separately authorized estimated-hard expenditure envelope in provider tokens since admission, at most 2,000,000. The route reserves estimated request pressure before each provider call in that target Session and refuses calls that cannot fit. This is an estimated containment contract, not an exact ceiling: one in-flight request may settle above its reservation, which then blocks subsequent requests. Missing usage blocks future requests.' },
           },
         },
       },
@@ -1981,7 +1990,7 @@ function renderTask(activity: Activity, target: Target, responsibilityId: Activi
     ...(target.prerequisites.length === 0 ? [] : [`Prerequisites: ${target.prerequisites.join(' | ')}`]),
     ...(target.conflictingWork.length === 0 ? [] : [`Known conflicting work: ${target.conflictingWork.join(' | ')}`]),
     ...(target.tokenBudget === undefined ? [] : [`Resource supervision: this responsibility has a cumulative provider-token budget of ${target.tokenBudget.toLocaleString('en-US')} tokens. The coordinator receives one early notice at the threshold and decides whether to continue, narrow, or stop the work.`]),
-    ...(target.hardTokenEnvelope === undefined ? [] : [`Expenditure envelope: this responsibility has a separately authorized estimated-hard envelope of ${target.hardTokenEnvelope.toLocaleString('en-US')} provider tokens. The route reserves estimated request pressure before each provider call and refuses requests that cannot fit; after exhaustion or missing usage no further provider call is admitted. This is containment, not an exact ceiling: one in-flight request can settle above its reservation.`]),
+    ...(target.hardTokenEnvelope === undefined ? [] : [`Expenditure envelope: this responsibility has a separately authorized estimated-hard envelope of ${target.hardTokenEnvelope.toLocaleString('en-US')} provider tokens since admission. The route reserves estimated request pressure before each provider call and refuses requests that cannot fit; after exhaustion or missing usage no further provider call is admitted. This is containment, not an exact ceiling: one in-flight request can settle above its reservation.`]),
     ...authority,
     'For meaningful progress or blockers, call report_activity_responsibility_status with the Activity ID and Responsibility ID above. That report is only your self-report; it does not mark the work verified, accepted, or complete.',
     'Work under this Session\'s own runtime, permissions, and repository context; this authorization does not grant new permissions.',
