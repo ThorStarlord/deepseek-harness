@@ -2238,11 +2238,25 @@ async function* trackExpenditure(
   try {
     for await (const chunk of stream) {
       started = true
-      if (chunk.type === 'usage') usage = chunk.usage
+      if (chunk.type === 'usage') usage = usage === undefined ? chunk.usage : addEnvelopeUsage(usage, chunk.usage)
       yield chunk
     }
   } finally {
     if (started) envelope.settle(reservation, usage)
     else envelope.release(reservation)
+  }
+}
+
+/** Add two provider usage records without losing optional cache buckets. */
+function addEnvelopeUsage(left: EnvelopeUsage, right: EnvelopeUsage): EnvelopeUsage {
+  return {
+    inputTokens: left.inputTokens + right.inputTokens,
+    outputTokens: left.outputTokens + right.outputTokens,
+    ...(left.cacheReadTokens === undefined && right.cacheReadTokens === undefined
+      ? {}
+      : { cacheReadTokens: (left.cacheReadTokens ?? 0) + (right.cacheReadTokens ?? 0) }),
+    ...(left.cacheWriteTokens === undefined && right.cacheWriteTokens === undefined
+      ? {}
+      : { cacheWriteTokens: (left.cacheWriteTokens ?? 0) + (right.cacheWriteTokens ?? 0) }),
   }
 }
