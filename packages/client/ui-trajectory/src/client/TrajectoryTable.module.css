@@ -725,6 +725,11 @@
   background: var(--dsw-alias-state-warn-tertiary);
 }
 
+.approval {
+  color: var(--dsw-alias-state-warn-label);
+  background: var(--dsw-alias-state-warn-tertiary);
+}
+
 .subtoolAmber {
   color: color-mix(
     in srgb,

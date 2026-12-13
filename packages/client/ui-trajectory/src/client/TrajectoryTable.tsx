@@ -60,6 +60,7 @@ const KIND_LABEL_KEY: Record<TrajectoryCellKind, TrajectoryKey> = {
   message: 'kind.assistant',
   tool: 'kind.tool',
   subtool: 'kind.subtool',
+  approval: 'kind.approval',
 }
 
 function ToolWrenchIcon(): ReactNode {
@@ -131,6 +132,7 @@ const KIND_ICON: Record<TrajectoryCellKind, ReactNode> = {
   message: <IconSparkleRegular size={13} />,
   tool: <ToolWrenchIcon />,
   subtool: <ToolWrenchIcon />,
+  approval: <IconSettingsOutlineRegular size={13} />,
 }
 
 interface TableRecord {
@@ -2918,7 +2920,9 @@ export function TrajectoryTable({
                                             ? css.assistantVioletBright
                                             : record.cell.kind === 'subtool'
                                               ? css.subtoolAmber
-                                              : css[record.cell.kind]
+                                              : record.cell.kind === 'approval'
+                                                ? css.approval
+                                                : css[record.cell.kind]
                                 }`}
                                 data-role-kind={record.cell.kind}
                               >

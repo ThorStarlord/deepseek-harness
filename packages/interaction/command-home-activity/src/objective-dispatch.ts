@@ -375,7 +375,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             return notAuthorized(review, outcome, ctx.approval.effectivePolicy(agent.session))
           }
         } else {
-          authorization = 'owner-approval'
+          authorization = ctx.approval.delegatesTo(PURSUE) ? 'delegated-autonomy' : 'owner-approval'
         }
       }
 

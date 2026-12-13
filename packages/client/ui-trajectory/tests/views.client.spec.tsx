@@ -1720,3 +1720,22 @@ describe('TrajectoryView state', () => {
   })
 
 })
+
+it('renders approval provenance in the shipped Trajectory ledger', () => {
+  const snapshot = historySnapshot(NODES, {
+    approvals: [{
+      id: 'approval-1', seq: 5, time: 5_000, toolName: 'coordinate_repositories',
+      outcome: 'allowed-once', authorization: 'delegated-autonomy', questionLoaded: true,
+    }],
+  })
+  const props = {
+    ...standaloneProps(NODES),
+    ...standaloneHistory(snapshot),
+    ...standaloneDuration(),
+  }
+  render(<TrajectoryView {...props} />)
+  const row = screen.getByRole('row', { name: /审批.*coordinate_repositories/ })
+  expect(row.textContent).toContain('委托的常设授权')
+  expect(row.textContent).not.toContain('未记录')
+  expect(row.querySelector('[data-role-kind="approval"]')?.className).not.toMatch(/undefined/)
+})
