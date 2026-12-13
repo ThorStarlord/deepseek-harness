@@ -66,6 +66,8 @@ export const inject = [
   'workspaceRegistry',
   'sessionPersistence',
   'sessionController',
+  'storageDomain',
+  'sessions',
   'approval',
 ]
 
