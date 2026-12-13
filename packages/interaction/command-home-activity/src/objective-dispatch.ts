@@ -678,6 +678,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             throw new Error('The receipt target no longer matches its root Session.')
           }
           const { events } = await handle.read(target.afterSeq + 1, MAX_REPORT_EVENTS, { signal: exec.signal })
+          const reportWindowLimited = events.length >= MAX_REPORT_EVENTS
           const report = objectiveReportDetail(events, target.requestId)
           const reconciled = report === undefined
             ? ctx.homeActivityResponsibilities.get(activity.id, target.responsibilityId as ActivityResponsibilityId)
@@ -711,6 +712,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
                 ? `the newest turn ended with reason "${lastEndReason}", so it did not complete`
                 : 'every observed turn ended, so the missing report is not an interruption'
             lines.push(`Target turn state from ${turnsStarted} observed turn(s): ${turnState}.`)
+            if (reportWindowLimited) {
+              lines.push(`The bounded report window reached its ${MAX_REPORT_EVENTS.toLocaleString('en-US')}-event limit. This is an incomplete evidence window, not proof that no report exists; inspect the exact target or prepare a bounded follow-up responsibility.`)
+            }
           } else {
             const reportWarning = await recordReport(ctx, activity.id, target, report)
             reportedCount += 1
