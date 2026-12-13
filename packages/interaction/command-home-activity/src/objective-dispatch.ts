@@ -229,11 +229,13 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
  */
 export function registerActivityObjectiveTools(ctx: Context): () => void {
   const readOnlyTargets = new Set<string>()
-  const hardEnvelopeTargets = new Set<string>()
+  const expenditureStore = new ExpenditureEnvelopeStore(ctx)
+  ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.expenditureStoreClose')
+  const expenditureEnvelopes = new Map<string, EnvelopeEntry>()
   const stopReadOnlyGuard = ctx.tools.guard((execution) => {
     const sessionId = execution.agent?.session.id
     if (sessionId === undefined) return
-    if (hardEnvelopeTargets.has(String(sessionId)) && DELEGATION_TOOL_NAMES.has(execution.name)) {
+    if (expenditureEnvelopes.has(String(sessionId)) && DELEGATION_TOOL_NAMES.has(execution.name)) {
       return 'This Session is executing a responsibility with an estimated-hard expenditure envelope. Delegation is blocked because a child Session would not inherit the envelope.'
     }
     if (!readOnlyTargets.has(String(sessionId))) return
@@ -243,9 +245,6 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     if (!WRITE_TOOL_NAMES.has(execution.name)) return
     return `This Session is executing a strictly read-only objective responsibility. Tool "${execution.name}" is blocked before dispatch; report findings without changing files.`
   })
-  const expenditureStore = new ExpenditureEnvelopeStore(ctx)
-  ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.expenditureStoreClose')
-  const expenditureEnvelopes = new Map<string, EnvelopeEntry>()
   const stopExpenditureGuard = ctx.on('llm/stream', (options, next) =>
     governedExpenditureStream(ctx, options, next, expenditureEnvelopes, expenditureStore), { prepend: true })
   const tokenTotals = new Map<string, CachedTokenUsage>()
@@ -552,10 +551,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline ?? 0)
         if (target.hardTokenEnvelope !== undefined) {
           expenditureEnvelopes.set(target.sessionId, { envelope: new ExpenditureEnvelope(target.hardTokenEnvelope), responsibilityId: '' })
-          hardEnvelopeTargets.add(target.sessionId)
         } else {
           expenditureEnvelopes.delete(target.sessionId)
-          hardEnvelopeTargets.delete(target.sessionId)
+          await expenditureStore.delete(target.sessionId).catch(() => undefined)
         }
         if (target.changeKind === 'read-only') readOnlyTargets.add(target.sessionId)
         else readOnlyTargets.delete(target.sessionId)
@@ -570,7 +568,6 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         if (delivery.kind !== 'accepted') {
           if (delivery.kind !== 'uncertain') readOnlyTargets.delete(target.sessionId)
           expenditureEnvelopes.delete(target.sessionId)
-          hardEnvelopeTargets.delete(target.sessionId)
           await expenditureStore.delete(target.sessionId).catch(() => undefined)
           supervisor.retract(target.sessionId)
         } else {
@@ -936,7 +933,6 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     stopReadOnlyGuard()
     stopExpenditureGuard()
     expenditureEnvelopes.clear()
-    hardEnvelopeTargets.clear()
     pursue()
     collect()
     interrupt()
