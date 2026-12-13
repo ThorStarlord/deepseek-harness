@@ -1314,7 +1314,7 @@ it('reports observed token consumption when collecting a budgeted target', async
     }),
   }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
 
-  test.stateOf(test.consumer.session.id).cursor = 5
+  test.stateOf(test.consumer.session.id).cursor = 8
   test.storedEvents.set(sent.sessionId, [
     event('turn/start', 0, { turn: 1 }),
     event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
@@ -1328,11 +1328,20 @@ it('reports observed token consumption when collecting a budgeted target', async
       step: 1,
       stream: [{ type: 'chunk', time: 0, chunk: { type: 'usage', usage: { inputTokens: 20, outputTokens: 30 } } }],
     }),
-    event('turn/end', 4, { turn: 1, reason: { kind: 'completed' } }),
+    event('llm/retry-started', 4, { turn: 2, step: 1 }),
+    event('assistant/attempt', 5, {
+      turn: 2,
+      step: 1,
+      stream: [{ type: 'chunk', time: 0, chunk: { type: 'usage', usage: { inputTokens: 30, outputTokens: 40 } } }],
+    }),
+    event('compaction/summary', 6, {
+      usage: { inputTokens: 10, outputTokens: 15, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    }),
+    event('turn/end', 7, { turn: 1, reason: { kind: 'completed' } }),
   ])
 
   const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
-  expect(collected).toContain('Observed provider tokens: 350 total, 350 since admission against a 1,000 budget.')
+  expect(collected).toContain('Observed provider tokens: 445 total, 445 since admission against a 1,000 budget.')
 })
 
 it('keeps the read-only guard when admission is uncertain', async () => {

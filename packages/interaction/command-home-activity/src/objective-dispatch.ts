@@ -63,6 +63,21 @@ function providerUsage(event: SessionEvent): TokenUsage | undefined {
   return undefined
 }
 
+/** Retry position from an event declared outside this plugin's event-map graph. */
+function retryPosition(event: SessionEvent): { turn: number; step: number } | undefined {
+  const candidate = event as { type: string; data?: { turn?: unknown; step?: unknown } }
+  if (candidate.type !== 'llm/retry-started') return undefined
+  const turn = candidate.data?.turn
+  const step = candidate.data?.step
+  return typeof turn === 'number' && typeof step === 'number' ? { turn, step } : undefined
+}
+
+/** Compaction summarization usage from an event declared outside this plugin's event-map graph. */
+function compactionUsage(event: SessionEvent): TokenUsage | undefined {
+  const candidate = event as { type: string; data?: { usage?: TokenUsage } }
+  return candidate.type === 'compaction/summary' ? candidate.data?.usage : undefined
+}
+
 /** Add one usage sample, replacing the previous sample for the same turn and step. */
 function addUsage(cache: CachedTokenUsage, turn: number, step: number, usage: TokenUsage): void {
   const buckets: TokenUsage = {
@@ -212,9 +227,18 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     try {
       const { events } = await handle.read(cached.seq + 1, undefined, { signal })
       for (const event of events) {
-        if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+        const retry = retryPosition(event)
+        if (retry !== undefined) {
+          if (cached.last?.turn === retry.turn && cached.last.step === retry.step) cached.last = null
+        } else if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
           const usage = providerUsage(event)
           if (usage !== undefined) addUsage(cached, event.data.turn, event.data.step, usage)
+        } else {
+          const usage = compactionUsage(event)
+          if (usage !== undefined) {
+            cached.tokens += usage.inputTokens + usage.outputTokens
+              + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+          }
         }
       }
       const seq = events.at(-1)?.seq ?? cached.seq
