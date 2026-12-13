@@ -2222,8 +2222,16 @@ function normalize(value: string): string {
   return value.trim().replace(/\\/gu, '/').replace(/\/+$/u, '').toLocaleLowerCase()
 }
 
-/** Recover or reserve one estimated-hard envelope around a provider stream. */
-async function* governedExpenditureStream(
+/**
+ * Recover or reserve one estimated-hard envelope around a provider stream.
+ * @param ctx - context carrying the optional token meter and live Sessions.
+ * @param options - provider request options, including the target Session.
+ * @param next - the next provider-stream handler in the waterfall.
+ * @param envelopes - process-local envelopes keyed by Session identity.
+ * @param store - durable authorization and settlement state.
+ * @returns the governed provider stream.
+ */
+export async function* governedExpenditureStream(
   ctx: Context,
   options: GenerateOptions,
   next: () => AsyncIterable<StreamChunk>,
