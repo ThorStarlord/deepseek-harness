@@ -1455,8 +1455,9 @@ it('shows the selected target Session runtime state in the approval review', asy
   expect(test.approvalReasons[0]).toContain('Session state: blank')
 })
 
-it('shows the selected target Session title and last activity in the approval review', async () => {
+it('shows the selected target Session title, active goal and last activity in the approval review', async () => {
   const test = await harness({ approval: 'allowed-once' })
+  test.ctx.provide('goals', { get: () => ({ objective: 'Ship handoff' }) } as never)
   test.sessionSummaries.push({
     sessionId: String(test.consumer.id), updatedAt: Date.UTC(2026, 11, 13, 12, 0), running: false, blank: true,
     projections: { values: { title: 'Consumer loader' } },
@@ -1465,6 +1466,7 @@ it('shows the selected target Session title and last activity in the approval re
     target(test.consumerWorkspace, 'Read the consumer loader'),
   ]))
   expect(test.approvalReasons[0]).toContain('title "Consumer loader"')
+  expect(test.approvalReasons[0]).toContain('goal "Ship handoff"')
   expect(test.approvalReasons[0]).toContain('last active 2026-12-13 12:00Z')
 })
 

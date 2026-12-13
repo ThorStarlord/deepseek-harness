@@ -306,7 +306,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 
   const pursue = ctx.tools.register(defineTool({
     name: PURSUE,
-    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. It never invents a target or grants authority beyond the reviewed responsibilities. The approval review may include each target Session\'s bounded title, last-activity time and running/blank/busy state from the Session list; it reads no message content. Use it instead of investigating several registered project Workspaces directly in this conversation.',
+    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. It never invents a target or grants authority beyond the reviewed responsibilities. The approval review may include each target Session\'s bounded title, active goal, last-activity time and running/blank/busy state from the Session list; it reads no message content. Use it instead of investigating several registered project Workspaces directly in this conversation.',
     parameters: {
       activityName: { type: 'string', required: true, description: 'Short exact Activity name derived from the objective; an existing Activity with exactly this name is reused, otherwise it is created with this objective.' },
       objective: { type: 'string', required: true, description: 'One-line objective, echoed in the approval review and recorded when the Activity is created.' },
@@ -873,7 +873,12 @@ interface SessionHandoff {
   readonly busy: boolean
   readonly blank: boolean
   readonly title?: string
+  readonly goal?: string
   readonly updatedAt?: number
+}
+
+interface GoalReader {
+  get(agent: Agent): { readonly objective?: string } | undefined
 }
 
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
@@ -924,8 +929,10 @@ async function sessionHandoffs(
     const state = await ctx.sessionController.state(
       { sessionId }, signal ?? new AbortController().signal,
     ).catch((_error: unknown) => undefined)
+    const live = ctx.agents.get(sessionId)
     const title = summary?.projections?.values.title
-    const running = state?.running ?? summary?.running ?? ctx.agents.get(sessionId)?.status === 'running'
+    const goal = live === undefined ? undefined : (ctx.get('goals') as GoalReader | undefined)?.get(live)?.objective
+    const running = state?.running ?? summary?.running ?? live?.status === 'running'
     const busy = running
       || (state?.queue?.length ?? 0) > 0
       || (state?.pendingInput.length ?? 0) > 0
@@ -934,6 +941,7 @@ async function sessionHandoffs(
       busy,
       blank: summary?.blank ?? await sessionIsBlank(ctx, sessionId),
       ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
+      ...(typeof goal === 'string' && goal.trim() ? { goal: goal.trim() } : {}),
       ...(summary === undefined ? {} : { updatedAt: summary.updatedAt }),
     })
   }
@@ -1748,6 +1756,10 @@ function handoffSummary(handoff: SessionHandoff): string {
   if (handoff.title !== undefined) {
     const title = Array.from(handoff.title)
     parts.push(`title "${title.length <= 80 ? handoff.title : `${title.slice(0, 79).join('')}…`}"`)
+  }
+  if (handoff.goal !== undefined) {
+    const goal = Array.from(handoff.goal)
+    parts.push(`goal "${goal.length <= 100 ? handoff.goal : `${goal.slice(0, 99).join('')}…`}"`)
   }
   if (handoff.updatedAt !== undefined) {
     parts.push(`last active ${new Date(handoff.updatedAt).toISOString().replace('T', ' ').slice(0, 16)}Z`)
