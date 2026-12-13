@@ -1333,3 +1333,45 @@ it('reports observed token consumption when collecting a budgeted target', async
   const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
   expect(collected).toContain('Observed provider tokens: 350 total, 350 since admission against a 1,000 budget.')
 })
+
+it('keeps the read-only guard when admission is uncertain', async () => {
+  const test = await harness()
+  test.unreachable.add(test.consumer.session.id)
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Uncertain read-only admission', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ])))
+  expect(result).toContain('Delivery to Consumer project is uncertain')
+  const guard = test.guards[0]
+  if (guard === undefined) throw new Error('The read-only guard was not registered')
+  expect(guard({ name: 'write', agent: test.consumer })).toContain('strictly read-only')
+})
+
+it('refuses to interrupt a running receipt target whose admitted prompt is absent', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Foreign running turn', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('dispatch did not produce a target receipt')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify({}),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1,
+    step: 1,
+    message: createToolResultMessage({
+      callId: call.data.callId,
+      content: [{ type: 'text', text: result }],
+      isError: false,
+    }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: 'foreign-request' } }),
+  ])
+  test.stateOf(SessionId(sent.sessionId)).running = true
+
+  const interrupted = await invoke(test, INTERRUPT, { sessionId: sent.sessionId, reason: 'Budget exceeded' })
+  expect(interrupted).toContain('does not contain this responsibility')
+  expect(test.cancellations).toEqual([])
+})
