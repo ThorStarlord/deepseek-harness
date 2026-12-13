@@ -643,7 +643,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             reportedCount += 1
             readOnlyTargets.delete(target.sessionId)
             lines.push(`Owner-reconciled continuation report: ${reconciled.summary}`)
-            lines.push('Provenance: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
+            lines.push('Source: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
           } else if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
             const lastEventTime = events.at(-1)?.time ?? 0
