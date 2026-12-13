@@ -898,8 +898,12 @@ async function assertReadOnlyAuthority(ctx: Context, targets: readonly PlannedTa
       continue
     }
     const live = ctx.agents.get(SessionId(target.sessionId))
+    const stored = live === undefined ? await storedSandboxMode(ctx, SessionId(target.sessionId)) : undefined
+    if (stored?.kind === 'unreadable') {
+      throw new Error(`Read-only responsibility in "${target.title}" cannot be dispatched: target Session ${target.sessionId} state is unreadable, so its sandbox mode cannot be established.`)
+    }
     const mode = live === undefined
-      ? await storedSandboxMode(ctx, SessionId(target.sessionId)) ?? policy?.resolve({}).mode
+      ? (stored?.kind === 'mode' ? stored.mode : policy?.resolve({}).mode)
       : policy?.resolve({ session: live.session }).mode
     if (mode !== 'read-only') {
       throw new Error(`Read-only responsibility in "${target.title}" cannot be dispatched: target Session ${target.sessionId} resolves to sandbox mode "${mode ?? 'unknown'}". Select a read-only Session or reclassify the responsibility.`)
@@ -907,16 +911,27 @@ async function assertReadOnlyAuthority(ctx: Context, targets: readonly PlannedTa
   }
 }
 
-async function storedSandboxMode(ctx: Context, sessionId: SessionId): Promise<string | undefined> {
+async function storedSandboxMode(ctx: Context, sessionId: SessionId): Promise<
+  | { kind: 'mode'; mode: string }
+  | { kind: 'absent' }
+  | { kind: 'unreadable' }
+> {
   const handle = await ctx.sessionPersistence.open(sessionId, 'read').catch(() => undefined)
-  if (handle === undefined) return undefined
+  if (handle === undefined) return { kind: 'unreadable' }
   try {
-    const { events } = await handle.read(0, 10_000)
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index] as { type: string; data?: { mode?: string } } | undefined
-      if (event?.type === 'sandbox/mode' && typeof event.data?.mode === 'string') return event.data.mode
+    let offset = 0
+    let mode: string | undefined
+    for (;;) {
+      const { events } = await handle.read(offset, 5_000)
+      if (events.length === 0) return mode === undefined ? { kind: 'absent' } : { kind: 'mode', mode }
+      for (const event of events) {
+        const candidate = event as { type: string; data?: { mode?: string } }
+        if (candidate.type === 'sandbox/mode' && typeof candidate.data?.mode === 'string') mode = candidate.data.mode
+      }
+      offset = (events[events.length - 1]?.seq ?? offset) + 1
     }
-    return undefined
+  } catch {
+    return { kind: 'unreadable' }
   } finally {
     await handle.close()
   }

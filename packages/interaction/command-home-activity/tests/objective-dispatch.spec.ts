@@ -235,21 +235,23 @@ async function harness(options: {
   }
 
   const storedEvents = new Map<string, SessionEvent[]>()
+  let persistenceUnreadable = false
   const persistence = {
     async stat(id: SessionId) {
       const session = ctx.sessions.get(id)
       return session === undefined ? undefined : { header: session.header }
     },
     async open(id: SessionId) {
+      if (persistenceUnreadable) throw new Error('Session storage is unavailable.')
       const session = ctx.sessions.get(id)
       if (session === undefined) throw new Error(`No stored Session has id ${String(id)}.`)
       return {
         id,
         header: session.header,
-        async read(offset = 0) {
+        async read(offset = 0, length = Number.MAX_SAFE_INTEGER) {
           return {
             eventState: 'detached' as const,
-            events: (storedEvents.get(id) ?? []).filter(event => event.seq >= offset),
+            events: (storedEvents.get(id) ?? []).filter(event => event.seq >= offset).slice(0, length),
           }
         },
         async close() {},
@@ -339,6 +341,7 @@ async function harness(options: {
     stateOf,
     unreachable,
     storedEvents,
+    setPersistenceUnreadable: (value: boolean) => { persistenceUnreadable = value },
   }
 }
 
@@ -1517,5 +1520,33 @@ it('refuses a cold target whose stored sandbox override is not read-only', async
   ]))).catch((cause: unknown) => cause)
   expect(refusal).toBeInstanceOf(Error)
   expect((refusal as Error).message).toContain('workspace-write')
+  expect(test.prompts).toEqual([])
+})
+
+it('finds a sandbox override beyond the first 10,000 stored events', async () => {
+  const test = await harness()
+  const cold = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(cold.id)
+  test.storedEvents.set(cold.id, Array.from({ length: 10_050 }, (_, seq) => seq === 10_049
+    ? event('sandbox/mode', seq, { mode: 'workspace-write' })
+    : event('user/message', seq, { content: [] })))
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Late override', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { sessionId: String(cold.id) }),
+  ]))).catch((cause: unknown) => cause)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('workspace-write')
+  expect(test.prompts).toEqual([])
+})
+
+it('refuses when stored Session state cannot establish the sandbox mode', async () => {
+  const test = await harness()
+  const cold = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(cold.id)
+  test.setPersistenceUnreadable(true)
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Unreadable authority', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { sessionId: String(cold.id) }),
+  ]))).catch((cause: unknown) => cause)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('state is unreadable')
   expect(test.prompts).toEqual([])
 })
