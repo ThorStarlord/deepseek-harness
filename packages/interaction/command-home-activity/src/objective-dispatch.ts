@@ -421,6 +421,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       let interruption: string | undefined
       for (const reviewed of targetSessions) {
         exec.signal.throwIfAborted()
+        if (targetSessionIsArchived(ctx, reviewed.sessionId)) {
+          interruption = `Target ${reviewed.title} became archived before dispatch; no responsibility was recorded for it and remaining prompts were not sent.`
+          break
+        }
         let target = reviewed
         validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, reviewed)
         let state = await ctx.sessionController.state({ sessionId: SessionId(target.sessionId) }, exec.signal)
@@ -428,6 +432,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           const alternateCandidates = reviewed.alternatives
           let selectedFallback: string | undefined
           for (const alternative of alternateCandidates) {
+            if (targetSessionIsArchived(ctx, alternative)) continue
             const candidate = { ...reviewed, sessionId: alternative }
             // An approved fallback need not already be linked to the Activity.
             validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, candidate, false)
@@ -446,6 +451,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             break
           }
           target = { ...reviewed, sessionId: selectedFallback }
+          if (targetSessionIsArchived(ctx, selectedFallback)) {
+            interruption = `Reviewed fallback for ${target.title} became archived; remaining prompts were not sent.`
+            break
+          }
           await ctx.homeActivityAssociations.linkSession(activity.id, SessionId(selectedFallback))
           validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, target)
           state = await ctx.sessionController.state({ sessionId: SessionId(selectedFallback) }, exec.signal)
@@ -467,6 +476,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         state = await ctx.sessionController.state({ sessionId: SessionId(target.sessionId) }, exec.signal)
         if (state.running || (state.queue?.length ?? 0) > 0 || state.pendingInput.length > 0) {
           interruption = `Target ${target.title} became busy before dispatch; remaining prompts were not sent.`
+          break
+        }
+        if (targetSessionIsArchived(ctx, target.sessionId)) {
+          interruption = `Target ${target.title} became archived before dispatch; no responsibility was recorded for it and remaining prompts were not sent.`
           break
         }
         let tokenBaseline: number | undefined
@@ -876,6 +889,9 @@ async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], c
     if (header?.id !== sessionId || header.origin === 'subagent' || header.cwd !== target.path) {
       throw new Error(`The requested Session in "${target.title}" is not a root Session at that Workspace path.`)
     }
+    if (ctx.workspaceRegistry.get(WorkspaceId(target.workspaceId))?.sessionIds.includes(sessionId) !== true) {
+      throw new Error(`The requested Session in "${target.title}" is not a member of that Workspace.`)
+    }
     if (ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)) {
       throw new Error(`The requested Session in "${target.title}" is archived and cannot receive a new objective.`)
     }
@@ -884,7 +900,10 @@ async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], c
       ...responsibility,
       sessionId: requestedSessionId,
       selection: 'explicit' as const,
-      alternatives: target.alternatives.filter(id => id !== requestedSessionId),
+      alternatives: [...new Set([
+        ...(target.sessionId === null ? [] : [target.sessionId]),
+        ...target.alternatives,
+      ])].filter(id => id !== requestedSessionId).slice(0, 2),
     }
   }))
 }
@@ -1847,6 +1866,9 @@ function promptPart(text: string): PromptContentPart {
 /** Current Activity links are necessary but not sufficient: callers must already hold
  * the exact native objective receipt (or the just-authorized target plan).
  */
+function targetSessionIsArchived(ctx: Context, sessionId: string): boolean {
+  return ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(sessionId))
+}
 function validateReceiptTarget(
   ctx: Context,
   activity: Activity,
