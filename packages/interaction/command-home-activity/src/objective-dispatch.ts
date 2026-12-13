@@ -350,7 +350,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       const delta = configurationDelta(
         ctx, existingActivity, activityName, objective, changeKind, coordinator.id, agent.session.id, targets,
       )
-      const handoffs = await sessionHandoffs(ctx, targets)
+      const handoffs = await sessionHandoffs(ctx, targets, exec.signal)
       const review = renderReview(objective, activityName, existingActivity, coordinator.path, targets, delta, handoffs)
       const reviewedFacts = JSON.stringify([existingActivity ?? null, coordinator, targets, delta])
 
@@ -858,6 +858,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 interface SessionHandoff {
   readonly running: boolean
   readonly blank: boolean
+  readonly title?: string
+  readonly updatedAt?: number
 }
 
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
@@ -887,16 +889,26 @@ async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], c
   }))
 }
 
-/** Read only the target Sessions' runtime handoff state for the approval review. */
-async function sessionHandoffs(ctx: Context, targets: readonly PlannedTarget[]): Promise<ReadonlyMap<string, SessionHandoff>> {
+/** Read only the target Sessions' runtime handoff state and list projection for the approval review. */
+async function sessionHandoffs(
+  ctx: Context,
+  targets: readonly PlannedTarget[],
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<string, SessionHandoff>> {
   const handoffs = new Map<string, SessionHandoff>()
-  await Promise.all(targets.map(async (target) => {
-    if (target.sessionId === null) return
+  const summaries = await ctx.sessionController.list({}, signal ?? new AbortController().signal).catch((_error: unknown) => undefined)
+  for (const target of targets) {
+    if (target.sessionId === null) continue
+    const sessionId = SessionId(target.sessionId)
+    const summary = summaries?.items.find(item => String(item.sessionId) === target.sessionId)
+    const title = summary?.projections?.values.title
     handoffs.set(target.sessionId, {
-      running: ctx.agents.get(SessionId(target.sessionId))?.status === 'running',
-      blank: await sessionIsBlank(ctx, SessionId(target.sessionId)),
+      running: summary?.running ?? ctx.agents.get(sessionId)?.status === 'running',
+      blank: summary?.blank ?? await sessionIsBlank(ctx, sessionId),
+      ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
+      ...(summary === undefined ? {} : { updatedAt: summary.updatedAt }),
     })
-  }))
+  }
   return handoffs
 }
 
@@ -1703,6 +1715,17 @@ function changeAuthorityLine(kind: ChangeKind): string {
   return 'Change authority: strictly read-only. Targets are instructed not to create, modify, or delete repository files.'
 }
 
+function handoffSummary(handoff: SessionHandoff): string {
+  const parts = [handoff.running ? 'running' : handoff.blank ? 'blank' : 'idle']
+  if (handoff.title !== undefined) {
+    const title = Array.from(handoff.title)
+    parts.push(`title "${title.length <= 80 ? handoff.title : `${title.slice(0, 79).join('')}…`}"`)
+  }
+  if (handoff.updatedAt !== undefined) {
+    parts.push(`last active ${new Date(handoff.updatedAt).toISOString().replace('T', ' ').slice(0, 16)}Z`)
+  }
+  return parts.join('; ')
+}
 function renderResponsibility(target: PlannedTarget, index: number, handoff?: SessionHandoff): string[] {
   const session = target.sessionId === null
     ? 'new root Session created on allow'
@@ -1714,7 +1737,7 @@ function renderResponsibility(target: PlannedTarget, index: number, handoff?: Se
   return [
     '',
     `${index + 1}. ${target.title} — ${target.path} — ${session}`,
-    ...(handoff === undefined ? [] : [`   Session state: ${handoff.running ? 'running' : handoff.blank ? 'blank' : 'idle'}`]),
+    ...(handoff === undefined ? [] : [`   Session state: ${handoffSummary(handoff)}`]),
     `   Change kind: ${target.changeKind}`,
     ...(target.alternatives.length === 0 ? [] : [`   Fallback idle Sessions if the selected one is busy: ${target.alternatives.join(', ')}`]),
     ...(target.allowedPaths.length === 0 ? [] : [`   ${pathLabel}: ${target.allowedPaths.join(' | ')}`]),

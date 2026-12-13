@@ -149,7 +149,11 @@ async function harness(options: {
   const creations: string[] = []
   const cancellations: string[] = []
   const unreachable = new Set<string>()
+  const sessionSummaries: SessionSummaryFixture[] = []
   ctx.provide('sessionController', {
+    async list() {
+      return { items: sessionSummaries }
+    },
     async state(request: { sessionId: SessionId }) {
       return stateOf(request.sessionId)
     },
@@ -323,11 +327,20 @@ async function harness(options: {
     creations,
     cancellations,
     guards,
+    sessionSummaries,
     archivedSessionIds,
     stateOf,
     unreachable,
     storedEvents,
   }
+}
+
+interface SessionSummaryFixture {
+  sessionId: string
+  updatedAt: number
+  running: boolean
+  blank: boolean
+  projections?: { values: { title?: string } }
 }
 
 type Harness = Awaited<ReturnType<typeof harness>>
@@ -1440,4 +1453,17 @@ it('shows the selected target Session runtime state in the approval review', asy
     target(test.consumerWorkspace, 'Read the consumer loader'),
   ]))
   expect(test.approvalReasons[0]).toContain('Session state: blank')
+})
+
+it('shows the selected target Session title and last activity in the approval review', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  test.sessionSummaries.push({
+    sessionId: String(test.consumer.id), updatedAt: Date.UTC(2026, 11, 13, 12, 0), running: false, blank: true,
+    projections: { values: { title: 'Consumer loader' } },
+  })
+  await invoke(test, PURSUE, pursueArgs(test, 'Show handoff identity', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ]))
+  expect(test.approvalReasons[0]).toContain('title "Consumer loader"')
+  expect(test.approvalReasons[0]).toContain('last active 2026-12-13 12:00Z')
 })
