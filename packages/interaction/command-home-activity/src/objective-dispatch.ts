@@ -27,7 +27,7 @@ import type { ActivityResponsibilityId } from '@deepseek-ai/dsh-home-activity/re
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, lastAssistantStreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { PromptContentPart, SessionRequestId, SessionState } from '@deepseek-ai/dsh-api-session-controller/types'
@@ -37,6 +37,7 @@ import { z } from 'zod'
 const PURSUE = 'pursue_activity_objective'
 const COLLECT = 'collect_activity_objective_results'
 const RECORD_VERIFICATION = 'record_activity_verification'
+const INTERRUPT = 'interrupt_activity_objective'
 const MAX_TARGETS = 4
 const MAX_RECEIPTS = 8
 const MAX_RESULT_CHARS = 6_000
@@ -46,8 +47,60 @@ const STALL_AFTER_MS = 5 * 60_000
 const MAX_COLLECT_WAIT_MS = 10_000
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 
+/** One attempt/message usage sample and its cumulative totals. */
+interface CachedTokenUsage {
+  seq: number
+  tokens: number
+  last: { turn: number; step: number; buckets: TokenUsage } | null
+}
+
+/** Provider usage reported by one assistant settlement, including stream-only usage. */
+function providerUsage(event: SessionEvent): TokenUsage | undefined {
+  if (event.type === 'assistant/message') {
+    return event.data.usage ?? lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
+  }
+  if (event.type === 'assistant/attempt') return lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
+  return undefined
+}
+
+/** Retry position from an event declared outside this plugin's event-map graph. */
+function retryPosition(event: SessionEvent): { turn: number; step: number } | undefined {
+  const candidate = event as { type: string; data?: { turn?: unknown; step?: unknown } }
+  if (candidate.type !== 'llm/retry-started') return undefined
+  const turn = candidate.data?.turn
+  const step = candidate.data?.step
+  return typeof turn === 'number' && typeof step === 'number' ? { turn, step } : undefined
+}
+
+/** Compaction summarization usage from an event declared outside this plugin's event-map graph. */
+function compactionUsage(event: SessionEvent): TokenUsage | undefined {
+  const candidate = event as { type: string; data?: { usage?: TokenUsage } }
+  return candidate.type === 'compaction/summary' ? candidate.data?.usage : undefined
+}
+
+/** Add one usage sample, replacing the previous sample for the same turn and step. */
+function addUsage(cache: CachedTokenUsage, turn: number, step: number, usage: TokenUsage): void {
+  const buckets: TokenUsage = {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens ?? 0,
+    cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+  }
+  const previous = cache.last
+  if (previous !== null && previous.turn === turn && previous.step === step) {
+    cache.tokens -= previous.buckets.inputTokens + previous.buckets.outputTokens
+      + (previous.buckets.cacheReadTokens ?? 0) + (previous.buckets.cacheWriteTokens ?? 0)
+  }
+  cache.tokens += buckets.inputTokens + buckets.outputTokens
+    + (buckets.cacheReadTokens ?? 0) + (buckets.cacheWriteTokens ?? 0)
+  cache.last = { turn, step, buckets }
+}
+
 /** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
+
+/** Delegation tools can create a child that writes outside the parent Session's guard. */
+const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork'])
 
 /** Bounds for the bounded path-level comparison shown at collection and verification. */
 const MAX_BASELINE_EXAMPLES = 5
@@ -93,6 +146,10 @@ interface ResponsibilityDraft {
   readonly allowedPaths: readonly string[]
   readonly protectedPaths: readonly string[]
   readonly verification: readonly string[]
+  /** Optional cumulative provider-token budget for this responsibility. */
+  readonly tokenBudget?: number | undefined
+  /** Optional exact root Session id the owner/coordinator selected for this target. */
+  readonly requestedSessionId?: string | undefined
 }
 
 /** One resolved target Session with the responsibility authorized for it. */
@@ -101,7 +158,7 @@ interface Target extends ResponsibilityDraft {
   readonly workspaceId: string
   readonly sessionId: string
   readonly rootSessionCount: number
-  readonly selection: 'created' | 'blank' | 'newest'
+  readonly selection: 'created' | 'blank' | 'newest' | 'explicit'
   readonly alternatives: readonly string[]
 }
 
@@ -112,7 +169,7 @@ interface ResolvedTarget {
   readonly workspaceId: string
   readonly sessionId: string | null
   readonly rootSessionCount: number
-  readonly selection: 'created' | 'blank' | 'newest'
+  readonly selection: 'created' | 'blank' | 'newest' | 'explicit'
   readonly alternatives: readonly string[]
 }
 
@@ -122,7 +179,7 @@ interface PlannedTarget extends ResponsibilityDraft {
   readonly workspaceId: string
   readonly sessionId: string | null
   readonly rootSessionCount: number
-  readonly selection: 'created' | 'blank' | 'newest'
+  readonly selection: 'created' | 'blank' | 'newest' | 'explicit'
   readonly alternatives: readonly string[]
 }
 
@@ -142,6 +199,8 @@ const receiptSchema = z.object({
     allowedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     protectedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     verification: z.array(z.string().min(1).max(300)).max(8).default([]),
+    tokenBudget: z.number().int().positive().max(2_000_000).optional(),
+    tokenBaseline: z.number().int().nonnegative().optional(),
     baselinePathCount: z.number().int().nonnegative().default(0),
   })).min(1).max(MAX_TARGETS),
 })
@@ -153,12 +212,56 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
  * @returns The disposer removing both registrations.
  */
 export function registerActivityObjectiveTools(ctx: Context): () => void {
+  const readOnlyTargets = new Set<string>()
+  const stopReadOnlyGuard = ctx.tools.guard((execution) => {
+    const sessionId = execution.agent?.session.id
+    if (sessionId === undefined || !readOnlyTargets.has(String(sessionId))) return
+    if (DELEGATION_TOOL_NAMES.has(execution.name)) {
+      return 'This Session is executing a strictly read-only objective responsibility. Delegation is blocked because a spawned agent could write outside this Session\'s guard.'
+    }
+    if (!WRITE_TOOL_NAMES.has(execution.name)) return
+    return `This Session is executing a strictly read-only objective responsibility. Tool "${execution.name}" is blocked before dispatch; report findings without changing files.`
+  })
+  const tokenTotals = new Map<string, CachedTokenUsage>()
+  const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
+    const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0, last: null }
+    const handle = await ctx.sessionPersistence.open(SessionId(sessionId), 'read', { signal })
+    try {
+      const { events } = await handle.read(cached.seq + 1, undefined, { signal })
+      for (const event of events) {
+        const retry = retryPosition(event)
+        if (retry !== undefined) {
+          if (cached.last?.turn === retry.turn && cached.last.step === retry.step) cached.last = null
+        } else if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+          const usage = providerUsage(event)
+          if (usage !== undefined) addUsage(cached, event.data.turn, event.data.step, usage)
+        } else {
+          const usage = compactionUsage(event)
+          if (usage !== undefined) {
+            cached.tokens += usage.inputTokens + usage.outputTokens
+              + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+          }
+        }
+      }
+      const seq = events.at(-1)?.seq ?? cached.seq
+      tokenTotals.set(sessionId, { ...cached, seq })
+      return cached.tokens
+    } finally {
+      await handle.close()
+    }
+  }
   const supervisor = new StallWatchdog({
     intervalMs: 30_000,
     stallAfterMs: STALL_AFTER_MS,
     readState: async (sessionId, signal) => {
       const state = await ctx.sessionController.state({ sessionId: SessionId(sessionId) }, signal)
-      return { cursor: state.cursor, running: state.running }
+      let tokens: number | undefined
+      try {
+        tokens = await readTargetTokens(sessionId, signal)
+      } catch (_error: unknown) {
+        // Token usage is advisory; an unreadable log leaves the inactivity signal intact.
+      }
+      return { cursor: state.cursor, running: state.running, ...(tokens === undefined ? {} : { tokens }) }
     },
     onSettle: (sessionId, target) => {
       const coordinator = ctx.agents.get(target.coordinatorId)
@@ -183,6 +286,18 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       }))
       return true
     },
+    onBudget: (sessionId, target, consumedTokens, tokenBudget) => {
+      const coordinator = ctx.agents.get(target.coordinatorId)
+      if (coordinator === undefined) return false
+      coordinator.inject(createUserMessage({
+        source: { kind: 'user' },
+        content: [{
+          type: 'text',
+          text: `Activity resource notice: target "${target.title}" (${sessionId}) has consumed ${consumedTokens.toLocaleString('en-US')} provider tokens against its ${tokenBudget.toLocaleString('en-US')} budget for "${target.activityName}". This is an early warning, not a completion or failure claim. Collect the current status, then decide whether to continue, narrow the responsibility, replace it with a new approval, or ask the owner to cancel.`,
+        }],
+      }))
+      return true
+    },
   })
   const stopTargetNotifications = ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
@@ -191,7 +306,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 
   const pursue = ctx.tools.register(defineTool({
     name: PURSUE,
-    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. It never invents a target or grants authority beyond the reviewed responsibilities. Use it instead of investigating several registered project Workspaces directly in this conversation.',
+    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. A read-only target is refused unless its effective Session sandbox mode is read-only (or a newly created target would use the deployment read-only default); the route never silently represents an unconfined target as enforced read-only. It never invents a target or grants authority beyond the reviewed responsibilities. The approval review may include each target Session\'s bounded title, active goal, last-activity time and running/blank/busy state from the Session list; it reads no message content. Use it instead of investigating several registered project Workspaces directly in this conversation.',
     parameters: {
       activityName: { type: 'string', required: true, description: 'Short exact Activity name derived from the objective; an existing Activity with exactly this name is reused, otherwise it is created with this objective.' },
       objective: { type: 'string', required: true, description: 'One-line objective, echoed in the approval review and recorded when the Activity is created.' },
@@ -204,7 +319,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           type: 'object',
           additionalProperties: false,
           properties: {
-            path: { type: 'string', required: true, description: 'Absolute project Workspace root. Its newest idle root Session is reused; when it has none, one is created on approval.' },
+            path: { type: 'string', required: true, description: 'Absolute project Workspace root. Its newest idle root Session is reused by default; when it has none, one is created on approval.' },
+            sessionId: { type: 'string', description: 'Optional exact root Session id in this Workspace to target instead of the automatic newest-idle selection. It must be an unarchived root Session whose cwd is this path and must not be the coordinator.' },
             task: { type: 'string', required: true, description: `Single-line task for this target, at most ${REVIEW_LIMITS.task} characters.` },
             expectedOutcome: { type: 'string', required: true, description: `Single-line outcome that would complete the task, at most ${REVIEW_LIMITS.expectedOutcome} characters.` },
             inScope: { type: 'array', required: true, description: `At least one single-line in-scope statement, at most ${REVIEW_LIMITS.scopeItems}.` },
@@ -214,6 +330,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             allowedPaths: { type: 'array', description: 'Optional repository-relative paths or globs this target may modify. A path ending in "/" authorizes every path under that directory; a path containing "*" is a simple glob; otherwise the path must match exactly. Required, with at least one entry, when changeKind is implementation; analysis uses these only for artifacts.' },
             protectedPaths: { type: 'array', description: 'Optional repository-relative paths or globs that must not change. A change to a protected path fails verification even when the path is also allowed.' },
             verification: { type: 'array', description: 'Optional repository-relative checks or commands the target should run and report.' },
+            tokenBudget: { type: 'number', description: 'Optional positive cumulative provider-token budget for this responsibility, at most 2,000,000. The supervisor observes durable provider usage every 30 seconds and sends one early budget notice at the threshold; it never cancels the target automatically.' },
           },
         },
       },
@@ -230,10 +347,12 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       const coordinator = requireCoordinatorWorkspace(ctx, agent)
       const drafts = responsibilityDrafts(args.targets, changeKind)
       const targets = await attachAll(ctx, drafts, agent.session.id)
+      await assertReadOnlyAuthority(ctx, targets)
       const delta = configurationDelta(
         ctx, existingActivity, activityName, objective, changeKind, coordinator.id, agent.session.id, targets,
       )
-      const review = renderReview(objective, activityName, existingActivity, coordinator.path, targets, delta)
+      const handoffs = await sessionHandoffs(ctx, targets, exec.signal)
+      const review = renderReview(objective, activityName, existingActivity, coordinator.path, targets, delta, handoffs)
       const reviewedFacts = JSON.stringify([existingActivity ?? null, coordinator, targets, delta])
 
       // Trusted autonomy is an owner-selected deployment mode, never something the model can
@@ -303,6 +422,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       let interruption: string | undefined
       for (const reviewed of targetSessions) {
         exec.signal.throwIfAborted()
+        if (targetSessionIsArchived(ctx, reviewed.sessionId)) {
+          interruption = `Target ${reviewed.title} became archived before dispatch; no responsibility was recorded for it and remaining prompts were not sent.`
+          break
+        }
         let target = reviewed
         validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, reviewed)
         let state = await ctx.sessionController.state({ sessionId: SessionId(target.sessionId) }, exec.signal)
@@ -310,6 +433,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           const alternateCandidates = reviewed.alternatives
           let selectedFallback: string | undefined
           for (const alternative of alternateCandidates) {
+            if (targetSessionIsArchived(ctx, alternative)) continue
             const candidate = { ...reviewed, sessionId: alternative }
             // An approved fallback need not already be linked to the Activity.
             validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, candidate, false)
@@ -328,6 +452,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             break
           }
           target = { ...reviewed, sessionId: selectedFallback }
+          if (targetSessionIsArchived(ctx, selectedFallback)) {
+            interruption = `Reviewed fallback for ${target.title} became archived; remaining prompts were not sent.`
+            break
+          }
           await ctx.homeActivityAssociations.linkSession(activity.id, SessionId(selectedFallback))
           validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, target)
           state = await ctx.sessionController.state({ sessionId: SessionId(selectedFallback) }, exec.signal)
@@ -351,19 +479,39 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           interruption = `Target ${target.title} became busy before dispatch; remaining prompts were not sent.`
           break
         }
+        if (targetSessionIsArchived(ctx, target.sessionId)) {
+          interruption = `Target ${target.title} became archived before dispatch; no responsibility was recorded for it and remaining prompts were not sent.`
+          break
+        }
+        let tokenBaseline: number | undefined
+        if (target.tokenBudget !== undefined) {
+          try {
+            tokenBaseline = await readTargetTokens(target.sessionId, exec.signal)
+          } catch (error: unknown) {
+            if (exec.signal.aborted) throw error
+            interruption = `No prompt was sent to ${target.title}: the token baseline could not be read (${error instanceof Error ? error.message : 'unknown failure'}).`
+            break
+          }
+        }
         supervisor.watch(target.sessionId, {
           coordinatorId: agent.session.id,
           title: target.title,
           activityName: activity.name,
-        }, state.cursor)
+        }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline ?? 0)
+        if (target.changeKind === 'read-only') readOnlyTargets.add(target.sessionId)
+        else readOnlyTargets.delete(target.sessionId)
         let delivery: Awaited<ReturnType<typeof deliver>>
         try {
           delivery = await deliver(ctx, activity, agent, target, baseline, exec.signal)
         } catch (error: unknown) {
+          readOnlyTargets.delete(target.sessionId)
           supervisor.retract(target.sessionId)
           throw error
         }
-        if (delivery.kind !== 'accepted') supervisor.retract(target.sessionId)
+        if (delivery.kind !== 'accepted') {
+          if (delivery.kind !== 'uncertain') readOnlyTargets.delete(target.sessionId)
+          supervisor.retract(target.sessionId)
+        }
         if (delivery.kind === 'admission-unavailable') {
           interruption = `Prompt not sent to ${target.title}: ${delivery.reason}. Inspect the responsibility ledger before retrying. Remaining prompts were not sent.`
           break
@@ -382,6 +530,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           allowedPaths: [...target.allowedPaths],
           protectedPaths: [...target.protectedPaths],
           verification: [...target.verification],
+          ...(target.tokenBudget === undefined ? {} : { tokenBudget: target.tokenBudget }),
+          ...(target.tokenBudget === undefined ? {} : { tokenBaseline: tokenBaseline ?? 0 }),
           baselinePathCount: baseline?.entries.length ?? 0,
           responsibilityId: delivery.responsibilityId,
           requestId: delivery.requestId,
@@ -492,8 +642,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           const lines = [`## ${target.title} — Session ${sessionId} — responsibility ${target.responsibilityId}`, `Observed state at collection: ${describeState(observed)}.`]
           if (report === undefined && reconciled?.kind === 'reported') {
             reportedCount += 1
+            readOnlyTargets.delete(target.sessionId)
             lines.push(`Owner-reconciled continuation report: ${reconciled.summary}`)
-            lines.push('Provenance: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
+            lines.push('Source: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
           } else if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
             const lastEventTime = events.at(-1)?.time ?? 0
@@ -518,12 +669,25 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           } else {
             const reportWarning = await recordReport(ctx, activity.id, target, report)
             reportedCount += 1
+            readOnlyTargets.delete(target.sessionId)
             lines.push(formatReport(report))
             if (target.changeKind === 'implementation') {
               lines.push('Implementation is a target self-report, not independent verification. Inspect the exact working tree and the listed verification before declaring the objective accomplished.')
             }
             if (target.changeKind === 'read-only' && events.some(event => event.type === 'tool/call' && WRITE_TOOL_NAMES.has(event.data.name))) {
               lines.push('Authority warning: a strictly read-only target invoked a file-write tool. Inspect the target working tree and do not treat the objective as accomplished without resolving this.')
+            }
+            let observedTokens: number | undefined
+            try {
+              observedTokens = await readTargetTokens(target.sessionId, exec.signal)
+            } catch (_error: unknown) {
+              // Resource accounting is advisory; the report remains usable without it.
+            }
+            if (observedTokens !== undefined) {
+              const consumed = observedTokens - (target.tokenBaseline ?? 0)
+              lines.push(target.tokenBudget === undefined
+                ? `Observed provider tokens: ${observedTokens.toLocaleString('en-US')} total in this Session.`
+                : `Observed provider tokens: ${observedTokens.toLocaleString('en-US')} total, ${consumed.toLocaleString('en-US')} since admission against a ${target.tokenBudget.toLocaleString('en-US')} budget.`)
             }
             if (reportWarning !== undefined) lines.push(reportWarning)
           }
@@ -535,6 +699,58 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         }
       }
       return `Progress: ${reportedCount} of ${located.length} targets have an attributable report at collection.\n\n${sections.join('\n\n')}`
+    },
+  }), { when: ({ agent }) => isCandidate(ctx, agent) })
+
+  const interrupt = ctx.tools.register(defineTool({
+    name: INTERRUPT,
+    description: 'Cancel the current turn of one running target named by a native objective receipt in this coordinating Session. Use it when a budget or stall notice shows that continuing is unlikely to produce useful progress. It records no completion or failure judgment; the turn ends aborted, and collection may report that aborted state without recording a completed responsibility report, so the coordinator must reconcile or replace it. It cannot cancel a Session no recent receipt names and cannot change the target\'s permissions.',
+    parameters: {
+      sessionId: { type: 'string', required: true, description: 'Exact target Session id named by a native objective receipt of this coordinator.' },
+      reason: { type: 'string', required: true, description: 'One-line reason for the intervention, shown in the result.' },
+    },
+    output: OUTPUT,
+    async execute(args, exec) {
+      const agent = requireLiveRoot(ctx, exec.agent)
+      exec.signal.throwIfAborted()
+      const reason = singleLine(args.reason, 'Intervention reason', 500)
+      const receipts = objectiveReceipts(agent.session.snapshotEvents(), agent.session.id)
+      const candidates = receiptTargetsFor(receipts, args.sessionId)
+      const located = candidates.find(candidate => !hasRecordedReport(ctx, candidate.receipt.activityId, candidate.target))
+        ?? candidates[0]
+      if (located === undefined) {
+        throw new Error('Interrupt only a Session named by a recent native objective receipt in this coordinator.')
+      }
+      const activity = ctx.homeActivities.get(ActivityId(located.receipt.activityId))
+      if (activity === undefined) throw new Error('The receipt Activity is no longer available.')
+      validateReceiptTarget(ctx, activity, located.receipt.coordinatorWorkspaceId, agent.session.id, located.target)
+      const sessionId = SessionId(located.target.sessionId)
+      const header = ctx.agents.get(sessionId)?.session.header ?? (await ctx.sessionPersistence.stat(sessionId))?.header
+      if (header?.id !== sessionId || header.origin === 'subagent' || header.cwd !== located.target.path) {
+        throw new Error('The receipt target no longer matches its root Session.')
+      }
+      const state = await ctx.sessionController.state({ sessionId }, exec.signal)
+      if (!state.running) {
+        return `Intervention not requested for ${located.target.title} (${sessionId}): the target is not running. Reason supplied: ${reason}`
+      }
+      const handle = await ctx.sessionPersistence.open(sessionId, 'read', { signal: exec.signal })
+      try {
+        const { events } = await handle.read(located.target.afterSeq + 1, 4_096, { signal: exec.signal })
+        const turnStart = events.findLast(event => event.type === 'turn/start')
+        const admitted = turnStart !== undefined && events.some(event =>
+          event.type === 'user/message'
+          && event.seq > turnStart.seq
+          && event.data.source.kind === 'user'
+          && 'rpcId' in event.data.source
+          && String(event.data.source.rpcId) === located.target.requestId)
+        if (!admitted) {
+          return `Intervention not requested for ${located.target.title} (${sessionId}): the running turn does not contain this responsibility's admitted prompt. Reason supplied: ${reason}`
+        }
+      } finally {
+        await handle.close()
+      }
+      ctx.sessionController.cancel({ sessionId })
+      return `Intervention requested for ${located.target.title} (${sessionId}) under ${activity.name}: ${reason}. Cancellation was admitted; the turn ends aborted. Collection may report the aborted state without recording a completed responsibility report, so reconcile or replace the responsibility. This is not a completion or failure judgment.`
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
@@ -641,17 +857,136 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
-  return () => { supervisor.dispose(); stopTargetNotifications(); pursue(); collect(); verify() }
+  return () => {
+    supervisor.dispose()
+    stopTargetNotifications()
+    stopReadOnlyGuard()
+    pursue()
+    collect()
+    interrupt()
+    verify()
+  }
+}
+
+/** One target Session's runtime handoff state, used only to make the approval review legible. */
+interface SessionHandoff {
+  readonly running: boolean
+  readonly busy: boolean
+  readonly blank: boolean
+  readonly title?: string
+  readonly goal?: string
+  readonly updatedAt?: number
+}
+
+interface GoalReader {
+  get(agent: Agent): { readonly objective?: string } | undefined
+}
+
+interface SandboxPolicyReader {
+  resolve(request: { readonly session?: Agent['session'] }): { readonly mode: string }
+}
+
+/** Refuse read-only dispatch unless the effective sandbox actually confines it. */
+async function assertReadOnlyAuthority(ctx: Context, targets: readonly PlannedTarget[]): Promise<void> {
+  const policy = ctx.get('sandboxPolicy') as SandboxPolicyReader | undefined
+  for (const target of targets) {
+    if (target.changeKind !== 'read-only') continue
+    if (target.sessionId === null) {
+      if (policy?.resolve({}).mode !== 'read-only') {
+        throw new Error(`Read-only responsibility in "${target.title}" cannot be dispatched: a new Session would use the deployment sandbox mode "${policy?.resolve({}).mode ?? 'unknown'}", not read-only.`)
+      }
+      continue
+    }
+    const live = ctx.agents.get(SessionId(target.sessionId))
+    const mode = live === undefined
+      ? await storedSandboxMode(ctx, SessionId(target.sessionId)) ?? policy?.resolve({}).mode
+      : policy?.resolve({ session: live.session }).mode
+    if (mode !== 'read-only') {
+      throw new Error(`Read-only responsibility in "${target.title}" cannot be dispatched: target Session ${target.sessionId} resolves to sandbox mode "${mode ?? 'unknown'}". Select a read-only Session or reclassify the responsibility.`)
+    }
+  }
+}
+
+async function storedSandboxMode(ctx: Context, sessionId: SessionId): Promise<string | undefined> {
+  const handle = await ctx.sessionPersistence.open(sessionId, 'read').catch(() => undefined)
+  if (handle === undefined) return undefined
+  try {
+    const { events } = await handle.read(0, 10_000)
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index] as { type: string; data?: { mode?: string } } | undefined
+      if (event?.type === 'sandbox/mode' && typeof event.data?.mode === 'string') return event.data.mode
+    }
+    return undefined
+  } finally {
+    await handle.close()
+  }
 }
 
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
 async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], coordinatorId: SessionId): Promise<PlannedTarget[]> {
   const resolved = await resolveTargets(ctx, drafts.map(draft => draft.path), coordinatorId)
-  return resolved.map((target, index) => {
+  return Promise.all(resolved.map(async (target, index) => {
     const draft = drafts[index]
     if (draft === undefined) throw new Error('Every resolved target requires one responsibility.')
-    return { ...target, ...draft }
-  })
+    const { requestedSessionId, ...responsibility } = draft
+    if (requestedSessionId === undefined) return { ...target, ...responsibility }
+    const sessionId = SessionId(requestedSessionId)
+    if (sessionId === coordinatorId) throw new Error(`The target Session in "${target.title}" cannot be the coordinating Session.`)
+    const header = ctx.agents.get(sessionId)?.session.header ?? (await ctx.sessionPersistence.stat(sessionId))?.header
+    if (header?.id !== sessionId || header.origin === 'subagent' || header.cwd !== target.path) {
+      throw new Error(`The requested Session in "${target.title}" is not a root Session at that Workspace path.`)
+    }
+    if (ctx.workspaceRegistry.get(WorkspaceId(target.workspaceId))?.sessionIds.includes(sessionId) !== true) {
+      throw new Error(`The requested Session in "${target.title}" is not a member of that Workspace.`)
+    }
+    if (ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)) {
+      throw new Error(`The requested Session in "${target.title}" is archived and cannot receive a new objective.`)
+    }
+    return {
+      ...target,
+      ...responsibility,
+      sessionId: requestedSessionId,
+      selection: 'explicit' as const,
+      alternatives: [...new Set([
+        ...(target.sessionId === null ? [] : [target.sessionId]),
+        ...target.alternatives,
+      ])].filter(id => id !== requestedSessionId).slice(0, 2),
+    }
+  }))
+}
+
+/** Read only the target Sessions' runtime handoff state and list projection for the approval review. */
+async function sessionHandoffs(
+  ctx: Context,
+  targets: readonly PlannedTarget[],
+  signal?: AbortSignal,
+): Promise<ReadonlyMap<string, SessionHandoff>> {
+  const handoffs = new Map<string, SessionHandoff>()
+  const summaries = await ctx.sessionController.list({}, signal ?? new AbortController().signal).catch((_error: unknown) => undefined)
+  for (const target of targets) {
+    if (target.sessionId === null) continue
+    const sessionId = SessionId(target.sessionId)
+    const summary = summaries?.items.find(item => String(item.sessionId) === target.sessionId)
+    const state = await ctx.sessionController.state(
+      { sessionId }, signal ?? new AbortController().signal,
+    ).catch((_error: unknown) => undefined)
+    const live = ctx.agents.get(sessionId)
+    const title = summary?.projections?.values.title
+    const goal = live === undefined ? undefined : (ctx.get('goals') as GoalReader | undefined)?.get(live)?.objective
+    const running = state?.running ?? summary?.running ?? live?.status === 'running'
+    const busy = running
+      || (state?.queue?.length ?? 0) > 0
+      || (state?.pendingInput.length ?? 0) > 0
+    handoffs.set(target.sessionId, {
+      running,
+      busy,
+      blank: summary?.blank ?? await sessionIsBlank(ctx, sessionId),
+      ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
+      ...(typeof goal === 'string' && goal.trim() ? { goal: goal.trim() } : {}),
+      ...(summary === undefined ? {} : { updatedAt: summary.updatedAt }),
+    })
+  }
+  return handoffs
 }
 
 /** Create one ordinary root Session only for each target the owner approved without an existing one. */
@@ -704,6 +1039,10 @@ function responsibilityDrafts(value: readonly unknown[], changeKind: ChangeKind)
       allowedPaths,
       protectedPaths: allowedPathList(record.protectedPaths, `Target ${index + 1} protectedPaths`, false),
       verification: scopeList(record.verification, `Target ${index + 1} verification`, false),
+      tokenBudget: tokenBudgetValue(record.tokenBudget, index + 1),
+      requestedSessionId: record.sessionId === undefined || record.sessionId === null
+        ? undefined
+        : singleLine(record.sessionId, `Target ${index + 1} sessionId`, 256),
     }
     const authorization = durableAuthorization(draft)
     if (authorization.inScope.length > 32 || authorization.outOfScope.length > 32) {
@@ -718,6 +1057,15 @@ function objectiveChangeKind(value: unknown): ChangeKind {
   if (value === undefined || value === null) return 'read-only'
   if (value === 'read-only' || value === 'analysis' || value === 'implementation') return value
   throw new Error('changeKind must be read-only, analysis, or implementation.')
+}
+
+/** Validate an optional responsibility token budget. */
+function tokenBudgetValue(value: unknown, index: number): number | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > 2_000_000) {
+    throw new Error(`Target ${index} tokenBudget must be a positive integer no greater than 2,000,000.`)
+  }
+  return value
 }
 
 /** Validate repository-relative implementation paths; absolute paths and traversal are refused. */
@@ -1265,8 +1613,9 @@ export async function resolveTargets(ctx: Context, paths: readonly string[], coo
     if (workspace === undefined) throw new Error(`No registered Workspace has the path "${path}".`)
     if (matches.length > 1) throw new Error(`Workspace path "${path}" is ambiguous.`)
     const candidates: { readonly id: SessionId; readonly createdAt: number; readonly busy: boolean; readonly blank: boolean }[] = []
+    const archived = ctx.workspaceRegistry.archivedSessionIds
     for (const id of new Set(workspace.sessionIds)) {
-      if (id === coordinatorId) continue
+      if (id === coordinatorId || archived.includes(id)) continue
       const header = ctx.agents.get(id)?.session.header ?? (await ctx.sessionPersistence.stat(id))?.header
       if (header?.id !== id || header.origin === 'subagent' || header.cwd !== workspace.path) continue
       candidates.push({
@@ -1392,10 +1741,15 @@ function renderReview(
   coordinatorPath: string,
   targets: readonly PlannedTarget[],
   delta: Delta,
+  handoffs: ReadonlyMap<string, SessionHandoff>,
 ): string {
   const createdSessions = delta.createSessionWorkspaceIds.map((workspaceId) => {
     const target = targets.find(item => item.workspaceId === workspaceId)
     return `- create one new root Session in Workspace ${target?.title ?? workspaceId} (${target?.path ?? 'unknown path'})`
+  })
+  const responsibilities = targets.flatMap((target, index) => {
+    const handoff = target.sessionId === null ? undefined : handoffs.get(target.sessionId)
+    return renderResponsibility(target, index, handoff)
   })
   return [
     'Superagent objective authorization',
@@ -1407,7 +1761,7 @@ function renderReview(
     `Coordinator: ${coordinatorPath}`,
     changeAuthorityLine(delta.changeKind),
     `Responsibilities (${targets.length}), one exact prompt each:`,
-    ...targets.flatMap((target, index) => renderResponsibility(target, index)),
+    ...responsibilities,
     'Configuration this applies if you allow it:',
     delta.createActivity ? `- create the Activity "${delta.activityName}"` : '- reuse the existing Activity; no new Activity',
     ...createdSessions,
@@ -1422,7 +1776,7 @@ function renderReview(
         : 'Targets are instructed not to create, modify, or delete repository files; their own Session permissions are unchanged.',
     'It creates only the listed root Sessions, using the current default permission preset for new Sessions. It does not change existing Session permissions or repository permissions.',
     'The approved authority, allowed paths, and instruction-only enforcement boundary are recorded with each responsibility. Detected changes remain target self-reports until the coordinator inspects the working tree.',
-    'An existing idle root Session is reused; when several exist, the newest idle one is selected and named above.',
+    'Archived root Sessions are excluded from reuse; when several eligible idle Sessions exist, the newest is selected and named above.',
     'Targets answer under their own Session permissions; these instructions do not grant permissions beyond them.',
   ].join('\n')
 }
@@ -1438,21 +1792,39 @@ function changeAuthorityLine(kind: ChangeKind): string {
   return 'Change authority: strictly read-only. Targets are instructed not to create, modify, or delete repository files.'
 }
 
-function renderResponsibility(target: PlannedTarget, index: number): string[] {
+function handoffSummary(handoff: SessionHandoff): string {
+  const parts = [handoff.busy ? (handoff.running ? 'running' : 'busy') : handoff.blank ? 'blank' : 'idle']
+  if (handoff.title !== undefined) {
+    const title = Array.from(handoff.title)
+    parts.push(`title "${title.length <= 80 ? handoff.title : `${title.slice(0, 79).join('')}…`}"`)
+  }
+  if (handoff.goal !== undefined) {
+    const goal = Array.from(handoff.goal)
+    parts.push(`goal "${goal.length <= 100 ? handoff.goal : `${goal.slice(0, 99).join('')}…`}"`)
+  }
+  if (handoff.updatedAt !== undefined) {
+    parts.push(`last active ${new Date(handoff.updatedAt).toISOString().replace('T', ' ').slice(0, 16)}Z`)
+  }
+  return parts.join('; ')
+}
+function renderResponsibility(target: PlannedTarget, index: number, handoff?: SessionHandoff): string[] {
   const session = target.sessionId === null
     ? 'new root Session created on allow'
     : `Session ${target.sessionId}${target.selection === 'blank'
       ? ` (blank Session selected from ${target.rootSessionCount})`
-      : target.rootSessionCount > 1 ? ` (newest of ${target.rootSessionCount} root Sessions)` : ''}`
+      : target.selection === 'explicit' ? ' (explicitly selected)'
+        : target.rootSessionCount > 1 ? ` (newest of ${target.rootSessionCount} root Sessions)` : ''}`
   const pathLabel = target.changeKind === 'implementation' ? 'Authorized paths' : 'Artifact paths'
   return [
     '',
     `${index + 1}. ${target.title} — ${target.path} — ${session}`,
+    ...(handoff === undefined ? [] : [`   Session state: ${handoffSummary(handoff)}`]),
     `   Change kind: ${target.changeKind}`,
     ...(target.alternatives.length === 0 ? [] : [`   Fallback idle Sessions if the selected one is busy: ${target.alternatives.join(', ')}`]),
     ...(target.allowedPaths.length === 0 ? [] : [`   ${pathLabel}: ${target.allowedPaths.join(' | ')}`]),
     ...(target.protectedPaths.length === 0 ? [] : [`   Protected paths: ${target.protectedPaths.join(' | ')}`]),
     ...(target.verification.length === 0 ? [] : [`   Verification: ${target.verification.join(' | ')}`]),
+    ...(target.tokenBudget === undefined ? [] : [`   Token budget: ${target.tokenBudget.toLocaleString('en-US')} provider tokens (early notice only; no automatic cancellation)`]),
     `   Task: ${target.task}`,
     `   Expected outcome: ${target.expectedOutcome}`,
     `   In scope: ${target.inScope.join(' | ')}`,
@@ -1538,6 +1910,7 @@ function renderTask(activity: Activity, target: Target, responsibilityId: Activi
     ...(target.outOfScope.length === 0 ? [] : [`Out of scope: ${target.outOfScope.join(' | ')}`]),
     ...(target.prerequisites.length === 0 ? [] : [`Prerequisites: ${target.prerequisites.join(' | ')}`]),
     ...(target.conflictingWork.length === 0 ? [] : [`Known conflicting work: ${target.conflictingWork.join(' | ')}`]),
+    ...(target.tokenBudget === undefined ? [] : [`Resource supervision: this responsibility has a cumulative provider-token budget of ${target.tokenBudget.toLocaleString('en-US')} tokens. The coordinator receives one early notice at the threshold and decides whether to continue, narrow, or stop the work.`]),
     ...authority,
     'For meaningful progress or blockers, call report_activity_responsibility_status with the Activity ID and Responsibility ID above. That report is only your self-report; it does not mark the work verified, accepted, or complete.',
     'Work under this Session\'s own runtime, permissions, and repository context; this authorization does not grant new permissions.',
@@ -1555,6 +1928,9 @@ function promptPart(text: string): PromptContentPart {
 /** Current Activity links are necessary but not sufficient: callers must already hold
  * the exact native objective receipt (or the just-authorized target plan).
  */
+function targetSessionIsArchived(ctx: Context, sessionId: string): boolean {
+  return ctx.workspaceRegistry.archivedSessionIds.includes(SessionId(sessionId))
+}
 function validateReceiptTarget(
   ctx: Context,
   activity: Activity,

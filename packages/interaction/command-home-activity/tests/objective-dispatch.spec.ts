@@ -23,6 +23,7 @@ import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, regis
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 const PURSUE = 'pursue_activity_objective'
 const COLLECT = 'collect_activity_objective_results'
+const INTERRUPT = 'interrupt_activity_objective'
 const VERIFY = 'record_activity_verification'
 
 const roots: string[] = []
@@ -72,6 +73,8 @@ interface TargetInput {
   readonly allowedPaths?: string[]
   readonly protectedPaths?: string[]
   readonly verification?: string[]
+  readonly tokenBudget?: number
+  readonly sessionId?: string
 }
 
 /** Minimal structural view of the receipt the pursue result ends with. */
@@ -86,6 +89,7 @@ interface ReceiptTarget {
   readonly changeKind?: string
   readonly allowedPaths?: string[]
   readonly verification?: string[]
+  readonly tokenBudget?: number
   readonly baselinePathCount: number
 }
 
@@ -123,13 +127,17 @@ async function harness(options: {
   const coordinatorWorkspace = workspace('00000000-0000-4000-8000-000000000001', 'Coordinator', join(root, 'coordinator'))
   const consumerWorkspace = workspace('00000000-0000-4000-8000-000000000002', 'Consumer project', join(root, 'consumer'))
   const apiWorkspace = workspace('00000000-0000-4000-8000-000000000003', 'API project', join(root, 'api'))
+  const archivedSessionIds: SessionId[] = []
   ctx.provide('workspaceRegistry', {
     get: (id: string) => workspaces.get(id),
     list: () => [...workspaces.values()],
+    archivedSessionIds,
   } as never)
 
+  const sandboxMode = { value: 'read-only' }
   const agents = new Map<string, Agent>()
   ctx.provide('agents', { get: (id: SessionId) => agents.get(id) } as never)
+  ctx.provide('sandboxPolicy', { resolve: () => ({ mode: sandboxMode.value }) } as never)
 
   const states = new Map<string, FakeState>()
   const stateOf = (sessionId: SessionId): FakeState => {
@@ -141,8 +149,13 @@ async function harness(options: {
   }
   const prompts: PromptRecord[] = []
   const creations: string[] = []
+  const cancellations: string[] = []
   const unreachable = new Set<string>()
+  const sessionSummaries: SessionSummaryFixture[] = []
   ctx.provide('sessionController', {
+    async list() {
+      return { items: sessionSummaries }
+    },
     async state(request: { sessionId: SessionId }) {
       return stateOf(request.sessionId)
     },
@@ -161,6 +174,11 @@ async function harness(options: {
         sessionId: request.sessionId,
         text: request.content.map(part => part.text).join('\n'),
       })
+      return { accepted: true }
+    },
+    async cancel(request: { sessionId: SessionId }) {
+      cancellations.push(request.sessionId)
+      stateOf(request.sessionId).running = false
       return { accepted: true }
     },
     async wait(request: { sessionId: SessionId }) {
@@ -237,10 +255,15 @@ async function harness(options: {
   ctx.provide('sessionPersistence', persistence as never)
 
   const registeredTools = new Map<string, ToolDefinition>()
+  const guards: ((execution: { name: string; agent?: Agent }) => string | undefined)[] = []
   ctx.provide('tools', {
     register(definition: ToolDefinition) {
       registeredTools.set(definition.name, definition)
       return () => { registeredTools.delete(definition.name) }
+    },
+    guard(guard: (execution: { name: string; agent?: Agent }) => string | undefined) {
+      guards.push(guard)
+      return () => { guards.splice(guards.indexOf(guard), 1) }
     },
   } as never)
 
@@ -304,10 +327,23 @@ async function harness(options: {
     get userQuestionAsks() { return userQuestionAsks },
     prompts,
     creations,
+    cancellations,
+    guards,
+    sessionSummaries,
+    sandboxMode,
+    archivedSessionIds,
     stateOf,
     unreachable,
     storedEvents,
   }
+}
+
+interface SessionSummaryFixture {
+  sessionId: string
+  updatedAt: number
+  running: boolean
+  blank: boolean
+  projections?: { values: { title?: string } }
 }
 
 type Harness = Awaited<ReturnType<typeof harness>>
@@ -321,6 +357,8 @@ function target(workspace: FakeWorkspace, task: string, options: {
   allowedPaths?: string[]
   protectedPaths?: string[]
   verification?: string[]
+  tokenBudget?: number
+  sessionId?: string
 } = {}): TargetInput {
   return {
     path: workspace.path,
@@ -333,6 +371,8 @@ function target(workspace: FakeWorkspace, task: string, options: {
     ...(options.allowedPaths === undefined ? {} : { allowedPaths: options.allowedPaths }),
     ...(options.protectedPaths === undefined ? {} : { protectedPaths: options.protectedPaths }),
     ...(options.verification === undefined ? {} : { verification: options.verification }),
+    ...(options.tokenBudget === undefined ? {} : { tokenBudget: options.tokenBudget }),
+    ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
   }
 }
 
@@ -1211,3 +1251,259 @@ it('compares the current tree with the dispatch baseline for collected write wor
   expect(unavailable).toContain('Host baseline comparison unavailable')
   expect(unavailable).toContain('Do not treat missing evidence as no change')
 }, 60_000)
+
+it('carries a responsibility token budget into the review, prompt and receipt', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Audit with a resource bound', [
+    target(test.consumerWorkspace, 'Audit the consumer loader', { tokenBudget: 1_234 }),
+  ]))
+
+  expect(test.approvalReasons[0]).toContain('Token budget: 1,234 provider tokens')
+  expect(test.prompts[0]?.text).toContain('cumulative provider-token budget of 1,234 tokens')
+  expect(receiptOf(result).targets[0]?.tokenBudget).toBe(1_234)
+})
+it('cancels one running receipt target and refuses a repeated intervention', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Stop an unproductive target', [
+    target(test.consumerWorkspace, 'Audit the consumer loader'),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  expect(sent).toBeDefined()
+  if (sent === undefined) throw new Error('dispatch did not produce a target receipt')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify({}),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1,
+    step: 1,
+    message: createToolResultMessage({
+      callId: call.data.callId,
+      content: [{ type: 'text', text: result }],
+      isError: false,
+    }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+  ])
+  test.stateOf(SessionId(sent.sessionId)).running = true
+
+  const interrupted = await invoke(test, INTERRUPT, { sessionId: sent.sessionId, reason: 'Budget exceeded' })
+  expect(interrupted).toContain('Intervention requested')
+  expect(interrupted).toContain('Budget exceeded')
+  expect(test.cancellations).toEqual([sent.sessionId])
+
+  const repeated = await invoke(test, INTERRUPT, { sessionId: sent.sessionId, reason: 'Again' })
+  expect(repeated).toContain('not running')
+  expect(test.cancellations).toEqual([sent.sessionId])
+})
+
+it('blocks write tools for a strictly read-only target beyond its turn end', async () => {
+  const test = await harness()
+  await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Read-only enforcement', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ])))
+  const guard = test.guards[0]
+  if (guard === undefined) throw new Error('The read-only guard was not registered')
+
+  expect(guard({ name: 'write', agent: test.consumer })).toContain('strictly read-only')
+  expect(guard({ name: 'edit', agent: test.consumer })).toContain('strictly read-only')
+  expect(guard({ name: 'subagent', agent: test.consumer })).toContain('Delegation is blocked')
+  expect(guard({ name: 'read', agent: test.consumer })).toBeUndefined()
+  expect(guard({ name: 'write', agent: test.api })).toBeUndefined()
+
+  test.consumer.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  expect(guard({ name: 'write', agent: test.consumer })).toContain('strictly read-only')
+})
+
+it('reports observed token consumption when collecting a budgeted target', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Budgeted collection', [
+    target(test.consumerWorkspace, 'Audit the consumer loader', { tokenBudget: 1_000 }),
+  ]))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('dispatch did not produce a target receipt')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify({}),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1,
+    step: 1,
+    message: createToolResultMessage({
+      callId: call.data.callId,
+      content: [{ type: 'text', text: result }],
+      isError: false,
+    }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+
+  test.stateOf(test.consumer.session.id).cursor = 8
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('assistant/message', 2, {
+      turn: 1,
+      usage: { inputTokens: 100, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      message: { source: { kind: 'model' }, content: [{ type: 'text', text: 'Audit complete.' }] },
+    }),
+    event('assistant/attempt', 3, {
+      turn: 2,
+      step: 1,
+      stream: [{ type: 'chunk', time: 0, chunk: { type: 'usage', usage: { inputTokens: 20, outputTokens: 30 } } }],
+    }),
+    event('llm/retry-started', 4, { turn: 2, step: 1 }),
+    event('assistant/attempt', 5, {
+      turn: 2,
+      step: 1,
+      stream: [{ type: 'chunk', time: 0, chunk: { type: 'usage', usage: { inputTokens: 30, outputTokens: 40 } } }],
+    }),
+    event('compaction/summary', 6, {
+      usage: { inputTokens: 10, outputTokens: 15, cacheReadTokens: 0, cacheWriteTokens: 0 },
+    }),
+    event('turn/end', 7, { turn: 1, reason: { kind: 'completed' } }),
+  ])
+
+  const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collected).toContain('Observed provider tokens: 445 total, 445 since admission against a 1,000 budget.')
+})
+
+it('keeps the read-only guard when admission is uncertain', async () => {
+  const test = await harness()
+  test.unreachable.add(test.consumer.session.id)
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Uncertain read-only admission', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ])))
+  expect(result).toContain('Delivery to Consumer project is uncertain')
+  const guard = test.guards[0]
+  if (guard === undefined) throw new Error('The read-only guard was not registered')
+  expect(guard({ name: 'write', agent: test.consumer })).toContain('strictly read-only')
+})
+
+it('refuses to interrupt a running receipt target whose admitted prompt is absent', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Foreign running turn', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('dispatch did not produce a target receipt')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify({}),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1,
+    step: 1,
+    message: createToolResultMessage({
+      callId: call.data.callId,
+      content: [{ type: 'text', text: result }],
+      isError: false,
+    }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: 'foreign-request' } }),
+  ])
+  test.stateOf(SessionId(sent.sessionId)).running = true
+
+  const interrupted = await invoke(test, INTERRUPT, { sessionId: sent.sessionId, reason: 'Budget exceeded' })
+  expect(interrupted).toContain('does not contain this responsibility')
+  expect(test.cancellations).toEqual([])
+})
+
+it('never selects an archived root Session for a new objective', async () => {
+  const test = await harness()
+  const archived = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(archived.id)
+  test.archivedSessionIds.push(archived.id)
+
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Skip archived work', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  expect(sent).toBeDefined()
+  expect(sent?.sessionId).not.toBe(String(archived.id))
+})
+
+it('targets an explicitly selected root Session instead of the automatic newest choice', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const chosen = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(chosen.id)
+
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Explicit target', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { sessionId: String(chosen.id) }),
+  ]))
+  const sent = receiptOf(result).targets[0]
+  expect(sent?.sessionId).toBe(String(chosen.id))
+  expect(test.approvalReasons[0]).toContain('(explicitly selected)')
+  expect(test.prompts[0]?.sessionId).toBe(chosen.id)
+})
+
+it('refuses an explicitly selected archived root Session', async () => {
+  const test = await harness()
+  const archived = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(archived.id)
+  test.archivedSessionIds.push(archived.id)
+
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Archived explicit target', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { sessionId: String(archived.id) }),
+  ]))).catch((cause: unknown) => cause)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('archived')
+  expect(test.prompts).toEqual([])
+})
+
+it('shows the selected target Session runtime state in the approval review', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  await invoke(test, PURSUE, pursueArgs(test, 'Show handoff state', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ]))
+  expect(test.approvalReasons[0]).toContain('Session state: blank')
+})
+
+it('shows the selected target Session title, active goal and last activity in the approval review', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  test.ctx.provide('goals', { get: () => ({ objective: 'Ship handoff' }) } as never)
+  test.sessionSummaries.push({
+    sessionId: String(test.consumer.id), updatedAt: Date.UTC(2026, 11, 13, 12, 0), running: false, blank: true,
+    projections: { values: { title: 'Consumer loader' } },
+  })
+  await invoke(test, PURSUE, pursueArgs(test, 'Show handoff identity', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ]))
+  expect(test.approvalReasons[0]).toContain('title "Consumer loader"')
+  expect(test.approvalReasons[0]).toContain('goal "Ship handoff"')
+  expect(test.approvalReasons[0]).toContain('last active 2026-12-13 12:00Z')
+})
+
+it('reports a target with queued input as busy in the approval review', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  test.stateOf(test.consumer.session.id).queue.push({
+    id: 'queued-review', placement: 'queued', rpcId: 'rpc-review', content: [],
+  })
+  await invoke(test, PURSUE, pursueArgs(test, 'Show queued state', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ]))
+  expect(test.approvalReasons[0]).toContain('Session state: busy')
+})
+
+it('refuses read-only dispatch when the target sandbox is not read-only', async () => {
+  const test = await harness()
+  test.sandboxMode.value = 'danger-full-access'
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Unsafe read-only', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ]))).catch((cause: unknown) => cause)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('cannot be dispatched')
+  expect(test.prompts).toEqual([])
+})
+it('refuses a cold target whose stored sandbox override is not read-only', async () => {
+  const test = await harness()
+  const cold = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(cold.id)
+  cold.append('sandbox/mode', { mode: 'workspace-write' })
+  test.storedEvents.set(cold.id, [event('sandbox/mode', 0, { mode: 'workspace-write' })])
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Cold override', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { sessionId: String(cold.id) }),
+  ]))).catch((cause: unknown) => cause)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('workspace-write')
+  expect(test.prompts).toEqual([])
+})

@@ -211,3 +211,99 @@ it('treats a failed state read as transient', async () => {
   expect(stalls).toEqual([SESSION])
   watchdog.dispose()
 })
+
+it('reports one budget notice at the threshold and retries an undelivered notice', async () => {
+  const notices: { sessionId: string; tokens: number; budget: number }[] = []
+  let delivered = false
+  const control = { state: { cursor: 2, running: true, tokens: 400 } as SupervisedTargetState }
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ ...control.state }),
+    onSettle: () => {},
+    onStall: () => false,
+    onBudget: (sessionId, _target, tokens, budget) => {
+      notices.push({ sessionId, tokens, budget })
+      return delivered
+    },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000, 500)
+  await watchdog.tick(1_100)
+  expect(notices).toEqual([])
+  control.state = { cursor: 2, running: true, tokens: 500 }
+  await watchdog.tick(1_200)
+  expect(notices).toEqual([{ sessionId: SESSION, tokens: 500, budget: 500 }])
+  delivered = true
+  await watchdog.tick(1_300)
+  expect(notices).toEqual([
+    { sessionId: SESSION, tokens: 500, budget: 500 },
+    { sessionId: SESSION, tokens: 500, budget: 500 },
+  ])
+  control.state = { cursor: 2, running: true, tokens: 900 }
+  await watchdog.tick(1_400)
+  expect(notices).toHaveLength(2)
+  watchdog.dispose()
+})
+
+it('does not report a budget without a readable token count or an explicit budget', async () => {
+  const notices: string[] = []
+  const control = { state: { cursor: 2, running: true, tokens: 900 } as SupervisedTargetState }
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ ...control.state }),
+    onSettle: () => {},
+    onStall: () => false,
+    onBudget: (sessionId) => { notices.push(sessionId); return true },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000)
+  await watchdog.tick(1_100)
+  expect(notices).toEqual([])
+  control.state = { cursor: 2, running: true }
+  watchdog.watch(SESSION, target, 2, 1_200, 100)
+  await watchdog.tick(1_300)
+  expect(notices).toEqual([])
+  watchdog.dispose()
+})
+
+it('stops reporting a budget after settlement', async () => {
+  const notices: string[] = []
+  const state = { cursor: 2, running: true, tokens: 800 }
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ ...state }),
+    onSettle: () => {},
+    onStall: () => false,
+    onBudget: (sessionId) => { notices.push(sessionId); return true },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000, 500)
+  await watchdog.tick(1_100)
+  expect(notices).toEqual([SESSION])
+  watchdog.settle(SESSION)
+  await watchdog.tick(1_200)
+  expect(notices).toEqual([SESSION])
+  watchdog.dispose()
+})
+it('measures the budget from the admission baseline', async () => {
+  const notices: { tokens: number; budget: number }[] = []
+  const control = { state: { cursor: 2, running: true, tokens: 550 } as SupervisedTargetState }
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ ...control.state }),
+    onSettle: () => {},
+    onStall: () => false,
+    onBudget: (_sessionId, _target, tokens, budget) => {
+      notices.push({ tokens, budget })
+      return true
+    },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000, 100, 500)
+  await watchdog.tick(1_100)
+  expect(notices).toEqual([])
+  control.state = { cursor: 2, running: true, tokens: 600 }
+  await watchdog.tick(1_200)
+  expect(notices).toEqual([{ tokens: 100, budget: 100 }])
+  watchdog.dispose()
+})

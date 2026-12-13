@@ -151,7 +151,7 @@ it('selects the newest idle root Session and excludes child, foreign and coordin
     [coordinator, { id: coordinator, cwd: path, createdAt: 4 }],
   ])
   const ctx = new Context()
-  ctx.provide('workspaceRegistry', { list: () => rows } as never)
+  ctx.provide('workspaceRegistry', { list: () => rows, archivedSessionIds: [] } as never)
   ctx.provide('agents', { get: () => undefined } as never)
   ctx.provide('sessionPersistence', { stat: async (id: string) => ({ header: headers.get(SessionId(id)) }) } as never)
   await expect(resolveTargets(ctx, [path], coordinator)).resolves.toEqual([
