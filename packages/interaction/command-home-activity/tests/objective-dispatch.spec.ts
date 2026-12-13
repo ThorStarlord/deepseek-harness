@@ -1288,3 +1288,39 @@ it('blocks write tools for a strictly read-only target until its turn ends', asy
   test.consumer.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   expect(guard({ name: 'write', agent: test.consumer })).toBeUndefined()
 })
+
+it('reports observed token consumption when collecting a budgeted target', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Budgeted collection', [
+    target(test.consumerWorkspace, 'Audit the consumer loader', { tokenBudget: 1_000 }),
+  ]))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('dispatch did not produce a target receipt')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify({}),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1,
+    step: 1,
+    message: createToolResultMessage({
+      callId: call.data.callId,
+      content: [{ type: 'text', text: result }],
+      isError: false,
+    }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+
+  test.stateOf(test.consumer.session.id).cursor = 4
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+    event('assistant/message', 2, {
+      turn: 1,
+      usage: { inputTokens: 100, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0 },
+      message: { source: { kind: 'model' }, content: [{ type: 'text', text: 'Audit complete.' }] },
+    }),
+    event('turn/end', 3, { turn: 1, reason: { kind: 'completed' } }),
+  ])
+
+  const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collected).toContain('Observed provider tokens: 300 total, 300 since admission against a 1,000 budget.')
+})

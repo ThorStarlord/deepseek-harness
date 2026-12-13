@@ -154,6 +154,7 @@ const receiptSchema = z.object({
     protectedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     verification: z.array(z.string().min(1).max(300)).max(8).default([]),
     tokenBudget: z.number().int().positive().max(2_000_000).optional(),
+    tokenBaseline: z.number().int().nonnegative().optional(),
     baselinePathCount: z.number().int().nonnegative().default(0),
   })).min(1).max(MAX_TARGETS),
 })
@@ -452,6 +453,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           protectedPaths: [...target.protectedPaths],
           verification: [...target.verification],
           ...(target.tokenBudget === undefined ? {} : { tokenBudget: target.tokenBudget }),
+          ...(target.tokenBudget === undefined ? {} : { tokenBaseline }),
           baselinePathCount: baseline?.entries.length ?? 0,
           responsibilityId: delivery.responsibilityId,
           requestId: delivery.requestId,
@@ -594,6 +596,18 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             }
             if (target.changeKind === 'read-only' && events.some(event => event.type === 'tool/call' && WRITE_TOOL_NAMES.has(event.data.name))) {
               lines.push('Authority warning: a strictly read-only target invoked a file-write tool. Inspect the target working tree and do not treat the objective as accomplished without resolving this.')
+            }
+            let observedTokens: number | undefined
+            try {
+              observedTokens = await readTargetTokens(target.sessionId, exec.signal)
+            } catch (_error: unknown) {
+              // Resource accounting is advisory; the report remains usable without it.
+            }
+            if (observedTokens !== undefined) {
+              const consumed = observedTokens - (target.tokenBaseline ?? 0)
+              lines.push(target.tokenBudget === undefined
+                ? `Observed provider tokens: ${observedTokens.toLocaleString('en-US')} total in this Session.`
+                : `Observed provider tokens: ${observedTokens.toLocaleString('en-US')} total, ${consumed.toLocaleString('en-US')} since admission against a ${target.tokenBudget.toLocaleString('en-US')} budget.`)
             }
             if (reportWarning !== undefined) lines.push(reportWarning)
           }
