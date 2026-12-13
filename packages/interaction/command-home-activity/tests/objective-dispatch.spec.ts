@@ -74,6 +74,7 @@ interface TargetInput {
   readonly protectedPaths?: string[]
   readonly verification?: string[]
   readonly tokenBudget?: number
+  readonly hardTokenEnvelope?: number
   readonly sessionId?: string
 }
 
@@ -365,6 +366,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
   protectedPaths?: string[]
   verification?: string[]
   tokenBudget?: number
+  hardTokenEnvelope?: number
   sessionId?: string
 } = {}): TargetInput {
   return {
@@ -379,6 +381,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
     ...(options.protectedPaths === undefined ? {} : { protectedPaths: options.protectedPaths }),
     ...(options.verification === undefined ? {} : { verification: options.verification }),
     ...(options.tokenBudget === undefined ? {} : { tokenBudget: options.tokenBudget }),
+    ...(options.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: options.hardTokenEnvelope }),
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
   }
 }
@@ -1564,4 +1567,61 @@ it('refuses an approved fallback whose effective sandbox is not read-only', asyn
     target(test.consumerWorkspace, 'Survey the module'),
   ]))).rejects.toThrow('workspace-write')
   expect(test.prompts).toHaveLength(0)
+})
+
+it('refuses provider invocation before the hard envelope can admit the request', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Bounded hard envelope', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  expect(sent.hardTokenEnvelope).toBe(10)
+  let invocations = 0
+  const next = (): AsyncIterable<never> => {
+    invocations += 1
+    return (async function* () {
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+  }
+  const options = {
+    sessionId: sent.sessionId,
+    provider: 'test',
+    model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(1_000) }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+  })()).rejects.toThrow(/envelope/)
+  expect(invocations).toBe(0)
+})
+it('admits a below-limit request then refuses the next request from settled usage', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Bounded hard envelope settlement', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 5_000 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  let invocations = 0
+  const next = (): AsyncIterable<never> => {
+    invocations += 1
+    return (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 1_000, outputTokens: 0 } }
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+  }
+  const small = {
+    sessionId: sent.sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  for await (const _chunk of test.ctx.waterfall('llm/stream', small as never, next)) { /* consume */ }
+  expect(invocations).toBe(1)
+  const large = {
+    sessionId: sent.sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(20_000) }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of test.ctx.waterfall('llm/stream', large as never, next)) { /* consume */ }
+  })()).rejects.toThrow(/envelope/)
+  expect(invocations).toBe(1)
 })

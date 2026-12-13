@@ -18,6 +18,7 @@ import { randomUUID } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { captureDirtyPathSet, captureRepositoryEvidence, compareRepositoryEvidence, type RepositoryEvidence } from './repository-evidence.ts'
+import { ExpenditureEnvelope, type EnvelopeUsage } from './expenditure-envelope.ts'
 import { StallWatchdog } from './stall-watchdog.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -27,7 +28,7 @@ import type { ActivityResponsibilityId } from '@deepseek-ai/dsh-home-activity/re
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createUserMessage, lastAssistantStreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, lastAssistantStreamChunk, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { PromptContentPart, SessionRequestId, SessionState } from '@deepseek-ai/dsh-api-session-controller/types'
@@ -100,7 +101,7 @@ function addUsage(cache: CachedTokenUsage, turn: number, step: number, usage: To
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
 
 /** Delegation tools can create a child that writes outside the parent Session's guard. */
-const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork'])
+const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork', 'workflow'])
 
 /** Bounds for the bounded path-level comparison shown at collection and verification. */
 const MAX_BASELINE_EXAMPLES = 5
@@ -148,6 +149,8 @@ interface ResponsibilityDraft {
   readonly verification: readonly string[]
   /** Optional cumulative provider-token budget for this responsibility. */
   readonly tokenBudget?: number | undefined
+  /** Optional estimated-hard expenditure envelope, separate from the advisory budget. */
+  readonly hardTokenEnvelope?: number | undefined
   /** Optional exact root Session id the owner/coordinator selected for this target. */
   readonly requestedSessionId?: string | undefined
 }
@@ -200,6 +203,7 @@ const receiptSchema = z.object({
     protectedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     verification: z.array(z.string().min(1).max(300)).max(8).default([]),
     tokenBudget: z.number().int().positive().max(2_000_000).optional(),
+    hardTokenEnvelope: z.number().int().positive().max(2_000_000).optional(),
     tokenBaseline: z.number().int().nonnegative().optional(),
     baselinePathCount: z.number().int().nonnegative().default(0),
   })).min(1).max(MAX_TARGETS),
@@ -213,15 +217,40 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
  */
 export function registerActivityObjectiveTools(ctx: Context): () => void {
   const readOnlyTargets = new Set<string>()
+  const hardEnvelopeTargets = new Set<string>()
   const stopReadOnlyGuard = ctx.tools.guard((execution) => {
     const sessionId = execution.agent?.session.id
-    if (sessionId === undefined || !readOnlyTargets.has(String(sessionId))) return
+    if (sessionId === undefined) return
+    if (hardEnvelopeTargets.has(String(sessionId)) && DELEGATION_TOOL_NAMES.has(execution.name)) {
+      return 'This Session is executing a responsibility with an estimated-hard expenditure envelope. Delegation is blocked because a child Session would not inherit the envelope.'
+    }
+    if (!readOnlyTargets.has(String(sessionId))) return
     if (DELEGATION_TOOL_NAMES.has(execution.name)) {
       return 'This Session is executing a strictly read-only objective responsibility. Delegation is blocked because a spawned agent could write outside this Session\'s guard.'
     }
     if (!WRITE_TOOL_NAMES.has(execution.name)) return
     return `This Session is executing a strictly read-only objective responsibility. Tool "${execution.name}" is blocked before dispatch; report findings without changing files.`
   })
+  const expenditureEnvelopes = new Map<string, ExpenditureEnvelope>()
+  const stopExpenditureGuard = ctx.on('llm/stream', (options, next): AsyncIterable<StreamChunk> => {
+    const sessionId = options.sessionId === undefined ? undefined : String(options.sessionId)
+    const envelope = sessionId === undefined ? undefined : expenditureEnvelopes.get(sessionId)
+    if (envelope === undefined) return next()
+    const estimated = Math.ceil(JSON.stringify({
+      messages: options.messages,
+      ...(options.tools === undefined ? {} : { tools: options.tools }),
+      ...(options.toolHistory === undefined ? {} : { toolHistory: options.toolHistory }),
+    }).length / 4)
+    const reservation = envelope.reserve(estimated, options.maxTokens ?? 0)
+    let stream: AsyncIterable<StreamChunk>
+    try {
+      stream = next()
+    } catch (error: unknown) {
+      envelope.release(reservation)
+      throw error
+    }
+    return trackExpenditure(stream, envelope, reservation)
+  }, { prepend: true })
   const tokenTotals = new Map<string, CachedTokenUsage>()
   const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
     const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0, last: null }
@@ -331,6 +360,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             protectedPaths: { type: 'array', description: 'Optional repository-relative paths or globs that must not change. A change to a protected path fails verification even when the path is also allowed.' },
             verification: { type: 'array', description: 'Optional repository-relative checks or commands the target should run and report.' },
             tokenBudget: { type: 'number', description: 'Optional positive cumulative provider-token budget for this responsibility, at most 2,000,000. The supervisor observes durable provider usage every 30 seconds and sends one early budget notice at the threshold; it never cancels the target automatically.' },
+            hardTokenEnvelope: { type: 'number', description: 'Optional separately authorized estimated-hard expenditure envelope in provider tokens, at most 2,000,000. The route reserves estimated request pressure before each provider call in that target Session and refuses calls that cannot fit. This is an estimated containment contract, not an exact ceiling: one in-flight request may settle above its reservation, which then blocks subsequent requests. Missing usage blocks future requests.' },
           },
         },
       },
@@ -499,6 +529,13 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           title: target.title,
           activityName: activity.name,
         }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline ?? 0)
+        if (target.hardTokenEnvelope !== undefined) {
+          expenditureEnvelopes.set(target.sessionId, new ExpenditureEnvelope(target.hardTokenEnvelope))
+          hardEnvelopeTargets.add(target.sessionId)
+        } else {
+          expenditureEnvelopes.delete(target.sessionId)
+          hardEnvelopeTargets.delete(target.sessionId)
+        }
         if (target.changeKind === 'read-only') readOnlyTargets.add(target.sessionId)
         else readOnlyTargets.delete(target.sessionId)
         let delivery: Awaited<ReturnType<typeof deliver>>
@@ -511,6 +548,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         }
         if (delivery.kind !== 'accepted') {
           if (delivery.kind !== 'uncertain') readOnlyTargets.delete(target.sessionId)
+          expenditureEnvelopes.delete(target.sessionId)
+          hardEnvelopeTargets.delete(target.sessionId)
           supervisor.retract(target.sessionId)
         }
         if (delivery.kind === 'admission-unavailable') {
@@ -532,6 +571,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           protectedPaths: [...target.protectedPaths],
           verification: [...target.verification],
           ...(target.tokenBudget === undefined ? {} : { tokenBudget: target.tokenBudget }),
+          ...(target.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: target.hardTokenEnvelope }),
           ...(target.tokenBudget === undefined ? {} : { tokenBaseline: tokenBaseline ?? 0 }),
           baselinePathCount: baseline?.entries.length ?? 0,
           responsibilityId: delivery.responsibilityId,
@@ -862,6 +902,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     supervisor.dispose()
     stopTargetNotifications()
     stopReadOnlyGuard()
+    stopExpenditureGuard()
+    expenditureEnvelopes.clear()
+    hardEnvelopeTargets.clear()
     pursue()
     collect()
     interrupt()
@@ -1056,6 +1099,7 @@ function responsibilityDrafts(value: readonly unknown[], changeKind: ChangeKind)
       protectedPaths: allowedPathList(record.protectedPaths, `Target ${index + 1} protectedPaths`, false),
       verification: scopeList(record.verification, `Target ${index + 1} verification`, false),
       tokenBudget: tokenBudgetValue(record.tokenBudget, index + 1),
+      hardTokenEnvelope: hardTokenEnvelopeValue(record.hardTokenEnvelope, index + 1),
       requestedSessionId: record.sessionId === undefined || record.sessionId === null
         ? undefined
         : singleLine(record.sessionId, `Target ${index + 1} sessionId`, 256),
@@ -1080,6 +1124,15 @@ function tokenBudgetValue(value: unknown, index: number): number | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > 2_000_000) {
     throw new Error(`Target ${index} tokenBudget must be a positive integer no greater than 2,000,000.`)
+  }
+  return value
+}
+
+/** Validate an optional separately authorized estimated-hard envelope. */
+function hardTokenEnvelopeValue(value: unknown, index: number): number | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > 2_000_000) {
+    throw new Error(`Target ${index} hardTokenEnvelope must be a positive integer no greater than 2,000,000.`)
   }
   return value
 }
@@ -1841,6 +1894,7 @@ function renderResponsibility(target: PlannedTarget, index: number, handoff?: Se
     ...(target.protectedPaths.length === 0 ? [] : [`   Protected paths: ${target.protectedPaths.join(' | ')}`]),
     ...(target.verification.length === 0 ? [] : [`   Verification: ${target.verification.join(' | ')}`]),
     ...(target.tokenBudget === undefined ? [] : [`   Token budget: ${target.tokenBudget.toLocaleString('en-US')} provider tokens (early notice only; no automatic cancellation)`]),
+    ...(target.hardTokenEnvelope === undefined ? [] : [`   Hard expenditure envelope: ${target.hardTokenEnvelope.toLocaleString('en-US')} provider tokens (estimated-hard; reserves before each request and refuses further calls after exhaustion or unknown usage; not an exact ceiling)`]),
     `   Task: ${target.task}`,
     `   Expected outcome: ${target.expectedOutcome}`,
     `   In scope: ${target.inScope.join(' | ')}`,
@@ -1927,6 +1981,7 @@ function renderTask(activity: Activity, target: Target, responsibilityId: Activi
     ...(target.prerequisites.length === 0 ? [] : [`Prerequisites: ${target.prerequisites.join(' | ')}`]),
     ...(target.conflictingWork.length === 0 ? [] : [`Known conflicting work: ${target.conflictingWork.join(' | ')}`]),
     ...(target.tokenBudget === undefined ? [] : [`Resource supervision: this responsibility has a cumulative provider-token budget of ${target.tokenBudget.toLocaleString('en-US')} tokens. The coordinator receives one early notice at the threshold and decides whether to continue, narrow, or stop the work.`]),
+    ...(target.hardTokenEnvelope === undefined ? [] : [`Expenditure envelope: this responsibility has a separately authorized estimated-hard envelope of ${target.hardTokenEnvelope.toLocaleString('en-US')} provider tokens. The route reserves estimated request pressure before each provider call and refuses requests that cannot fit; after exhaustion or missing usage no further provider call is admitted. This is containment, not an exact ceiling: one in-flight request can settle above its reservation.`]),
     ...authority,
     'For meaningful progress or blockers, call report_activity_responsibility_status with the Activity ID and Responsibility ID above. That report is only your self-report; it does not mark the work verified, accepted, or complete.',
     'Work under this Session\'s own runtime, permissions, and repository context; this authorization does not grant new permissions.',
@@ -2161,4 +2216,24 @@ export function objectiveReport(events: readonly SessionEvent[], requestId: stri
 
 function normalize(value: string): string {
   return value.trim().replace(/\\/gu, '/').replace(/\/+$/u, '').toLocaleLowerCase()
+}
+
+/** Settle one estimated-hard envelope reservation from the provider stream's usage chunk. */
+async function* trackExpenditure(
+  stream: AsyncIterable<StreamChunk>,
+  envelope: ExpenditureEnvelope,
+  reservation: number,
+): AsyncIterable<StreamChunk> {
+  let usage: EnvelopeUsage | undefined
+  let started = false
+  try {
+    for await (const chunk of stream) {
+      started = true
+      if (chunk.type === 'usage') usage = chunk.usage
+      yield chunk
+    }
+  } finally {
+    if (started) envelope.settle(reservation, usage)
+    else envelope.release(reservation)
+  }
 }
