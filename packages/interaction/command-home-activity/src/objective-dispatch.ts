@@ -350,7 +350,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       const delta = configurationDelta(
         ctx, existingActivity, activityName, objective, changeKind, coordinator.id, agent.session.id, targets,
       )
-      const review = renderReview(objective, activityName, existingActivity, coordinator.path, targets, delta)
+      const handoffs = await sessionHandoffs(ctx, targets)
+      const review = renderReview(objective, activityName, existingActivity, coordinator.path, targets, delta, handoffs)
       const reviewedFacts = JSON.stringify([existingActivity ?? null, coordinator, targets, delta])
 
       // Trusted autonomy is an owner-selected deployment mode, never something the model can
@@ -853,6 +854,12 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
   }
 }
 
+/** One target Session's runtime handoff state, used only to make the approval review legible. */
+interface SessionHandoff {
+  readonly running: boolean
+  readonly blank: boolean
+}
+
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
 async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], coordinatorId: SessionId): Promise<PlannedTarget[]> {
   const resolved = await resolveTargets(ctx, drafts.map(draft => draft.path), coordinatorId)
@@ -878,6 +885,19 @@ async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], c
       alternatives: target.alternatives.filter(id => id !== requestedSessionId),
     }
   }))
+}
+
+/** Read only the target Sessions' runtime handoff state for the approval review. */
+async function sessionHandoffs(ctx: Context, targets: readonly PlannedTarget[]): Promise<ReadonlyMap<string, SessionHandoff>> {
+  const handoffs = new Map<string, SessionHandoff>()
+  await Promise.all(targets.map(async (target) => {
+    if (target.sessionId === null) return
+    handoffs.set(target.sessionId, {
+      running: ctx.agents.get(SessionId(target.sessionId))?.status === 'running',
+      blank: await sessionIsBlank(ctx, SessionId(target.sessionId)),
+    })
+  }))
+  return handoffs
 }
 
 /** Create one ordinary root Session only for each target the owner approved without an existing one. */
@@ -1632,10 +1652,15 @@ function renderReview(
   coordinatorPath: string,
   targets: readonly PlannedTarget[],
   delta: Delta,
+  handoffs: ReadonlyMap<string, SessionHandoff>,
 ): string {
   const createdSessions = delta.createSessionWorkspaceIds.map((workspaceId) => {
     const target = targets.find(item => item.workspaceId === workspaceId)
     return `- create one new root Session in Workspace ${target?.title ?? workspaceId} (${target?.path ?? 'unknown path'})`
+  })
+  const responsibilities = targets.flatMap((target, index) => {
+    const handoff = target.sessionId === null ? undefined : handoffs.get(target.sessionId)
+    return renderResponsibility(target, index, handoff)
   })
   return [
     'Superagent objective authorization',
@@ -1647,7 +1672,7 @@ function renderReview(
     `Coordinator: ${coordinatorPath}`,
     changeAuthorityLine(delta.changeKind),
     `Responsibilities (${targets.length}), one exact prompt each:`,
-    ...targets.flatMap((target, index) => renderResponsibility(target, index)),
+    ...responsibilities,
     'Configuration this applies if you allow it:',
     delta.createActivity ? `- create the Activity "${delta.activityName}"` : '- reuse the existing Activity; no new Activity',
     ...createdSessions,
@@ -1678,7 +1703,7 @@ function changeAuthorityLine(kind: ChangeKind): string {
   return 'Change authority: strictly read-only. Targets are instructed not to create, modify, or delete repository files.'
 }
 
-function renderResponsibility(target: PlannedTarget, index: number): string[] {
+function renderResponsibility(target: PlannedTarget, index: number, handoff?: SessionHandoff): string[] {
   const session = target.sessionId === null
     ? 'new root Session created on allow'
     : `Session ${target.sessionId}${target.selection === 'blank'
@@ -1689,6 +1714,7 @@ function renderResponsibility(target: PlannedTarget, index: number): string[] {
   return [
     '',
     `${index + 1}. ${target.title} — ${target.path} — ${session}`,
+    ...(handoff === undefined ? [] : [`   Session state: ${handoff.running ? 'running' : handoff.blank ? 'blank' : 'idle'}`]),
     `   Change kind: ${target.changeKind}`,
     ...(target.alternatives.length === 0 ? [] : [`   Fallback idle Sessions if the selected one is busy: ${target.alternatives.join(', ')}`]),
     ...(target.allowedPaths.length === 0 ? [] : [`   ${pathLabel}: ${target.allowedPaths.join(' | ')}`]),

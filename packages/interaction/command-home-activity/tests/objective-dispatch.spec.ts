@@ -1433,3 +1433,11 @@ it('refuses an explicitly selected archived root Session', async () => {
   expect((refusal as Error).message).toContain('archived')
   expect(test.prompts).toEqual([])
 })
+
+it('shows the selected target Session runtime state in the approval review', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  await invoke(test, PURSUE, pursueArgs(test, 'Show handoff state', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ]))
+  expect(test.approvalReasons[0]).toContain('Session state: blank')
+})
