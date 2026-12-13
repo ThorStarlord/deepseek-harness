@@ -1467,3 +1467,14 @@ it('shows the selected target Session title and last activity in the approval re
   expect(test.approvalReasons[0]).toContain('title "Consumer loader"')
   expect(test.approvalReasons[0]).toContain('last active 2026-12-13 12:00Z')
 })
+
+it('reports a target with queued input as busy in the approval review', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  test.stateOf(test.consumer.session.id).queue.push({
+    id: 'queued-review', placement: 'queued', rpcId: 'rpc-review', content: [],
+  })
+  await invoke(test, PURSUE, pursueArgs(test, 'Show queued state', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ]))
+  expect(test.approvalReasons[0]).toContain('Session state: busy')
+})

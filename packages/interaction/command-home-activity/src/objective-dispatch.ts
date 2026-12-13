@@ -870,6 +870,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 /** One target Session's runtime handoff state, used only to make the approval review legible. */
 interface SessionHandoff {
   readonly running: boolean
+  readonly busy: boolean
   readonly blank: boolean
   readonly title?: string
   readonly updatedAt?: number
@@ -920,9 +921,17 @@ async function sessionHandoffs(
     if (target.sessionId === null) continue
     const sessionId = SessionId(target.sessionId)
     const summary = summaries?.items.find(item => String(item.sessionId) === target.sessionId)
+    const state = await ctx.sessionController.state(
+      { sessionId }, signal ?? new AbortController().signal,
+    ).catch((_error: unknown) => undefined)
     const title = summary?.projections?.values.title
+    const running = state?.running ?? summary?.running ?? ctx.agents.get(sessionId)?.status === 'running'
+    const busy = running
+      || (state?.queue?.length ?? 0) > 0
+      || (state?.pendingInput.length ?? 0) > 0
     handoffs.set(target.sessionId, {
-      running: summary?.running ?? ctx.agents.get(sessionId)?.status === 'running',
+      running,
+      busy,
       blank: summary?.blank ?? await sessionIsBlank(ctx, sessionId),
       ...(typeof title === 'string' && title.trim() ? { title: title.trim() } : {}),
       ...(summary === undefined ? {} : { updatedAt: summary.updatedAt }),
@@ -1735,7 +1744,7 @@ function changeAuthorityLine(kind: ChangeKind): string {
 }
 
 function handoffSummary(handoff: SessionHandoff): string {
-  const parts = [handoff.running ? 'running' : handoff.blank ? 'blank' : 'idle']
+  const parts = [handoff.busy ? (handoff.running ? 'running' : 'busy') : handoff.blank ? 'blank' : 'idle']
   if (handoff.title !== undefined) {
     const title = Array.from(handoff.title)
     parts.push(`title "${title.length <= 80 ? handoff.title : `${title.slice(0, 79).join('')}…`}"`)
