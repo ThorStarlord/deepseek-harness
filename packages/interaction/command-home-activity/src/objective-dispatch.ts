@@ -148,6 +148,8 @@ interface ResponsibilityDraft {
   readonly verification: readonly string[]
   /** Optional cumulative provider-token budget for this responsibility. */
   readonly tokenBudget?: number | undefined
+  /** Optional exact root Session id the owner/coordinator selected for this target. */
+  readonly requestedSessionId?: string | undefined
 }
 
 /** One resolved target Session with the responsibility authorized for it. */
@@ -156,7 +158,7 @@ interface Target extends ResponsibilityDraft {
   readonly workspaceId: string
   readonly sessionId: string
   readonly rootSessionCount: number
-  readonly selection: 'created' | 'blank' | 'newest'
+  readonly selection: 'created' | 'blank' | 'newest' | 'explicit'
   readonly alternatives: readonly string[]
 }
 
@@ -167,7 +169,7 @@ interface ResolvedTarget {
   readonly workspaceId: string
   readonly sessionId: string | null
   readonly rootSessionCount: number
-  readonly selection: 'created' | 'blank' | 'newest'
+  readonly selection: 'created' | 'blank' | 'newest' | 'explicit'
   readonly alternatives: readonly string[]
 }
 
@@ -177,7 +179,7 @@ interface PlannedTarget extends ResponsibilityDraft {
   readonly workspaceId: string
   readonly sessionId: string | null
   readonly rootSessionCount: number
-  readonly selection: 'created' | 'blank' | 'newest'
+  readonly selection: 'created' | 'blank' | 'newest' | 'explicit'
   readonly alternatives: readonly string[]
 }
 
@@ -317,7 +319,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           type: 'object',
           additionalProperties: false,
           properties: {
-            path: { type: 'string', required: true, description: 'Absolute project Workspace root. Its newest idle root Session is reused; when it has none, one is created on approval.' },
+            path: { type: 'string', required: true, description: 'Absolute project Workspace root. Its newest idle root Session is reused by default; when it has none, one is created on approval.' },
+            sessionId: { type: 'string', description: 'Optional exact root Session id in this Workspace to target instead of the automatic newest-idle selection. It must be an unarchived root Session whose cwd is this path and must not be the coordinator.' },
             task: { type: 'string', required: true, description: `Single-line task for this target, at most ${REVIEW_LIMITS.task} characters.` },
             expectedOutcome: { type: 'string', required: true, description: `Single-line outcome that would complete the task, at most ${REVIEW_LIMITS.expectedOutcome} characters.` },
             inScope: { type: 'array', required: true, description: `At least one single-line in-scope statement, at most ${REVIEW_LIMITS.scopeItems}.` },
@@ -853,11 +856,28 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */
 async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], coordinatorId: SessionId): Promise<PlannedTarget[]> {
   const resolved = await resolveTargets(ctx, drafts.map(draft => draft.path), coordinatorId)
-  return resolved.map((target, index) => {
+  return Promise.all(resolved.map(async (target, index) => {
     const draft = drafts[index]
     if (draft === undefined) throw new Error('Every resolved target requires one responsibility.')
-    return { ...target, ...draft }
-  })
+    const { requestedSessionId, ...responsibility } = draft
+    if (requestedSessionId === undefined) return { ...target, ...responsibility }
+    const sessionId = SessionId(requestedSessionId)
+    if (sessionId === coordinatorId) throw new Error(`The target Session in "${target.title}" cannot be the coordinating Session.`)
+    const header = ctx.agents.get(sessionId)?.session.header ?? (await ctx.sessionPersistence.stat(sessionId))?.header
+    if (header?.id !== sessionId || header.origin === 'subagent' || header.cwd !== target.path) {
+      throw new Error(`The requested Session in "${target.title}" is not a root Session at that Workspace path.`)
+    }
+    if (ctx.workspaceRegistry.archivedSessionIds.includes(sessionId)) {
+      throw new Error(`The requested Session in "${target.title}" is archived and cannot receive a new objective.`)
+    }
+    return {
+      ...target,
+      ...responsibility,
+      sessionId: requestedSessionId,
+      selection: 'explicit' as const,
+      alternatives: target.alternatives.filter(id => id !== requestedSessionId),
+    }
+  }))
 }
 
 /** Create one ordinary root Session only for each target the owner approved without an existing one. */
@@ -911,6 +931,9 @@ function responsibilityDrafts(value: readonly unknown[], changeKind: ChangeKind)
       protectedPaths: allowedPathList(record.protectedPaths, `Target ${index + 1} protectedPaths`, false),
       verification: scopeList(record.verification, `Target ${index + 1} verification`, false),
       tokenBudget: tokenBudgetValue(record.tokenBudget, index + 1),
+      requestedSessionId: record.sessionId === undefined || record.sessionId === null
+        ? undefined
+        : singleLine(record.sessionId, `Target ${index + 1} sessionId`, 256),
     }
     const authorization = durableAuthorization(draft)
     if (authorization.inScope.length > 32 || authorization.outOfScope.length > 32) {
@@ -1660,7 +1683,8 @@ function renderResponsibility(target: PlannedTarget, index: number): string[] {
     ? 'new root Session created on allow'
     : `Session ${target.sessionId}${target.selection === 'blank'
       ? ` (blank Session selected from ${target.rootSessionCount})`
-      : target.rootSessionCount > 1 ? ` (newest of ${target.rootSessionCount} root Sessions)` : ''}`
+      : target.selection === 'explicit' ? ' (explicitly selected)'
+        : target.rootSessionCount > 1 ? ` (newest of ${target.rootSessionCount} root Sessions)` : ''}`
   const pathLabel = target.changeKind === 'implementation' ? 'Authorized paths' : 'Artifact paths'
   return [
     '',

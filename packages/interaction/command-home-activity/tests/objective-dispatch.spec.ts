@@ -74,6 +74,7 @@ interface TargetInput {
   readonly protectedPaths?: string[]
   readonly verification?: string[]
   readonly tokenBudget?: number
+  readonly sessionId?: string
 }
 
 /** Minimal structural view of the receipt the pursue result ends with. */
@@ -341,6 +342,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
   protectedPaths?: string[]
   verification?: string[]
   tokenBudget?: number
+  sessionId?: string
 } = {}): TargetInput {
   return {
     path: workspace.path,
@@ -354,6 +356,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
     ...(options.protectedPaths === undefined ? {} : { protectedPaths: options.protectedPaths }),
     ...(options.verification === undefined ? {} : { verification: options.verification }),
     ...(options.tokenBudget === undefined ? {} : { tokenBudget: options.tokenBudget }),
+    ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
   }
 }
 
@@ -1401,4 +1404,18 @@ it('never selects an archived root Session for a new objective', async () => {
   const sent = receiptOf(result).targets[0]
   expect(sent).toBeDefined()
   expect(sent?.sessionId).not.toBe(String(archived.id))
+})
+
+it('targets an explicitly selected root Session instead of the automatic newest choice', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const chosen = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(chosen.id)
+
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Explicit target', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { sessionId: String(chosen.id) }),
+  ]))
+  const sent = receiptOf(result).targets[0]
+  expect(sent?.sessionId).toBe(String(chosen.id))
+  expect(test.approvalReasons[0]).toContain('(explicitly selected)')
+  expect(test.prompts[0]?.sessionId).toBe(chosen.id)
 })
