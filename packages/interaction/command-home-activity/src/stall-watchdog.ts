@@ -140,7 +140,7 @@ export class StallWatchdog {
     try {
       const state = await this.options.readState(sessionId, AbortSignal.timeout(5_000))
       if (this.entries.get(sessionId) !== entry) return
-      if (!entry.budgetNotified && entry.tokenBudget !== undefined && state.tokens !== undefined
+      if (state.running && !entry.budgetNotified && entry.tokenBudget !== undefined && state.tokens !== undefined
         && state.tokens - entry.tokenBaseline >= entry.tokenBudget) {
         const onBudget = this.options.onBudget
         if (onBudget === undefined) {

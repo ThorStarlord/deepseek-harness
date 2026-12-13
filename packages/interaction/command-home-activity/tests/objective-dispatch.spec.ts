@@ -1260,6 +1260,10 @@ it('cancels one running receipt target and refuses a repeated intervention', asy
       isError: false,
     }),
   }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  test.storedEvents.set(sent.sessionId, [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+  ])
   test.stateOf(SessionId(sent.sessionId)).running = true
 
   const interrupted = await invoke(test, INTERRUPT, { sessionId: sent.sessionId, reason: 'Budget exceeded' })
@@ -1272,7 +1276,7 @@ it('cancels one running receipt target and refuses a repeated intervention', asy
   expect(test.cancellations).toEqual([sent.sessionId])
 })
 
-it('blocks write tools for a strictly read-only target until its turn ends', async () => {
+it('blocks write tools for a strictly read-only target beyond its turn end', async () => {
   const test = await harness()
   await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Read-only enforcement', [
     target(test.consumerWorkspace, 'Read the consumer loader'),
@@ -1286,7 +1290,7 @@ it('blocks write tools for a strictly read-only target until its turn ends', asy
   expect(guard({ name: 'write', agent: test.api })).toBeUndefined()
 
   test.consumer.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
-  expect(guard({ name: 'write', agent: test.consumer })).toBeUndefined()
+  expect(guard({ name: 'write', agent: test.consumer })).toContain('strictly read-only')
 })
 
 it('reports observed token consumption when collecting a budgeted target', async () => {
@@ -1309,7 +1313,7 @@ it('reports observed token consumption when collecting a budgeted target', async
     }),
   }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
 
-  test.stateOf(test.consumer.session.id).cursor = 4
+  test.stateOf(test.consumer.session.id).cursor = 5
   test.storedEvents.set(sent.sessionId, [
     event('turn/start', 0, { turn: 1 }),
     event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
@@ -1318,9 +1322,14 @@ it('reports observed token consumption when collecting a budgeted target', async
       usage: { inputTokens: 100, outputTokens: 200, cacheReadTokens: 0, cacheWriteTokens: 0 },
       message: { source: { kind: 'model' }, content: [{ type: 'text', text: 'Audit complete.' }] },
     }),
-    event('turn/end', 3, { turn: 1, reason: { kind: 'completed' } }),
+    event('assistant/attempt', 3, {
+      turn: 2,
+      step: 1,
+      stream: [{ type: 'chunk', time: 0, chunk: { type: 'usage', usage: { inputTokens: 20, outputTokens: 30 } } }],
+    }),
+    event('turn/end', 4, { turn: 1, reason: { kind: 'completed' } }),
   ])
 
   const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
-  expect(collected).toContain('Observed provider tokens: 300 total, 300 since admission against a 1,000 budget.')
+  expect(collected).toContain('Observed provider tokens: 350 total, 350 since admission against a 1,000 budget.')
 })

@@ -27,7 +27,7 @@ import type { ActivityResponsibilityId } from '@deepseek-ai/dsh-home-activity/re
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, lastAssistantStreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { PromptContentPart, SessionRequestId, SessionState } from '@deepseek-ai/dsh-api-session-controller/types'
@@ -47,12 +47,38 @@ const STALL_AFTER_MS = 5 * 60_000
 const MAX_COLLECT_WAIT_MS = 10_000
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 
-/** Sum one durable assistant settlement's provider usage, when present. */
-function providerTokenTotal(event: SessionEvent): number {
-  if (event.type !== 'assistant/message') return 0
-  const usage = event.data.usage
-  if (usage === undefined) return 0
-  return usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+/** One attempt/message usage sample and its cumulative totals. */
+interface CachedTokenUsage {
+  seq: number
+  tokens: number
+  last: { turn: number; step: number; buckets: TokenUsage } | null
+}
+
+/** Provider usage reported by one assistant settlement, including stream-only usage. */
+function providerUsage(event: SessionEvent): TokenUsage | undefined {
+  if (event.type === 'assistant/message') {
+    return event.data.usage ?? lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
+  }
+  if (event.type === 'assistant/attempt') return lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
+  return undefined
+}
+
+/** Add one usage sample, replacing the previous sample for the same turn and step. */
+function addUsage(cache: CachedTokenUsage, turn: number, step: number, usage: TokenUsage): void {
+  const buckets: TokenUsage = {
+    inputTokens: usage.inputTokens,
+    outputTokens: usage.outputTokens,
+    cacheReadTokens: usage.cacheReadTokens ?? 0,
+    cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+  }
+  const previous = cache.last
+  if (previous !== null && previous.turn === turn && previous.step === step) {
+    cache.tokens -= previous.buckets.inputTokens + previous.buckets.outputTokens
+      + (previous.buckets.cacheReadTokens ?? 0) + (previous.buckets.cacheWriteTokens ?? 0)
+  }
+  cache.tokens += buckets.inputTokens + buckets.outputTokens
+    + (buckets.cacheReadTokens ?? 0) + (buckets.cacheWriteTokens ?? 0)
+  cache.last = { turn, step, buckets }
 }
 
 /** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
@@ -173,17 +199,21 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     if (!WRITE_TOOL_NAMES.has(execution.name)) return
     return `This Session is executing a strictly read-only objective responsibility. Tool "${execution.name}" is blocked before dispatch; report findings without changing files.`
   })
-  const tokenTotals = new Map<string, { seq: number; tokens: number }>()
+  const tokenTotals = new Map<string, CachedTokenUsage>()
   const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
-    const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0 }
+    const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0, last: null }
     const handle = await ctx.sessionPersistence.open(SessionId(sessionId), 'read', { signal })
     try {
       const { events } = await handle.read(cached.seq + 1, undefined, { signal })
-      let tokens = cached.tokens
-      for (const event of events) tokens += providerTokenTotal(event)
+      for (const event of events) {
+        if (event.type === 'assistant/message' || event.type === 'assistant/attempt') {
+          const usage = providerUsage(event)
+          if (usage !== undefined) addUsage(cached, event.data.turn, event.data.step, usage)
+        }
+      }
       const seq = events.at(-1)?.seq ?? cached.seq
-      tokenTotals.set(sessionId, { seq, tokens })
-      return tokens
+      tokenTotals.set(sessionId, { ...cached, seq })
+      return cached.tokens
     } finally {
       await handle.close()
     }
@@ -239,7 +269,6 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
   })
   const stopTargetNotifications = ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
-    readOnlyTargets.delete(String(session.id))
     supervisor.settle(String(session.id))
   })
 
@@ -406,20 +435,21 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           interruption = `Target ${target.title} became busy before dispatch; remaining prompts were not sent.`
           break
         }
-        let tokenBaseline = 0
+        let tokenBaseline: number | undefined
         if (target.tokenBudget !== undefined) {
           try {
             tokenBaseline = await readTargetTokens(target.sessionId, exec.signal)
           } catch (error: unknown) {
             if (exec.signal.aborted) throw error
-            tokenBaseline = 0
+            interruption = `No prompt was sent to ${target.title}: the token baseline could not be read (${error instanceof Error ? error.message : 'unknown failure'}).`
+            break
           }
         }
         supervisor.watch(target.sessionId, {
           coordinatorId: agent.session.id,
           title: target.title,
           activityName: activity.name,
-        }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline)
+        }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline ?? 0)
         if (target.changeKind === 'read-only') readOnlyTargets.add(target.sessionId)
         else readOnlyTargets.delete(target.sessionId)
         let delivery: Awaited<ReturnType<typeof deliver>>
@@ -431,7 +461,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           throw error
         }
         if (delivery.kind !== 'accepted') {
-          readOnlyTargets.delete(target.sessionId)
+          if (delivery.kind !== 'uncertain') readOnlyTargets.delete(target.sessionId)
           supervisor.retract(target.sessionId)
         }
         if (delivery.kind === 'admission-unavailable') {
@@ -453,7 +483,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           protectedPaths: [...target.protectedPaths],
           verification: [...target.verification],
           ...(target.tokenBudget === undefined ? {} : { tokenBudget: target.tokenBudget }),
-          ...(target.tokenBudget === undefined ? {} : { tokenBaseline }),
+          ...(target.tokenBudget === undefined ? {} : { tokenBaseline: tokenBaseline ?? 0 }),
           baselinePathCount: baseline?.entries.length ?? 0,
           responsibilityId: delivery.responsibilityId,
           requestId: delivery.requestId,
@@ -564,6 +594,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           const lines = [`## ${target.title} — Session ${sessionId} — responsibility ${target.responsibilityId}`, `Observed state at collection: ${describeState(observed)}.`]
           if (report === undefined && reconciled?.kind === 'reported') {
             reportedCount += 1
+            readOnlyTargets.delete(target.sessionId)
             lines.push(`Owner-reconciled continuation report: ${reconciled.summary}`)
             lines.push('Provenance: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
           } else if (report === undefined) {
@@ -590,6 +621,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           } else {
             const reportWarning = await recordReport(ctx, activity.id, target, report)
             reportedCount += 1
+            readOnlyTargets.delete(target.sessionId)
             lines.push(formatReport(report))
             if (target.changeKind === 'implementation') {
               lines.push('Implementation is a target self-report, not independent verification. Inspect the exact working tree and the listed verification before declaring the objective accomplished.')
@@ -624,7 +656,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 
   const interrupt = ctx.tools.register(defineTool({
     name: INTERRUPT,
-    description: 'Cancel the current turn of one running target named by a native objective receipt in this coordinating Session. Use it when a budget or stall notice shows that continuing is unlikely to produce useful progress. It records no completion or failure judgment; collect the target afterward to preserve its partial report and decide the next responsibility. It cannot cancel a Session no recent receipt names and cannot change the target\'s permissions.',
+    description: 'Cancel the current turn of one running target named by a native objective receipt in this coordinating Session. Use it when a budget or stall notice shows that continuing is unlikely to produce useful progress. It records no completion or failure judgment; the turn ends aborted, and collection may report that aborted state without recording a completed responsibility report, so the coordinator must reconcile or replace it. It cannot cancel a Session no recent receipt names and cannot change the target\'s permissions.',
     parameters: {
       sessionId: { type: 'string', required: true, description: 'Exact target Session id named by a native objective receipt of this coordinator.' },
       reason: { type: 'string', required: true, description: 'One-line reason for the intervention, shown in the result.' },
@@ -653,8 +685,24 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       if (!state.running) {
         return `Intervention not requested for ${located.target.title} (${sessionId}): the target is not running. Reason supplied: ${reason}`
       }
+      const handle = await ctx.sessionPersistence.open(sessionId, 'read', { signal: exec.signal })
+      try {
+        const { events } = await handle.read(located.target.afterSeq + 1, 4_096, { signal: exec.signal })
+        const turnStart = events.findLast(event => event.type === 'turn/start')
+        const admitted = turnStart !== undefined && events.some(event =>
+          event.type === 'user/message'
+          && event.seq > turnStart.seq
+          && event.data.source.kind === 'user'
+          && 'rpcId' in event.data.source
+          && String(event.data.source.rpcId) === located.target.requestId)
+        if (!admitted) {
+          return `Intervention not requested for ${located.target.title} (${sessionId}): the running turn does not contain this responsibility's admitted prompt. Reason supplied: ${reason}`
+        }
+      } finally {
+        await handle.close()
+      }
       ctx.sessionController.cancel({ sessionId })
-      return `Intervention requested for ${located.target.title} (${sessionId}) under ${activity.name}: ${reason}. Cancellation was admitted; collect the target to preserve its partial report and decide the next responsibility. This is not a completion or failure judgment.`
+      return `Intervention requested for ${located.target.title} (${sessionId}) under ${activity.name}: ${reason}. Cancellation was admitted; the turn ends aborted. Collection may report the aborted state without recording a completed responsibility report, so reconcile or replace the responsibility. This is not a completion or failure judgment.`
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
 
