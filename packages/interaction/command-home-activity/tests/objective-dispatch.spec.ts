@@ -1710,3 +1710,11 @@ it('refuses to replace an explicitly selected busy target with a fallback', asyn
   expect(test.prompts).toHaveLength(0)
   expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toHaveLength(0)
 })
+
+it('rejects a non-positive hard token envelope before approval', async () => {
+  const test = await harness()
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Invalid hard envelope', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 0 }),
+  ]))).rejects.toThrow(/hardTokenEnvelope/)
+  expect(test.prompts).toHaveLength(0)
+})

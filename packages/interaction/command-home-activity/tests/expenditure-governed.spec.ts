@@ -111,3 +111,51 @@ it('refuses to invoke the provider when durable state cannot be read', async () 
     .rejects.toThrow(/storage unavailable/)
   expect(invocations).toBe(0)
 })
+
+it('passes through when no durable envelope exists', async () => {
+  let invocations = 0
+  const store = {
+    get: async () => undefined,
+    put: async () => undefined,
+    delete: async () => undefined,
+  }
+  const next = () => {
+    invocations += 1
+    return stream([{ type: 'finish', reason: { kind: 'completed' } }])
+  }
+  await consume(governedExpenditureStream(fakeContext() as never, options as never, next, new Map() as never, store as never))
+  expect(invocations).toBe(1)
+})
+
+it('releases a reservation when next throws synchronously', async () => {
+  const record = {
+    sessionId: 'session-envelope', responsibilityId: 'responsibility-envelope',
+    limitTokens: 1_000, consumedTokens: 0, unknownUsage: false, exhausted: false,
+    updatedAt: '2026-12-13T00:00:00.000Z',
+  }
+  let writes = 0
+  const store = {
+    get: async () => record,
+    put: async () => { writes += 1 },
+    delete: async () => undefined,
+  }
+  const next = () => { throw new Error('provider unavailable') }
+  await expect(consume(governedExpenditureStream(fakeContext() as never, options as never, next, new Map() as never, store as never)))
+    .rejects.toThrow(/provider unavailable/)
+  expect(writes).toBe(0)
+})
+
+it('releases a reservation for an empty provider stream', async () => {
+  const record = {
+    sessionId: 'session-envelope', responsibilityId: 'responsibility-envelope',
+    limitTokens: 1_000, consumedTokens: 0, unknownUsage: false, exhausted: false,
+    updatedAt: '2026-12-13T00:00:00.000Z',
+  }
+  const store = {
+    get: async () => record,
+    put: async () => undefined,
+    delete: async () => undefined,
+  }
+  const next = () => stream([])
+  await consume(governedExpenditureStream(fakeContext() as never, options as never, next, new Map() as never, store as never))
+})

@@ -48,3 +48,54 @@ describe('ExpenditureEnvelopeStore', () => {
     expect(test.opens()).toBe(1)
   })
 })
+
+it('retries a failed domain open instead of memoizing the rejection', async () => {
+  let attempts = 0
+  const ctx = {
+    storageDomain: {
+      async open() {
+        attempts += 1
+        if (attempts === 1) throw new Error('storage unavailable')
+        return {
+          table: () => ({ get: () => undefined, put: () => undefined, delete: () => undefined }),
+          async close() {},
+        }
+      },
+    },
+  }
+  const store = new ExpenditureEnvelopeStore(ctx as never)
+  await expect(store.get('session-test')).rejects.toThrow(/storage unavailable/)
+  await expect(store.get('session-test')).resolves.toBeUndefined()
+  expect(attempts).toBe(2)
+  await store.close()
+})
+
+it('serializes writes and closes the domain', async () => {
+  const test = storeHarness()
+  const later = { ...record, consumedTokens: 700 }
+  await Promise.all([test.store.put(record), test.store.put(later)])
+  expect(await test.store.get('session-test')).toMatchObject({ consumedTokens: 700 })
+  await test.store.close()
+})
+it('continues the write queue after one failed write', async () => {
+  let writes = 0
+  const ctx = {
+    storageDomain: {
+      async open() {
+        return {
+          table: () => ({
+            get: () => undefined,
+            put: () => { writes += 1; if (writes === 1) throw new Error('write failed') },
+            delete: () => undefined,
+          }),
+          async close() {},
+        }
+      },
+    },
+  }
+  const store = new ExpenditureEnvelopeStore(ctx as never)
+  await expect(store.put(record)).rejects.toThrow(/write failed/)
+  await store.put(record)
+  expect(writes).toBe(2)
+  await store.close()
+})

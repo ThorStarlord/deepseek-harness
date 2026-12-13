@@ -43,6 +43,7 @@ export const expenditureEnvelopeDomain = defineDomain({
 export class ExpenditureEnvelopeStore {
   private table: KvTable<string, ExpenditureEnvelopeRecord> | undefined
   private opening: Promise<KvTable<string, ExpenditureEnvelopeRecord>> | undefined
+  private operationTail: Promise<void> = Promise.resolve()
   private domain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
 
   constructor(private readonly ctx: Context) {}
@@ -53,6 +54,9 @@ export class ExpenditureEnvelopeStore {
       this.domain = domain
       this.table = domain.table('envelopes')
       return this.table
+    }).catch((error: unknown) => {
+      this.opening = undefined
+      throw error
     })
     return this.opening
   }
@@ -63,6 +67,7 @@ export class ExpenditureEnvelopeStore {
    * @returns the stored record, or undefined when none was authorized.
    */
   async get(sessionId: string): Promise<ExpenditureEnvelopeRecord | undefined> {
+    await this.operationTail
     return (await this.open()).get(sessionId)
   }
 
@@ -71,7 +76,7 @@ export class ExpenditureEnvelopeStore {
    * @param record - complete current envelope state.
    */
   async put(record: ExpenditureEnvelopeRecord): Promise<void> {
-    await (await this.open()).put(record.sessionId, record)
+    await this.enqueue(async () => { await (await this.open()).put(record.sessionId, record) })
   }
 
   /**
@@ -79,7 +84,14 @@ export class ExpenditureEnvelopeStore {
    * @param sessionId - target Session identity.
    */
   async delete(sessionId: string): Promise<void> {
-    await (await this.open()).delete(sessionId)
+    await this.enqueue(async () => { await (await this.open()).delete(sessionId) })
+  }
+
+  /** Serialize writes so a later settlement cannot be overwritten by an earlier one. */
+  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const next = this.operationTail.then(operation, operation)
+    this.operationTail = next.then(() => undefined, () => undefined)
+    return next
   }
 
   /** Close the storage domain, if it was opened. */

@@ -113,7 +113,7 @@ interface EnvelopeEntry {
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
 
 /** Delegation tools can create a child that writes outside the parent Session's guard. */
-const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork', 'workflow'])
+const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork', 'workflow', 'coordinate_repositories', 'send_message'])
 
 /** Bounds for the bounded path-level comparison shown at collection and verification. */
 const MAX_BASELINE_EXAMPLES = 5
@@ -477,7 +477,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         let state = await ctx.sessionController.state({ sessionId: SessionId(target.sessionId) }, exec.signal)
         if (state.running || (state.queue?.length ?? 0) > 0 || state.pendingInput.length > 0) {
           if (reviewed.selection === 'explicit') {
-            interruption = `Target ${reviewed.title} is busy. The explicitly selected Session ${reviewed.sessionId} was not replaced with a fallback; no responsibility was recorded for it. Reuse that Session when it is idle, or prepare a new objective without sessionId to allow automatic selection.`
+            interruption = `Target ${reviewed.title} is busy. The explicitly selected Session ${reviewed.sessionId} was not replaced with a fallback; no responsibility was recorded for it. Reuse that Session when it is idle, or prepare a new objective without sessionId to allow automatic selection. Remaining prompts were not sent.`
             break
           }
           const alternateCandidates = reviewed.alternatives
@@ -551,6 +551,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline ?? 0)
         if (target.hardTokenEnvelope !== undefined) {
           expenditureEnvelopes.set(target.sessionId, { envelope: new ExpenditureEnvelope(target.hardTokenEnvelope), responsibilityId: '' })
+          const pendingEnvelope = expenditureEnvelopes.get(target.sessionId)
+          if (pendingEnvelope !== undefined) {
+            await persistEnvelope(expenditureStore, target.sessionId, pendingEnvelope).catch(() => undefined)
+          }
         } else {
           expenditureEnvelopes.delete(target.sessionId)
           await expenditureStore.delete(target.sessionId).catch(() => undefined)
@@ -566,10 +570,15 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           throw error
         }
         if (delivery.kind !== 'accepted') {
-          if (delivery.kind !== 'uncertain') readOnlyTargets.delete(target.sessionId)
-          expenditureEnvelopes.delete(target.sessionId)
-          await expenditureStore.delete(target.sessionId).catch(() => undefined)
-          supervisor.retract(target.sessionId)
+          if (delivery.kind === 'uncertain') {
+            // The prompt may have been admitted. Keep the envelope and supervision until
+            // collection or an explicit intervention reconciles the responsibility.
+          } else {
+            readOnlyTargets.delete(target.sessionId)
+            expenditureEnvelopes.delete(target.sessionId)
+            await expenditureStore.delete(target.sessionId).catch(() => undefined)
+            supervisor.retract(target.sessionId)
+          }
         } else {
           const envelopeEntry = expenditureEnvelopes.get(target.sessionId)
           if (envelopeEntry !== undefined) {
@@ -715,7 +724,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           } else if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
             const lastEventTime = events.at(-1)?.time ?? 0
-            const stalled = after.running && (after.queue?.length ?? 0) === 0
+            const stalled = !reportWindowLimited && after.running && (after.queue?.length ?? 0) === 0
               && after.pendingInput.length === 0 && lastEventTime > 0
               && Date.now() - lastEventTime > STALL_AFTER_MS
             lines.push(stalled
@@ -734,7 +743,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
                 : 'every observed turn ended, so the missing report is not an interruption'
             lines.push(`Target turn state from ${turnsStarted} observed turn(s): ${turnState}.`)
             if (reportWindowLimited) {
-              lines.push(`The bounded report window reached its ${MAX_REPORT_EVENTS.toLocaleString('en-US')}-event limit. This is an incomplete evidence window, not proof that no report exists; inspect the exact target or prepare a bounded follow-up responsibility.`)
+              lines.push(`The bounded report window reached its ${MAX_REPORT_EVENTS.toLocaleString('en-US')}-event limit. This window may be incomplete and is not proof that no report exists; inspect the exact target or prepare a bounded follow-up responsibility.`)
             }
           } else {
             const reportWarning = await recordReport(ctx, activity.id, target, report)
@@ -2305,7 +2314,7 @@ export async function* governedExpenditureStream(
   try {
     for await (const chunk of stream) {
       started = true
-      if (chunk.type === 'usage') usage = usage === undefined ? chunk.usage : addEnvelopeUsage(usage, chunk.usage)
+      if (chunk.type === 'usage') usage = chunk.usage
       yield chunk
     }
   } finally {
@@ -2329,18 +2338,4 @@ async function persistEnvelope(store: ExpenditureEnvelopeStore, sessionId: strin
     exhausted: entry.envelope.isExhausted,
     updatedAt: new Date().toISOString(),
   })
-}
-
-/** Add two provider usage records without losing optional cache buckets. */
-function addEnvelopeUsage(left: EnvelopeUsage, right: EnvelopeUsage): EnvelopeUsage {
-  return {
-    inputTokens: left.inputTokens + right.inputTokens,
-    outputTokens: left.outputTokens + right.outputTokens,
-    ...(left.cacheReadTokens === undefined && right.cacheReadTokens === undefined
-      ? {}
-      : { cacheReadTokens: (left.cacheReadTokens ?? 0) + (right.cacheReadTokens ?? 0) }),
-    ...(left.cacheWriteTokens === undefined && right.cacheWriteTokens === undefined
-      ? {}
-      : { cacheWriteTokens: (left.cacheWriteTokens ?? 0) + (right.cacheWriteTokens ?? 0) }),
-  }
 }

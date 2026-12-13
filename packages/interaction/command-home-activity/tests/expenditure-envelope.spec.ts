@@ -76,3 +76,25 @@ describe('ExpenditureEnvelope.restore', () => {
     expect(restored.blocked).toBe(true)
   })
 })
+
+describe('ExpenditureEnvelope invalid state', () => {
+  it('rejects invalid restored consumed tokens', () => {
+    expect(() => ExpenditureEnvelope.restore(100, -1, false, false)).toThrow(/non-negative/)
+  })
+
+  it('rejects invalid estimated or output reservations', () => {
+    const envelope = new ExpenditureEnvelope(100)
+    expect(() => envelope.reserve(-1)).toThrow(/non-negative/)
+    expect(() => envelope.reserve(1, -1)).toThrow(/non-negative/)
+  })
+
+  it('rejects releasing more than is reserved', () => {
+    const envelope = new ExpenditureEnvelope(100)
+    expect(() => envelope.release(1)).toThrow(/more tokens/)
+  })
+})
+it('rejects an unsafe reservation and a non-finite release', () => {
+  const envelope = new ExpenditureEnvelope(100)
+  expect(() => envelope.reserve(Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)).toThrow(/safe integer/)
+  expect(() => envelope.release(Number.NaN)).toThrow(/non-negative/)
+})

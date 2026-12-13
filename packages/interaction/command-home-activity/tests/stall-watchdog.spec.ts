@@ -324,3 +324,50 @@ it('reports one soft review notice when an estimated-hard envelope reaches 80 pe
   expect(test.expenditures).toHaveLength(1)
   test.watchdog.dispose()
 })
+
+it('marks an expenditure review as notified without an onExpenditure callback', async () => {
+  const stalls: string[] = []
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ cursor: 2, running: true, expenditure: { consumed: 90, limit: 100 } }),
+    onSettle: () => {},
+    onStall: (sessionId) => { stalls.push(sessionId); return true },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000)
+  await watchdog.tick(1_100)
+  await watchdog.tick(1_200)
+  expect(stalls).toEqual([])
+  watchdog.dispose()
+})
+it('marks a budget notice as notified without an onBudget callback', async () => {
+  const stalls: string[] = []
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ cursor: 2, running: true, tokens: 100 }),
+    onSettle: () => {},
+    onStall: (sessionId) => { stalls.push(sessionId); return true },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000, 50, 0)
+  await watchdog.tick(1_100)
+  await watchdog.tick(1_200)
+  expect(stalls).toEqual([])
+  watchdog.dispose()
+})
+it('retries an undelivered expenditure review notice', async () => {
+  const reviews: number[] = []
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ cursor: 2, running: true, expenditure: { consumed: 90, limit: 100 } }),
+    onSettle: () => {},
+    onStall: () => true,
+    onExpenditure: (_sessionId, _target, consumed) => { reviews.push(consumed); return false },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000)
+  await watchdog.tick(1_100)
+  await watchdog.tick(1_200)
+  expect(reviews).toEqual([90, 90])
+  watchdog.dispose()
+})

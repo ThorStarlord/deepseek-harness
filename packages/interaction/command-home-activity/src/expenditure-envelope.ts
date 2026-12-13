@@ -18,6 +18,7 @@ export interface EnvelopeUsage {
 
 /** Thrown before a provider request when the envelope cannot admit it. */
 export class ExpenditureEnvelopeError extends Error {
+  /** Stable code for callers that distinguish envelope refusal from transport failure. */
   readonly code = 'EXPENDITURE_ENVELOPE_EXCEEDED'
 
   constructor(message: string) {
@@ -128,7 +129,11 @@ export class ExpenditureEnvelope {
   }
 }
 
-/** Sum disjoint provider usage buckets. */
+/**
+ * Sum disjoint provider usage buckets.
+ * @param usage - provider usage buckets for one settled request.
+ * @returns the sum of input, output, cache-read, and cache-write tokens.
+ */
 export function usageTokens(usage: EnvelopeUsage): number {
   return usage.inputTokens + usage.outputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
 }
