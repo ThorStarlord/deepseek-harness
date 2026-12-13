@@ -306,7 +306,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 
   const pursue = ctx.tools.register(defineTool({
     name: PURSUE,
-    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. It never invents a target or grants authority beyond the reviewed responsibilities. The approval review may include each target Session\'s bounded title, active goal, last-activity time and running/blank/busy state from the Session list; it reads no message content. Use it instead of investigating several registered project Workspaces directly in this conversation.',
+    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. A read-only target is refused unless its effective Session sandbox mode is read-only (or a newly created target would use the deployment read-only default); the route never silently represents an unconfined target as enforced read-only. It never invents a target or grants authority beyond the reviewed responsibilities. The approval review may include each target Session\'s bounded title, active goal, last-activity time and running/blank/busy state from the Session list; it reads no message content. Use it instead of investigating several registered project Workspaces directly in this conversation.',
     parameters: {
       activityName: { type: 'string', required: true, description: 'Short exact Activity name derived from the objective; an existing Activity with exactly this name is reused, otherwise it is created with this objective.' },
       objective: { type: 'string', required: true, description: 'One-line objective, echoed in the approval review and recorded when the Activity is created.' },
@@ -347,6 +347,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       const coordinator = requireCoordinatorWorkspace(ctx, agent)
       const drafts = responsibilityDrafts(args.targets, changeKind)
       const targets = await attachAll(ctx, drafts, agent.session.id)
+      await assertReadOnlyAuthority(ctx, targets)
       const delta = configurationDelta(
         ctx, existingActivity, activityName, objective, changeKind, coordinator.id, agent.session.id, targets,
       )
@@ -879,6 +880,46 @@ interface SessionHandoff {
 
 interface GoalReader {
   get(agent: Agent): { readonly objective?: string } | undefined
+}
+
+interface SandboxPolicyReader {
+  resolve(request: { readonly session?: Agent['session'] }): { readonly mode: string }
+}
+
+/** Refuse read-only dispatch unless the effective sandbox actually confines it. */
+async function assertReadOnlyAuthority(ctx: Context, targets: readonly PlannedTarget[]): Promise<void> {
+  const policy = ctx.get('sandboxPolicy') as SandboxPolicyReader | undefined
+  for (const target of targets) {
+    if (target.changeKind !== 'read-only') continue
+    if (target.sessionId === null) {
+      if (policy?.resolve({}).mode !== 'read-only') {
+        throw new Error(`Read-only responsibility in "${target.title}" cannot be dispatched: a new Session would use the deployment sandbox mode "${policy?.resolve({}).mode ?? 'unknown'}", not read-only.`)
+      }
+      continue
+    }
+    const live = ctx.agents.get(SessionId(target.sessionId))
+    const mode = live === undefined
+      ? await storedSandboxMode(ctx, SessionId(target.sessionId)) ?? policy?.resolve({}).mode
+      : policy?.resolve({ session: live.session }).mode
+    if (mode !== 'read-only') {
+      throw new Error(`Read-only responsibility in "${target.title}" cannot be dispatched: target Session ${target.sessionId} resolves to sandbox mode "${mode ?? 'unknown'}". Select a read-only Session or reclassify the responsibility.`)
+    }
+  }
+}
+
+async function storedSandboxMode(ctx: Context, sessionId: SessionId): Promise<string | undefined> {
+  const handle = await ctx.sessionPersistence.open(sessionId, 'read').catch(() => undefined)
+  if (handle === undefined) return undefined
+  try {
+    const { events } = await handle.read(0, 10_000)
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      const event = events[index] as { type: string; data?: { mode?: string } } | undefined
+      if (event?.type === 'sandbox/mode' && typeof event.data?.mode === 'string') return event.data.mode
+    }
+    return undefined
+  } finally {
+    await handle.close()
+  }
 }
 
 /** Resolve every draft path to exactly one reused root Session or one planned creation. */

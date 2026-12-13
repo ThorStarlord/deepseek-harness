@@ -134,8 +134,10 @@ async function harness(options: {
     archivedSessionIds,
   } as never)
 
+  const sandboxMode = { value: 'read-only' }
   const agents = new Map<string, Agent>()
   ctx.provide('agents', { get: (id: SessionId) => agents.get(id) } as never)
+  ctx.provide('sandboxPolicy', { resolve: () => ({ mode: sandboxMode.value }) } as never)
 
   const states = new Map<string, FakeState>()
   const stateOf = (sessionId: SessionId): FakeState => {
@@ -328,6 +330,7 @@ async function harness(options: {
     cancellations,
     guards,
     sessionSummaries,
+    sandboxMode,
     archivedSessionIds,
     stateOf,
     unreachable,
@@ -1479,4 +1482,28 @@ it('reports a target with queued input as busy in the approval review', async ()
     target(test.consumerWorkspace, 'Read the consumer loader'),
   ]))
   expect(test.approvalReasons[0]).toContain('Session state: busy')
+})
+
+it('refuses read-only dispatch when the target sandbox is not read-only', async () => {
+  const test = await harness()
+  test.sandboxMode.value = 'danger-full-access'
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Unsafe read-only', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ]))).catch((cause: unknown) => cause)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('cannot be dispatched')
+  expect(test.prompts).toEqual([])
+})
+it('refuses a cold target whose stored sandbox override is not read-only', async () => {
+  const test = await harness()
+  const cold = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(cold.id)
+  cold.append('sandbox/mode', { mode: 'workspace-write' })
+  test.storedEvents.set(cold.id, [event('sandbox/mode', 0, { mode: 'workspace-write' })])
+  const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Cold override', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { sessionId: String(cold.id) }),
+  ]))).catch((cause: unknown) => cause)
+  expect(refusal).toBeInstanceOf(Error)
+  expect((refusal as Error).message).toContain('workspace-write')
+  expect(test.prompts).toEqual([])
 })
