@@ -456,6 +456,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             interruption = `Reviewed fallback for ${target.title} became archived; remaining prompts were not sent.`
             break
           }
+          await assertReadOnlyAuthority(ctx, [target])
           await ctx.homeActivityAssociations.linkSession(activity.id, SessionId(selectedFallback))
           validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, target)
           state = await ctx.sessionController.state({ sessionId: SessionId(selectedFallback) }, exec.signal)

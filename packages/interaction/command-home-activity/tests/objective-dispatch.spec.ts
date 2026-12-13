@@ -1550,3 +1550,18 @@ it('refuses when stored Session state cannot establish the sandbox mode', async 
   expect((refusal as Error).message).toContain('state is unreadable')
   expect(test.prompts).toEqual([])
 })
+
+it('refuses an approved fallback whose effective sandbox is not read-only', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const alternative = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  test.consumerWorkspace.sessionIds.push(alternative.id)
+  test.storedEvents.set(alternative.id, [
+    event('sandbox/mode', 0, { mode: 'workspace-write' }),
+    event('user/message', 1, { source: { kind: 'user' } }),
+  ])
+  test.stateOf(test.consumer.session.id).running = true
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Survey with an unsafe fallback', [
+    target(test.consumerWorkspace, 'Survey the module'),
+  ]))).rejects.toThrow('workspace-write')
+  expect(test.prompts).toHaveLength(0)
+})
