@@ -1920,7 +1920,8 @@ it('notifies the coordinator when an admission is denied by the hard envelope', 
   const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Admission denial notice', [
     target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 1 }),
   ])))
-  const sent = receiptOf(result).targets[0]
+  const receipt = receiptOf(result)
+  const sent = receipt.targets[0]
   if (sent === undefined) throw new Error('No target was admitted')
   test.stateOf(SessionId(sent.sessionId)).running = true
   const options = {
@@ -1932,4 +1933,9 @@ it('notifies the coordinator when an admission is denied by the hard envelope', 
   })()).rejects.toThrow(/cannot admit|reservation|envelope/)
   expect(inject.mock.calls.some(([message]) =>
     message.content.some(block => block.type === 'text' && block.text.includes('admission denied')))).toBe(true)
+  const statuses = test.ctx.homeActivityResponsibilities.listTargetStatusReports(
+    ActivityId(receipt.activityId),
+    sent.responsibilityId as never,
+  )
+  expect(statuses.some(item => item.status === 'blocked' && item.summary.includes('admission denied'))).toBe(true)
 })

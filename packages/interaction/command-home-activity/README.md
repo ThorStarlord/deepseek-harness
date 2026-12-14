@@ -119,6 +119,8 @@ When a target has no completed attributed result, collection still surfaces the 
 
 Hard-envelope observations are event-driven at provider settlement and reservation denial: the coordinator receives one review notice at the 80% threshold, one admission-denied notice, and one missing-usage notice. The timer-based watchdog observation remains a supplementary fallback and does not duplicate an event-driven review notice.
 
+A denied hard-envelope admission also records a durable bounded `blocked` target status containing the estimate, max output, consumed amount and limit. This termination record is created without another model invocation; it does not claim completion.
+
 ## Understand the implementation
 
 <details>
