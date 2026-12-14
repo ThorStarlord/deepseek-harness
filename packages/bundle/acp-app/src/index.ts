@@ -8,12 +8,19 @@
 import { Command } from 'commander'
 import type { Context } from '@deepseek-ai/cordis'
 import { exitOnStdinEnd, parseCmdline } from '@deepseek-ai/dsh-cmdline'
+import { registerDefaultExpenditureGovernance } from '@deepseek-ai/dsh-command-home-activity'
+import { z } from 'zod'
 
 /** Stable Cordis plugin name. */
 export const name = 'acp-app-startup'
 
 /** Launcher service required before this app can parse its invocation. */
 export const inject = ['cmdlineArgs']
+
+/** Optional ACP-only composition default for provider expenditure. */
+export const Config = z.object({
+  defaultHardTokenEnvelope: z.number().int().min(1).max(2_000_000).optional(),
+}).default({})
 
 /** Service the ACP bridge row waits for before claiming stdio. */
 export const ACP_APP_STARTUP_SERVICE = 'acpAppStartup'
@@ -37,8 +44,12 @@ Example:
  * Accept an ACP profile invocation, publish readiness, and bind EOF to the
  * launcher's bounded shutdown.
  * @param ctx - plugin context carrying command-line and exit launcher values.
+ * @param config - ACP app settings.
  */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
+  if (config.defaultHardTokenEnvelope !== undefined) {
+    registerDefaultExpenditureGovernance(ctx, config.defaultHardTokenEnvelope)
+  }
   const program = acpCommand()
   program.action(() => {
     exitOnStdinEnd(ctx, 'acp-app.stdin')
