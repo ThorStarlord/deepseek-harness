@@ -32,7 +32,7 @@ import { registerActivityCoordinationSetupTool } from './coordination-setup.ts'
 import { registerActivityCoordinationTargetsTool } from './coordination-targets.ts'
 import { registerActivityCoordinationWorkspacesTool } from './coordination-workspaces.ts'
 import { registerActivityCoordinationResponsibilitiesTool } from './coordination-responsibilities.ts'
-import { governedExpenditureStream, registerActivityObjectiveTools, type EnvelopeEntry } from './objective-dispatch.ts'
+import { DELEGATION_TOOL_NAMES, governedExpenditureStream, registerActivityObjectiveTools, type EnvelopeEntry } from './objective-dispatch.ts'
 import { ExpenditureEnvelopeStore } from './expenditure-store.ts'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 
@@ -92,6 +92,20 @@ export function registerDefaultExpenditureGovernance(
   const expenditureStore = new ExpenditureEnvelopeStore(ctx)
   ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.defaultExpenditureStoreClose')
   const expenditureEnvelopes = new Map<string, EnvelopeEntry>()
+  const tools = ctx.get('tools') as {
+    guard(handler: (execution: { name: string; agent?: { session: { id: unknown } } }) => string | undefined): () => void
+  } | undefined
+  if (tools !== undefined) {
+    const stopDelegationGuard = tools.guard((execution) => {
+      const sessionId = execution.agent?.session.id
+      if (
+        sessionId === undefined || !expenditureEnvelopes.has(String(sessionId))
+        || !DELEGATION_TOOL_NAMES.has(execution.name)
+      ) return undefined
+      return 'This Session is executing under a conversation estimated-hard expenditure envelope. Delegation is blocked because a child Session would receive a separate envelope.'
+    })
+    ctx.effect(() => stopDelegationGuard, 'command-home-activity.defaultExpenditureDelegationGuard')
+  }
   ctx.on('llm/stream', (options, next) => governedExpenditureStream(
     ctx, options, next, expenditureEnvelopes, expenditureStore, undefined,
     config.defaultHardTokenEnvelope, config.requireHardTokenEnvelope === true, config.authoritativeDefault === true,
