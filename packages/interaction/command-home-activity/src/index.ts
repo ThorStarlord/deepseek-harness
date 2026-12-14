@@ -141,6 +141,7 @@ export function registerDefaultExpenditureGovernance(
           limitTokens, consumed, unknownUsage,
           unknownUsage ? previous?.envelope.isExhausted === true : false,
         ),
+        sessionCarried: true,
       }
       expenditureEnvelopes.set(sessionId, entry)
       try {
