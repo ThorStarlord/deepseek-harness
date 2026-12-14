@@ -32,7 +32,14 @@ import { registerActivityCoordinationSetupTool } from './coordination-setup.ts'
 import { registerActivityCoordinationTargetsTool } from './coordination-targets.ts'
 import { registerActivityCoordinationWorkspacesTool } from './coordination-workspaces.ts'
 import { registerActivityCoordinationResponsibilitiesTool } from './coordination-responsibilities.ts'
-import { DELEGATION_TOOL_NAMES, governedExpenditureStream, registerActivityObjectiveTools, type EnvelopeEntry } from './objective-dispatch.ts'
+import {
+  DELEGATION_TOOL_NAMES,
+  governedExpenditureStream,
+  persistEnvelope,
+  registerActivityObjectiveTools,
+  type EnvelopeEntry,
+} from './objective-dispatch.ts'
+import { ExpenditureEnvelope } from './expenditure-envelope.ts'
 import { ExpenditureEnvelopeStore } from './expenditure-store.ts'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 
@@ -51,6 +58,9 @@ const OBJECTIVE_COORDINATION_GUIDANCE = [
 ].join('\n')
 
 export const name = 'command-home-activity'
+
+/** Optional service for authorizing a DSH Session with a session-carried expenditure envelope. */
+export const SESSION_EXPENDITURE_SERVICE = 'defaultSessionExpenditure'
 
 /** Optional composition defaults for governed provider admission. */
 export const Config = z.object({
@@ -107,6 +117,65 @@ export function registerDefaultExpenditureGovernance(
     ctx, options, next, expenditureEnvelopes, expenditureStore, undefined,
     config.defaultHardTokenEnvelope, config.requireHardTokenEnvelope === true, config.authoritativeDefault === true,
   ), { prepend: true })
+  ctx.provide(SESSION_EXPENDITURE_SERVICE, {
+    async authorize(sessionId: string, limitTokens: number) {
+      let previous = expenditureEnvelopes.get(sessionId)
+      if (previous === undefined) {
+        const record = await expenditureStore.get(sessionId)
+        if (record !== undefined) {
+          previous = {
+            envelope: ExpenditureEnvelope.restore(record.limitTokens, record.consumedTokens, record.unknownUsage, record.exhausted),
+            responsibilityId: record.responsibilityId,
+            ...(record.coordinatorId === undefined ? {} : { coordinatorId: record.coordinatorId }),
+            ...(record.title === undefined ? {} : { title: record.title }),
+            ...(record.activityName === undefined ? {} : { activityName: record.activityName }),
+            ...(record.activityId === undefined ? {} : { activityId: record.activityId }),
+          }
+        }
+      }
+      const consumed = previous?.envelope.consumed ?? 0
+      const unknownUsage = previous?.envelope.usageUnknown ?? false
+      const entry: EnvelopeEntry = {
+        ...(previous ?? { responsibilityId: '' }),
+        envelope: ExpenditureEnvelope.restore(
+          limitTokens, consumed, unknownUsage,
+          unknownUsage ? previous?.envelope.isExhausted === true : false,
+        ),
+      }
+      expenditureEnvelopes.set(sessionId, entry)
+      try {
+        await persistEnvelope(expenditureStore, sessionId, entry)
+      } catch (error: unknown) {
+        expenditureEnvelopes.delete(sessionId)
+        throw error
+      }
+      return {
+        limitTokens: entry.envelope.limitTokens,
+        consumedTokens: entry.envelope.consumed,
+        unknownUsage: entry.envelope.usageUnknown,
+        exhausted: entry.envelope.isExhausted,
+      }
+    },
+    async status(sessionId: string) {
+      const entry = expenditureEnvelopes.get(sessionId)
+      if (entry !== undefined) {
+        return {
+          limitTokens: entry.envelope.limitTokens,
+          consumedTokens: entry.envelope.consumed,
+          unknownUsage: entry.envelope.usageUnknown,
+          exhausted: entry.envelope.isExhausted,
+        }
+      }
+      const record = await expenditureStore.get(sessionId)
+      if (record === undefined) return undefined
+      return {
+        limitTokens: record.limitTokens,
+        consumedTokens: record.consumedTokens,
+        unknownUsage: record.unknownUsage,
+        exhausted: record.exhausted,
+      }
+    },
+  })
 }
 
 const USAGE = `Usage: /activity create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | consider cancel | consider <activity-id> <brief-revision> <decision-question> | decisions <activity-id> | decision <activity-id> <decision-revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | ${CONFIGURATION_USAGE} | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>`

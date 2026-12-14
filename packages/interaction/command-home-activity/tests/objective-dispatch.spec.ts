@@ -19,6 +19,7 @@ import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, governedExpenditureStream, registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
+import { registerDefaultExpenditureGovernance } from '../src/index.ts'
 import { ExpenditureEnvelopeStore } from '../src/expenditure-store.ts'
 
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
@@ -2209,4 +2210,19 @@ it('does not resurrect stored authorization when the composition requires an exp
     )) { /* consume */ }
   })()).rejects.toThrow(/No estimated-hard expenditure envelope/)
   expect(reads).toBe(0)
+})
+
+it('provides session-carried authorization for ACP sessions', async () => {
+  const test = await harness()
+  registerDefaultExpenditureGovernance(test.ctx)
+  type ExpenditureStatus = { limitTokens: number; consumedTokens: number; unknownUsage: boolean; exhausted: boolean }
+  const service = test.ctx.get('defaultSessionExpenditure') as {
+    authorize(sessionId: string, limitTokens: number): Promise<ExpenditureStatus>
+    status(sessionId: string): Promise<ExpenditureStatus | undefined>
+  }
+  const sessionId = randomUUID()
+  expect(await service.status(sessionId)).toBeUndefined()
+  expect(await service.authorize(sessionId, 100)).toEqual({ limitTokens: 100, consumedTokens: 0, unknownUsage: false, exhausted: false })
+  expect(await service.status(sessionId)).toEqual({ limitTokens: 100, consumedTokens: 0, unknownUsage: false, exhausted: false })
+  expect(await service.authorize(sessionId, 200)).toEqual({ limitTokens: 200, consumedTokens: 0, unknownUsage: false, exhausted: false })
 })
