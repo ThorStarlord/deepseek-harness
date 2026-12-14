@@ -52,6 +52,12 @@ export const expenditureEnvelopeDomain = defineDomain({
   },
 })
 
+/** Per-record keys must be path-safe; preserve ordinary safe ids and encode every other id. */
+function envelopeStorageKey(sessionId: string): string {
+  if (/^[a-zA-Z0-9_-]+$/.test(sessionId) && !sessionId.startsWith('z')) return sessionId
+  return `z${Buffer.from(sessionId, 'utf8').toString('base64url')}`
+}
+
 /** Read/write access to durable envelope state, opened lazily on first use. */
 export class ExpenditureEnvelopeStore {
   private table: KvTable<string, ExpenditureEnvelopeRecord> | undefined
@@ -81,7 +87,11 @@ export class ExpenditureEnvelopeStore {
    */
   async get(sessionId: string): Promise<ExpenditureEnvelopeRecord | undefined> {
     await this.operationTail
-    return (await this.open()).get(sessionId)
+    const table = await this.open()
+    const key = envelopeStorageKey(sessionId)
+    const record = await table.get(key)
+    if (record !== undefined || key === sessionId || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) return record
+    return table.get(sessionId)
   }
 
   /** List every durable envelope after pending writes settle.
@@ -97,7 +107,12 @@ export class ExpenditureEnvelopeStore {
    * @param record - complete current envelope state.
    */
   async put(record: ExpenditureEnvelopeRecord): Promise<void> {
-    await this.enqueue(async () => { await (await this.open()).put(record.sessionId, record) })
+    await this.enqueue(async () => {
+      const table = await this.open()
+      const key = envelopeStorageKey(record.sessionId)
+      await table.put(key, record)
+      if (key !== record.sessionId && /^[a-zA-Z0-9_-]+$/.test(record.sessionId)) await table.delete(record.sessionId)
+    })
   }
 
   /**
@@ -105,7 +120,12 @@ export class ExpenditureEnvelopeStore {
    * @param sessionId - target Session identity.
    */
   async delete(sessionId: string): Promise<void> {
-    await this.enqueue(async () => { await (await this.open()).delete(sessionId) })
+    await this.enqueue(async () => {
+      const table = await this.open()
+      const key = envelopeStorageKey(sessionId)
+      await table.delete(key)
+      if (key !== sessionId && /^[a-zA-Z0-9_-]+$/.test(sessionId)) await table.delete(sessionId)
+    })
   }
 
   /** Serialize writes so a later settlement cannot be overwritten by an earlier one. */

@@ -2124,3 +2124,17 @@ it('keeps an explicit envelope ahead of the composition default', async () => {
   ), 'utf8')
   expect(stored).toContain('"limitTokens": 10000')
 })
+
+it('stores an unsafe Session identity under a path-safe envelope key', async () => {
+  const test = await harness()
+  const service = test.ctx.get('sessionExpenditure') as {
+    authorize: (request: { sessionId: string; limitTokens: number }) => Promise<void>
+  } | undefined
+  if (service === undefined) throw new Error('Expected the Session expenditure service')
+  await service.authorize({ sessionId: 'unsafe.session', limitTokens: 1 })
+  const key = `z${Buffer.from('unsafe.session', 'utf8').toString('base64url')}`
+  const stored = await readFile(join(
+    test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${key}.json`,
+  ), 'utf8')
+  expect(stored).toContain('"sessionId": "unsafe.session"')
+})
