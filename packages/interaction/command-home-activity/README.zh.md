@@ -65,10 +65,12 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 
 ### 最小配置
 
-在已提供命令注册、Activity、上下文关联和委派所需服务的组合中，添加此插件：
+此包有一个可选配置字段。`defaultHardTokenEnvelope` 为任何没有显式信封的 Session 应用组合范围的估算硬性信封，适用于 ACP 等不在 Activity 中承载 Session 的 profile。它在首次使用时持久化，并在提供方准入时像显式信封一样执行。在已提供命令注册、Activity、上下文关联和委派所需服务的组合中，添加此插件：
 
 ```yaml
 - name: '@deepseek-ai/dsh-command-home-activity'
+  config:
+    defaultHardTokenEnvelope: 200000
 ```
 
 [命令注册表](../commands/README.zh.md)负责直接调用人工命令，[`dsh-home-activity`](../../home/activity/README.zh.md)负责持久记录。挂载 `@deepseek-ai/dsh-home-activity/handoffs` 可记录用户提供的外部交接。

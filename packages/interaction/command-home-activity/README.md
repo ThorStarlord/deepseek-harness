@@ -65,10 +65,12 @@ The direct objective route writes the same append-only responsibility facts the 
 
 ### Minimal configuration
 
-This package has no configuration fields. In a composition that already provides both injected services, add this plugin:
+This package has one optional configuration field. `defaultHardTokenEnvelope` applies a composition-wide estimated-hard envelope to any Session with no explicit envelope, which is useful for profiles such as ACP that host Sessions outside an Activity. It is persisted on first use and enforced at provider admission like an explicit envelope. In a composition that already provides both injected services, add this plugin:
 
 ```yaml
 - name: '@deepseek-ai/dsh-command-home-activity'
+  config:
+    defaultHardTokenEnvelope: 200000
 ```
 
 The [command registry](../commands/README.md) owns direct human-command invocation, and [`dsh-home-activity`](../../home/activity/README.md) owns durable records. Mount `@deepseek-ai/dsh-home-activity/handoffs` to record user-supplied external work summaries and references.

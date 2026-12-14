@@ -50,6 +50,11 @@ const OBJECTIVE_COORDINATION_GUIDANCE = [
 ].join('\n')
 
 export const name = 'command-home-activity'
+
+/** Optional composition defaults for governed provider admission. */
+export const Config = z.object({
+  defaultHardTokenEnvelope: z.number().int().min(1).max(2_000_000).optional(),
+})
 export const inject = [
   'commands',
   'tools',
@@ -144,7 +149,7 @@ function parseCommand(rawInput: string): ActivityCommand {
 }
 
 /** Register `/activity` against the durable Activity service. */
-export function apply(ctx: Context): void {
+export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
   const strategicDeliberation = createActivityStrategicDeliberationController(ctx)
   ctx.effect(() => strategicDeliberation.register(), 'Activity Strategic Deliberation recorder')
   ctx.effect(() => ctx.commands.register({
@@ -161,7 +166,9 @@ export function apply(ctx: Context): void {
   ctx.effect(() => registerActivityCoordinationTargetsTool(ctx), 'Activity coordination target discovery')
   ctx.effect(() => registerActivityCoordinationWorkspacesTool(ctx), 'Activity coordination Workspace discovery')
   ctx.effect(() => registerActivityCoordinationResponsibilitiesTool(ctx), 'Activity responsibility recovery view')
-  ctx.effect(() => registerActivityObjectiveTools(ctx), 'Activity objective dispatch and result collection')
+  ctx.effect(() => registerActivityObjectiveTools(ctx, {
+    ...(config.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: config.defaultHardTokenEnvelope }),
+  }), 'Activity objective dispatch and result collection')
   ctx.inject(['systemPrompt'], (scope) => {
     scope.effect(() => scope.systemPrompt.context({
       name: 'activity:objective-coordination',

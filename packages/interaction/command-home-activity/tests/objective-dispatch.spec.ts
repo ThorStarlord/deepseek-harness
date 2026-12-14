@@ -111,6 +111,7 @@ async function harness(options: {
   delegated?: boolean
   userQuestionAnswer?: 'Allow once' | 'Reject'
   userQuestions?: boolean
+  defaultHardTokenEnvelope?: number
 } = {}) {
   // The dispatch path reads this Host process setting. Pin the untrusted default so an
   // ambient trusted deployment cannot bypass the one-shot approval these fakes observe.
@@ -319,7 +320,9 @@ async function harness(options: {
   const api = createAgent(apiWorkspace.path)
   apiWorkspace.sessionIds.push(api.session.id)
 
-  ctx.effect(() => registerActivityObjectiveTools(ctx), 'objective-dispatch test registration')
+  ctx.effect(() => registerActivityObjectiveTools(ctx, {
+    ...(options.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: options.defaultHardTokenEnvelope }),
+  }), 'objective-dispatch test registration')
 
   const activity = await ctx.homeActivities.create({
     name: 'Bounded objective',
@@ -2086,4 +2089,18 @@ it('fails closed when a child envelope cannot be persisted', async () => {
   for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {
     yield { type: 'finish', reason: { kind: 'completed' } }
   })())) { /* consume */ }
+})
+
+it('applies the configured composition default envelope to an unenveloped Session', async () => {
+  const test = await harness({ defaultHardTokenEnvelope: 100 })
+  const child = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const options = {
+    sessionId: child.id, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(2000) }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {})())) { /* consume */ }
+  })()).rejects.toThrow(/cannot admit|reservation|envelope/)
+  const stored: unknown = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8'))
+  expect(JSON.stringify(stored)).toContain('"limitTokens":100')
 })
