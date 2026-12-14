@@ -60,6 +60,7 @@ interface WorkflowOptions {
   readonly alphaRootMode?: 'ignored' | 'directory' | 'oversized' | 'outside-link' | 'claude'
   readonly malformedStagedIndex?: 'missing-separator' | 'missing-stage'
   readonly hangChildren?: boolean
+  readonly hardTokenEnvelope?: number
   readonly delegateApproval?: boolean
   readonly approvalPolicy?: 'ask' | 'never'
 }
@@ -83,6 +84,8 @@ interface Fixture {
     readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
   }>
   readonly workspaces: Workspace[]
+  readonly expenditureAuthorizations: Array<{ sessionId: string; limitTokens: number; coordinatorId?: string; title?: string }>
+  readonly expenditureReleases: string[]
 }
 
 afterEach(async () => {
@@ -136,6 +139,8 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
     readonly reason?: string
     readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
   }> = []
+  const expenditureAuthorizations: Array<{ sessionId: string; limitTokens: number; coordinatorId?: string; title?: string }> = []
+  const expenditureReleases: string[] = []
   const childSteps = new Map<string, number>()
   const parentCalls = { value: 0 }
   const dispatch = (request: GenerateOptions): StreamChunk[] => {
@@ -145,6 +150,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
         return toolCallResponse('coordinate-repositories', 'coordinate_repositories', {
           repositories,
           task: 'Compare the repository instructions and the current implementation evidence.',
+          ...(options.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: options.hardTokenEnvelope }),
         })
       }
       const transcript = JSON.stringify(request.messages)
@@ -307,6 +313,12 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
   await ctx.plugin(ToolFs)
   await ctx.plugin(ToolSubagent, { provider: 'spawn' })
   ctx.provide('workspaceRegistry', { list: () => workspaces } as WorkspaceRegistry)
+  ctx.provide('sessionExpenditure', {
+    authorize: async (request: { sessionId: string; limitTokens: number; coordinatorId?: string; title?: string }) => {
+      expenditureAuthorizations.push(request)
+    },
+    release: async (sessionId: string) => { expenditureReleases.push(sessionId) },
+  })
   await ctx.plugin(ToolMultiRepository)
   ctx.on('approval/request', (request) => {
     if (request.toolName !== 'coordinate_repositories') return Promise.resolve('rejected')
@@ -330,7 +342,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
   const parent = await ctx.agentLoop.create(parentId, { provider: 'mock', model: 'mock' }, { cwd: parentCwd })
   return {
     ctx, parent, parentId, adapter, alphaPath, betaPath, thirdPath, alphaHead, betaHead,
-    childAgents, starts, ends, approvalRequests, workspaces,
+    childAgents, starts, ends, approvalRequests, workspaces, expenditureAuthorizations, expenditureReleases,
   }
 }
 
@@ -614,6 +626,21 @@ describe('read-only multi-repository coordination', () => {
     const text = parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : ''
     expect(text).toContain('ignored untracked entries excluded: 3')
     expect(text).not.toContain('dependency-0.js')
+  }, 60_000)
+
+  it('authorizes and releases one child envelope per repository', async () => {
+    const f = await setup({ hardTokenEnvelope: 1234 })
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Compare the current source and instructions in Alpha and Beta.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.expenditureAuthorizations).toHaveLength(2)
+    expect(f.expenditureAuthorizations.every(request => request.limitTokens === 1234)).toBe(true)
+    expect(f.expenditureAuthorizations.every(request => request.coordinatorId === String(f.parentId))).toBe(true)
+    expect([...f.expenditureReleases].sort()).toEqual(f.starts.map(start => start.id).sort())
+    expect(f.approvalRequests[0]?.displayReason?.en).toContain('estimated-hard token envelope')
   }, 60_000)
 
   it('coordinates two dirty repositories in one parent Session without exposing write tools', async () => {

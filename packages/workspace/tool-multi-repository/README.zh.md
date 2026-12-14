@@ -36,6 +36,8 @@ kind: "package-reference"
 
 结果会标明每个 Workspace 和 Git 目录、子 Session、运行、停止原因以及发现。结果还会报告观察时间段，以及最终 Git 和文件系统检查是否发现源状态变化。如果源内容已变化或无法重新检查，请将发现视为可能过时。
 
+每次调用可设置 `hardTokenEnvelope`（1 至 2,000,000 的正整数），为两个子 Session 应用相同的估算硬性提供方 token 信封。这需要 `command-home-activity` 提供的可选 Session 支出服务；如果字段存在但该服务不可用，工具会拒绝启动子 Session。授权在子 Session 启动前持久化，每个子信封在子 Session 结束后释放。
+
 ### 最小配置
 
 在提供 `workspaceRegistry`、`fs`、`subprocess`、`sandbox`、`subagents`、`agentPresets` 和可由用户应答的审批服务的 DSH 组合中添加此插件：

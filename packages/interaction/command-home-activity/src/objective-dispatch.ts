@@ -280,6 +280,34 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     expenditureEnvelopes.delete(sessionId)
     await expenditureStore.delete(sessionId)
   }
+  const stopExpenditureService = ctx.provide('sessionExpenditure', {
+    authorize: async (request: {
+      sessionId: string
+      limitTokens: number
+      coordinatorId?: string
+      title?: string
+      activityName?: string
+      activityId?: string
+    }) => {
+      if (expenditureEnvelopes.has(request.sessionId)) throw new Error(`Session ${request.sessionId} already has an estimated-hard expenditure envelope.`)
+      const entry: EnvelopeEntry = {
+        envelope: new ExpenditureEnvelope(request.limitTokens),
+        responsibilityId: '',
+        ...(request.coordinatorId === undefined ? {} : { coordinatorId: request.coordinatorId }),
+        ...(request.title === undefined ? {} : { title: request.title }),
+        ...(request.activityName === undefined ? {} : { activityName: request.activityName }),
+        ...(request.activityId === undefined ? {} : { activityId: request.activityId }),
+      }
+      expenditureEnvelopes.set(request.sessionId, entry)
+      try {
+        await persistEnvelope(expenditureStore, request.sessionId, entry)
+      } catch (error: unknown) {
+        expenditureEnvelopes.delete(request.sessionId)
+        throw error
+      }
+    },
+    release: async (sessionId: string) => { await releaseExpenditure(sessionId) },
+  })
   const tokenTotals = new Map<string, CachedTokenUsage>()
   const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
     const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0, last: null }
@@ -1108,6 +1136,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     stopTargetNotifications()
     stopReadOnlyGuard()
     stopExpenditureGuard()
+    stopExpenditureService()
     expenditureEnvelopes.clear()
     pursue()
     collect()

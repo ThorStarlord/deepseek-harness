@@ -117,6 +117,19 @@ interface ApprovedSelection {
     { readonly workspaceId: string; readonly root: string; readonly title: string },
   ]
   readonly task: string
+  readonly hardTokenEnvelope?: number
+}
+
+interface SessionExpenditureService {
+  authorize(request: {
+    sessionId: string
+    limitTokens: number
+    coordinatorId?: string
+    title?: string
+    activityName?: string
+    activityId?: string
+  }): Promise<void>
+  release(sessionId: string): Promise<void>
 }
 
 interface GitCommandResult {
@@ -175,6 +188,7 @@ interface RepositoryResult {
 interface ToolArgs {
   readonly repositories: readonly [string, string]
   readonly task: string
+  readonly hardTokenEnvelope?: number
 }
 
 /** Structured failure returned by repository inspection. */
@@ -257,6 +271,7 @@ function createCoordinationTool(
       'A user must approve the exact repository selection and task before repository contents are inspected.',
       'Working-tree comparisons require Git 2.31 or newer; older versions stop with an error.',
       'With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. It disables local clean/process filters found before comparison; concurrent local Git configuration changes are not covered.',
+      'An optional hardTokenEnvelope applies one estimated-hard expenditure envelope to each child Session; it requires the Session expenditure service and refuses to start when that service is unavailable.',
     ].join(' '),
     parameters: {
       type: 'object',
@@ -305,8 +320,14 @@ function createCoordinationTool(
       }
       const approved = approvals.get(exec.callId)
       approvals.delete(exec.callId)
-      if (approved === undefined || approved.task !== args.task) {
+      if (approved === undefined || approved.task !== args.task || approved.hardTokenEnvelope !== args.hardTokenEnvelope) {
         throw new MultiRepositoryError('repository coordination requires one-shot approval for this task and repository selection', 'READ_AUTHORIZATION_REQUIRED')
+      }
+      const expenditureService = args.hardTokenEnvelope === undefined
+        ? undefined
+        : ctx.get('sessionExpenditure') as SessionExpenditureService | undefined
+      if (args.hardTokenEnvelope !== undefined && expenditureService === undefined) {
+        throw new MultiRepositoryError('a child hardTokenEnvelope requires the Session expenditure service', 'EXPENDITURE_SERVICE_UNAVAILABLE')
       }
       assertSafeReadOnlyPreset(ctx.agentPresets, config.readOnlyAgentPreset)
 
@@ -335,6 +356,8 @@ function createCoordinationTool(
         exec.signal,
         workerRoots,
         workerRunIds,
+        args.hardTokenEnvelope,
+        expenditureService,
       )))
       const results: RepositoryResult[] = []
       for (const result of settled) {
@@ -553,6 +576,7 @@ async function repositoryReadApprovalDecision(
       { workspaceId: String(second.workspace.id), root: second.root, title: second.workspace.title },
     ],
     task: args.task,
+    ...(args.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: args.hardTokenEnvelope }),
   }
   approvals.set(execution.callId, approved)
   const selection = approved.repositories.map(repository => `${repository.title} (${repository.workspaceId}; ${repository.root})`)
@@ -569,6 +593,9 @@ async function repositoryReadApprovalDecision(
         `Repository 1: ${selection[0]}`,
         `Repository 2: ${selection[1]}`,
         `Task: ${args.task}`,
+        ...(args.hardTokenEnvelope === undefined
+          ? []
+          : [`Each child Session receives a ${args.hardTokenEnvelope.toLocaleString('en-US')} estimated-hard token envelope; admission is refused if the expenditure service is unavailable.`]),
         'After approval, this starts one read-only DSH child Session per repository. These Sessions have no write, shell, process, further delegation, or sandbox-mode-change capability.',
       ].join('\n'),
       zh: [
@@ -579,6 +606,9 @@ async function repositoryReadApprovalDecision(
         `仓库 1：${selection[0]}`,
         `仓库 2：${selection[1]}`,
         `任务：${args.task}`,
+        ...(args.hardTokenEnvelope === undefined
+          ? []
+          : [`每个子 Session 获得 ${args.hardTokenEnvelope.toLocaleString('en-US')} token 的估算硬性信封；支出服务不可用时拒绝准入。`]),
         '批准后，每个仓库会启动一个只读 DSH 子级 Session。这些 Session 不具备写入、Shell、进程、进一步委派或更改沙箱模式的能力。',
       ].join('\n'),
     },
@@ -591,7 +621,14 @@ function readToolArgs(value: unknown): ToolArgs | undefined {
   const second: unknown = value.repositories[1]
   const task: unknown = value.task
   if (typeof first !== 'string' || typeof second !== 'string' || typeof task !== 'string' || task.trim().length === 0) return undefined
-  return { repositories: [first, second], task }
+  if (value.hardTokenEnvelope !== undefined
+    && (typeof value.hardTokenEnvelope !== 'number' || !Number.isSafeInteger(value.hardTokenEnvelope)
+      || value.hardTokenEnvelope <= 0 || value.hardTokenEnvelope > 2_000_000)) return undefined
+  return {
+    repositories: [first, second],
+    task,
+    ...(value.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: value.hardTokenEnvelope }),
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -804,6 +841,8 @@ async function runRepositoryWorker(
   signal: AbortSignal,
   workerRoots: Map<string, string>,
   workerRunIds: Map<string, string>,
+  hardTokenEnvelope: number | undefined,
+  expenditureService: SessionExpenditureService | undefined,
 ): Promise<RepositoryResult> {
   const observedAtStart = new Date().toISOString()
   const childId = SessionId(randomUUID())
@@ -814,7 +853,17 @@ async function runRepositoryWorker(
   let assistantOutput = ''
   let runId: string | null = null
   let disposeOnAbort: (() => void) | undefined
+  let expenditureAuthorized = false
   try {
+    if (hardTokenEnvelope !== undefined && expenditureService !== undefined) {
+      await expenditureService.authorize({
+        sessionId: String(childId),
+        limitTokens: hardTokenEnvelope,
+        coordinatorId: String(parent.session.id),
+        title: source.workspace.title,
+      })
+      expenditureAuthorized = true
+    }
     const started = await ctx.subagents.startActivation({
       provider: config.providerName,
       childId,
@@ -850,6 +899,11 @@ async function runRepositoryWorker(
     if (activation !== undefined) {
       await activation.dispose().catch((error: unknown) => {
         if (!signal.aborted) assistantOutput += `\nWorker cleanup failed: ${errorMessage(error)}`
+      })
+    }
+    if (expenditureAuthorized && expenditureService !== undefined) {
+      await expenditureService.release(String(childId)).catch((error: unknown) => {
+        assistantOutput += `\nWorker expenditure cleanup failed: ${errorMessage(error)}`
       })
     }
     runId = workerRunIds.get(String(childId)) ?? null
