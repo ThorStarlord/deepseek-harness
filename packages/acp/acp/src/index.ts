@@ -423,6 +423,22 @@ export function apply(ctx: Context, config: AcpConfig): void {
       sessions.get(brandString<SessionId>(params.sessionId))?.cancel()
       return Promise.resolve()
     },
+
+    async sessionExpenditureStatus(params: { sessionId?: unknown }): Promise<Record<string, unknown>> {
+      if (typeof params.sessionId !== 'string' || params.sessionId.length === 0) {
+        throw invalidParams('sessionId must be a non-empty string')
+      }
+      const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+      if (expenditureService === undefined) throw internalError('session expenditure service is unavailable')
+      const status = await expenditureService.status(params.sessionId)
+      if (status === undefined) return { recorded: false, sessionId: params.sessionId }
+      return {
+        recorded: true,
+        sessionId: params.sessionId,
+        ...status,
+        remainingTokens: Math.max(0, status.limitTokens - status.consumedTokens),
+      }
+    },
   }
 
   /* v8 ignore next 4 -- production stdio wiring; tests inject config.stream. */
@@ -442,6 +458,11 @@ export function apply(ctx: Context, config: AcpConfig): void {
     .onRequest(methods.agent.session.close, ({ params }) => implementation.closeSession(params))
     .onRequest(methods.agent.session.setConfigOption, ({ params, signal }) => implementation.setSessionConfigOption(params, signal))
     .onRequest(methods.agent.session.prompt, ({ params, signal }) => implementation.prompt(params, signal))
+    .onRequest(
+      '_deepseek-harness/expenditure/status',
+      (params: unknown) => params as { sessionId?: unknown },
+      ({ params }) => implementation.sessionExpenditureStatus(params),
+    )
     .onNotification(methods.agent.session.cancel, ({ params }) => implementation.cancel(params))
   const connection = app.connect(stream)
   const conn: AgentContext = connection.client

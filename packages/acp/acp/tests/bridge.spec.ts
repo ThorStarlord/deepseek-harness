@@ -99,18 +99,12 @@ describe('automation-only ACP bridge', () => {
 
   it('authorizes session-carried expenditure metadata on creation and resume', async () => {
     harness = await makeBridgeHarness({ script: [textResponse('stored')] })
-    const authorize = vi.fn(async (_sessionId: string, limitTokens: number) => ({
-      limitTokens,
-      consumedTokens: 0,
-      unknownUsage: false,
-      exhausted: false,
-    }))
-    const status = vi.fn(async () => ({
-      limitTokens: 100,
-      consumedTokens: 0,
-      unknownUsage: false,
-      exhausted: false,
-    }))
+    let current = { limitTokens: 100, consumedTokens: 0, unknownUsage: false, exhausted: false }
+    const authorize = vi.fn(async (_sessionId: string, limitTokens: number) => {
+      current = { limitTokens, consumedTokens: 0, unknownUsage: false, exhausted: false }
+      return current
+    })
+    const status = vi.fn(async () => current)
     harness.ctx.provide('defaultSessionExpenditure', { authorize, status })
     await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
     const created = await harness.client.newSession({
@@ -122,6 +116,15 @@ describe('automation-only ACP bridge', () => {
     expect(created._meta).toEqual({
       'deepseek-harness/expenditure': { limitTokens: 100, consumedTokens: 0, unknownUsage: false, exhausted: false },
     })
+    expect(await harness.client.extMethod('_deepseek-harness/expenditure/status', { sessionId: created.sessionId })).toEqual({
+      recorded: true,
+      sessionId: created.sessionId,
+      limitTokens: 100,
+      consumedTokens: 0,
+      unknownUsage: false,
+      exhausted: false,
+      remainingTokens: 100,
+    })
     await harness.client.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text: 'persist this session' }] })
     await harness.client.closeSession({ sessionId: created.sessionId })
     const resumed = await harness.client.resumeSession({
@@ -132,7 +135,16 @@ describe('automation-only ACP bridge', () => {
     })
     expect(authorize).toHaveBeenCalledWith(created.sessionId, 200)
     expect(resumed._meta).toEqual({
-      'deepseek-harness/expenditure': { limitTokens: 100, consumedTokens: 0, unknownUsage: false, exhausted: false },
+      'deepseek-harness/expenditure': { limitTokens: 200, consumedTokens: 0, unknownUsage: false, exhausted: false },
+    })
+    expect(await harness.client.extMethod('_deepseek-harness/expenditure/status', { sessionId: created.sessionId })).toEqual({
+      recorded: true,
+      sessionId: created.sessionId,
+      limitTokens: 200,
+      consumedTokens: 0,
+      unknownUsage: false,
+      exhausted: false,
+      remainingTokens: 200,
     })
     expect(harness.ctx.agents.get(SessionId(created.sessionId))).toBeDefined()
   })
