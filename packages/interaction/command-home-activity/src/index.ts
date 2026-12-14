@@ -92,11 +92,8 @@ export function registerDefaultExpenditureGovernance(
   const expenditureStore = new ExpenditureEnvelopeStore(ctx)
   ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.defaultExpenditureStoreClose')
   const expenditureEnvelopes = new Map<string, EnvelopeEntry>()
-  const tools = ctx.get('tools') as {
-    guard(handler: (execution: { name: string; agent?: { session: { id: unknown } } }) => string | undefined): () => void
-  } | undefined
-  if (tools !== undefined) {
-    const stopDelegationGuard = tools.guard((execution) => {
+  ctx.inject(['tools'], (scope) => {
+    const stopDelegationGuard = scope.tools.guard((execution) => {
       const sessionId = execution.agent?.session.id
       if (
         sessionId === undefined || !expenditureEnvelopes.has(String(sessionId))
@@ -104,8 +101,8 @@ export function registerDefaultExpenditureGovernance(
       ) return undefined
       return 'This Session is executing under a conversation estimated-hard expenditure envelope. Delegation is blocked because a child Session would receive a separate envelope.'
     })
-    ctx.effect(() => stopDelegationGuard, 'command-home-activity.defaultExpenditureDelegationGuard')
-  }
+    scope.effect(() => stopDelegationGuard, 'command-home-activity.defaultExpenditureDelegationGuard')
+  })
   ctx.on('llm/stream', (options, next) => governedExpenditureStream(
     ctx, options, next, expenditureEnvelopes, expenditureStore, undefined,
     config.defaultHardTokenEnvelope, config.requireHardTokenEnvelope === true, config.authoritativeDefault === true,
