@@ -76,6 +76,8 @@ interface TargetInput {
   readonly tokenBudget?: number
   readonly hardTokenEnvelope?: number
   readonly sessionId?: string
+  readonly freshSession?: boolean
+  readonly handoff?: string
 }
 
 /** Minimal structural view of the receipt the pursue result ends with. */
@@ -367,6 +369,8 @@ function target(workspace: FakeWorkspace, task: string, options: {
   verification?: string[]
   tokenBudget?: number
   hardTokenEnvelope?: number
+  freshSession?: boolean
+  handoff?: string
   sessionId?: string
 } = {}): TargetInput {
   return {
@@ -382,6 +386,8 @@ function target(workspace: FakeWorkspace, task: string, options: {
     ...(options.verification === undefined ? {} : { verification: options.verification }),
     ...(options.tokenBudget === undefined ? {} : { tokenBudget: options.tokenBudget }),
     ...(options.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: options.hardTokenEnvelope }),
+    ...(options.freshSession === undefined ? {} : { freshSession: options.freshSession }),
+    ...(options.handoff === undefined ? {} : { handoff: options.handoff }),
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
   }
 }
@@ -1797,4 +1803,29 @@ it('notifies the coordinator once at 80 percent of a hard envelope', async () =>
   } finally {
     interval.mockRestore()
   }
+})
+
+it('creates a fresh Session with a bounded knowledge handoff', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Fresh economic continuation', [
+    target(test.consumerWorkspace, 'Continue from established evidence', {
+      freshSession: true,
+      handoff: 'Established: src/daemon/scenario-baselines.ts records the note; tests cover newest-first.',
+      hardTokenEnvelope: 20_000,
+    }),
+  ]))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  expect(sent.selection).toBe('created')
+  expect(sent.sessionId).not.toBe(String(test.consumer.session.id))
+  expect(test.prompts[0]?.text).toContain('Knowledge handoff from the earlier Session')
+  expect(test.prompts[0]?.text).toContain('src/daemon/scenario-baselines.ts records the note')
+})
+
+it('refuses a handoff without a fresh Session request', async () => {
+  const test = await harness()
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Invalid handoff', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { handoff: 'No fresh Session requested.' }),
+  ]))).rejects.toThrow(/handoff requires freshSession/)
+  expect(test.prompts).toHaveLength(0)
 })
