@@ -714,7 +714,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
               await releaseExpenditure(target.sessionId)
             } catch (error: unknown) {
               supervisor.retract(target.sessionId)
-              interruption = `No prompt was sent to ${target.title}: the prior durable expenditure state could not be cleared (${error instanceof Error ? error.message : 'unknown failure'}).`
+              const deliveryOutcome = delivery.kind === 'admission-unavailable'
+                ? `Prompt not sent to ${target.title}: ${delivery.reason}.`
+                : `Prompt admission was not established for ${target.title}; the responsibility records the rejection.`
+              interruption = `${deliveryOutcome} Cleanup also failed: the prior durable expenditure state could not be cleared (${error instanceof Error ? error.message : 'unknown failure'}).`
               break
             }
             supervisor.retract(target.sessionId)
