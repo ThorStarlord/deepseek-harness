@@ -117,6 +117,8 @@ If the coordinating Session itself has a durable expenditure envelope, every tar
 
 When a target has no completed attributed result, collection still surfaces the latest target-reported status for that exact dispatch, including a `ready` report emitted before a turn error. It labels that report as a self-report, not a completed turn, completion record, or independent verification.
 
+Hard-envelope observations are event-driven at provider settlement and reservation denial: the coordinator receives one review notice at the 80% threshold, one admission-denied notice, and one missing-usage notice. The timer-based watchdog observation remains a supplementary fallback and does not duplicate an event-driven review notice.
+
 ## Understand the implementation
 
 <details>
