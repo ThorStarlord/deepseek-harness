@@ -165,6 +165,10 @@ interface ResponsibilityDraft {
   readonly hardTokenEnvelope?: number | undefined
   /** Optional exact root Session id the owner/coordinator selected for this target. */
   readonly requestedSessionId?: string | undefined
+  /** Whether to create a fresh root Session for this responsibility. */
+  readonly freshSession: boolean
+  /** Optional bounded handoff from an earlier Session when creating a fresh one. */
+  readonly handoff?: string | undefined
 }
 
 /** One resolved target Session with the responsibility authorized for it. */
@@ -355,7 +359,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
 
   const pursue = ctx.tools.register(defineTool({
     name: PURSUE,
-    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. A read-only target is refused unless its effective Session sandbox mode is read-only (or a newly created target would use the deployment read-only default); the route never silently represents an unconfined target as enforced read-only. It never invents a target or grants authority beyond the reviewed responsibilities. The approval review may include each target Session\'s bounded title, active goal, last-activity time and running/blank/busy state from the Session list; it reads no message content. Use it instead of investigating several registered project Workspaces directly in this conversation.',
+    description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists; a target may explicitly request a fresh Session with a bounded knowledge handoff when retained context burden makes continuation uneconomic. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. A read-only target is refused unless its effective Session sandbox mode is read-only (or a newly created target would use the deployment read-only default); the route never silently represents an unconfined target as enforced read-only. It never invents a target or grants authority beyond the reviewed responsibilities. The approval review may include each target Session\'s bounded title, active goal, last-activity time and running/blank/busy state from the Session list; it reads no message content. Use it instead of investigating several registered project Workspaces directly in this conversation.',
     parameters: {
       activityName: { type: 'string', required: true, description: 'Short exact Activity name derived from the objective; an existing Activity with exactly this name is reused, otherwise it is created with this objective.' },
       objective: { type: 'string', required: true, description: 'One-line objective, echoed in the approval review and recorded when the Activity is created.' },
@@ -370,6 +374,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           properties: {
             path: { type: 'string', required: true, description: 'Absolute project Workspace root. Its newest idle root Session is reused by default; when it has none, one is created on approval.' },
             sessionId: { type: 'string', description: 'Optional exact root Session id in this Workspace to target instead of the automatic newest-idle selection. It must be an unarchived root Session whose cwd is this path and must not be the coordinator.' },
+            freshSession: { type: 'boolean', description: 'Set true to create a new root Session for this responsibility instead of reusing an idle one. Use when retained context burden makes the current Session economically unable to continue; the new Session gets a separate hard envelope when supplied.' },
+            handoff: { type: 'string', description: 'Optional single-line knowledge handoff, at most 4,000 characters, included in the fresh Session prompt. Requires freshSession: true. Use it to preserve established evidence and decisions without reconstructing them.' },
             task: { type: 'string', required: true, description: `Single-line task for this target, at most ${REVIEW_LIMITS.task} characters.` },
             expectedOutcome: { type: 'string', required: true, description: `Single-line outcome that would complete the task, at most ${REVIEW_LIMITS.expectedOutcome} characters.` },
             inScope: { type: 'array', required: true, description: `At least one single-line in-scope statement, at most ${REVIEW_LIMITS.scopeItems}.` },
@@ -1035,6 +1041,9 @@ async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], c
     const draft = drafts[index]
     if (draft === undefined) throw new Error('Every resolved target requires one responsibility.')
     const { requestedSessionId, ...responsibility } = draft
+    if (responsibility.freshSession) {
+      return { ...target, ...responsibility, sessionId: null, selection: 'created' as const, alternatives: [] }
+    }
     if (requestedSessionId === undefined) return { ...target, ...responsibility }
     const sessionId = SessionId(requestedSessionId)
     if (sessionId === coordinatorId) throw new Error(`The target Session in "${target.title}" cannot be the coordinating Session.`)
@@ -1150,8 +1159,18 @@ function responsibilityDrafts(value: readonly unknown[], changeKind: ChangeKind)
       requestedSessionId: record.sessionId === undefined || record.sessionId === null
         ? undefined
         : singleLine(record.sessionId, `Target ${index + 1} sessionId`, 256),
+      freshSession: record.freshSession === true,
+      handoff: record.handoff === undefined || record.handoff === null
+        ? undefined
+        : singleLine(record.handoff, `Target ${index + 1} handoff`, 4_000),
     }
     const authorization = durableAuthorization(draft)
+    if (draft.freshSession && draft.requestedSessionId !== undefined) {
+      throw new Error(`Target ${index + 1} cannot request a fresh Session and an exact sessionId together.`)
+    }
+    if (draft.handoff !== undefined && !draft.freshSession) {
+      throw new Error(`Target ${index + 1} handoff requires freshSession: true.`)
+    }
     if (authorization.inScope.length > 32 || authorization.outOfScope.length > 32) {
       throw new Error(`Target ${index + 1} exceeds the durable authorization scope limit of 32 statements; narrow or split it before approval.`)
     }
@@ -1936,6 +1955,7 @@ function renderResponsibility(target: PlannedTarget, index: number, handoff?: Se
     `${index + 1}. ${target.title} — ${target.path} — ${session}`,
     ...(handoff === undefined ? [] : [`   Session state: ${handoffSummary(handoff)}`]),
     `   Change kind: ${target.changeKind}`,
+    ...(target.freshSession ? [`   Fresh Session requested${target.handoff === undefined ? '' : ` with handoff: ${target.handoff}`}`] : []),
     ...(target.alternatives.length === 0 ? [] : [`   Fallback idle Sessions if the selected one is busy: ${target.alternatives.join(', ')}`]),
     ...(target.allowedPaths.length === 0 ? [] : [`   ${pathLabel}: ${target.allowedPaths.join(' | ')}`]),
     ...(target.protectedPaths.length === 0 ? [] : [`   Protected paths: ${target.protectedPaths.join(' | ')}`]),
@@ -2022,6 +2042,7 @@ function renderTask(activity: Activity, target: Target, responsibilityId: Activi
     `Activity ID: ${String(activity.id)}`,
     `Responsibility ID: ${String(responsibilityId)}`,
     `Objective: ${target.task}`,
+    ...(target.handoff === undefined ? [] : [`Knowledge handoff from the earlier Session: ${target.handoff}`]),
     `Expected outcome: ${target.expectedOutcome}`,
     `In scope: ${target.inScope.join(' | ')}`,
     ...(target.outOfScope.length === 0 ? [] : [`Out of scope: ${target.outOfScope.join(' | ')}`]),
