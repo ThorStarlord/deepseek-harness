@@ -20,7 +20,8 @@ export const inject = ['cmdlineArgs', 'storageDomain', 'sessions']
 /** Optional ACP-only composition default for provider expenditure. */
 export const Config = z.object({
   defaultHardTokenEnvelope: z.number().int().min(1).max(2_000_000).optional(),
-}).default({})
+  requireHardTokenEnvelope: z.boolean().default(false),
+}).default({ requireHardTokenEnvelope: false })
 
 /** Service the ACP bridge row waits for before claiming stdio. */
 export const ACP_APP_STARTUP_SERVICE = 'acpAppStartup'
@@ -46,9 +47,13 @@ Example:
  * @param ctx - plugin context carrying command-line and exit launcher values.
  * @param config - ACP app settings.
  */
-export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
-  if (config.defaultHardTokenEnvelope !== undefined) {
-    registerDefaultExpenditureGovernance(ctx, config.defaultHardTokenEnvelope)
+export function apply(ctx: Context, config: z.infer<typeof Config> = { requireHardTokenEnvelope: false }): void {
+  if (config.defaultHardTokenEnvelope !== undefined || config.requireHardTokenEnvelope) {
+    registerDefaultExpenditureGovernance(ctx, {
+      ...(config.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: config.defaultHardTokenEnvelope }),
+      requireHardTokenEnvelope: config.requireHardTokenEnvelope,
+      authoritativeDefault: true,
+    })
   }
   const program = acpCommand()
   program.action(() => {

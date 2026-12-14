@@ -11,6 +11,9 @@
 - insert:
     - id: acp-app-startup
       name: '@deepseek-ai/dsh-acp-app'
+      config:
+        defaultHardTokenEnvelope: !!js "process.env.DSH_ACP_HARD_TOKEN_ENVELOPE ? Number(process.env.DSH_ACP_HARD_TOKEN_ENVELOPE) : undefined"
+        requireHardTokenEnvelope: !!js "process.env.DSH_ACP_REQUIRE_HARD_TOKEN_ENVELOPE === '1'"
 
     - id: acp
       name: '@deepseek-ai/dsh-acp'
