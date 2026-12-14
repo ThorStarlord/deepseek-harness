@@ -11,7 +11,7 @@
  * @module @deepseek-ai/dsh-storage-json/src/atomic
  */
 
-import { open, rename, rm } from 'node:fs/promises'
+import { link, open, rename, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
@@ -36,6 +36,35 @@ export async function writeAtomic(path: string, data: string): Promise<void> {
   } catch (error) {
     await rm(tmp, { force: true })
     throw error
+  }
+}
+
+/**
+ * Durably create `path` only when it does not exist.
+ * @param path - Absolute target file path.
+ * @param data - Full new file content.
+ * @returns whether this call created the target.
+ */
+export async function writeAtomicIfAbsent(path: string, data: string): Promise<boolean> {
+  const tmp = join(dirname(path), `.${randomUUID()}.tmp`)
+  try {
+    const handle = await open(tmp, 'wx', 0o600)
+    try {
+      await handle.writeFile(data, 'utf8')
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    try {
+      await link(tmp, path)
+      await fsyncDirectory(dirname(path))
+      return true
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
+      throw error
+    }
+  } finally {
+    await rm(tmp, { force: true })
   }
 }
 
