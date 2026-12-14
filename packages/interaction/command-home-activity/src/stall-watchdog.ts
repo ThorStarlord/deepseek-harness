@@ -13,7 +13,8 @@ export interface SupervisedTarget {
 }
 
 /** Fraction of an estimated-hard envelope that triggers one coordinator review notice. */
-const EXPENDITURE_REVIEW_RATIO = 0.8
+/** Fraction of a hard envelope that triggers the supplementary review notice. */
+export const EXPENDITURE_REVIEW_RATIO = 0.8
 
 /** Minimal target observation the watchdog needs. */
 export interface SupervisedTargetState {
@@ -105,6 +106,14 @@ export class StallWatchdog {
       expenditureNotified: false,
       checking: false,
     })
+  }
+
+  /** Mark the 80% review notice as already emitted by an event-driven observation.
+   * @param sessionId - Target Session whose notice was emitted.
+   */
+  noteExpenditureNotified(sessionId: string): void {
+    const entry = this.entries.get(sessionId)
+    if (entry !== undefined) entry.expenditureNotified = true
   }
 
   /** Stop supervising one target; a later turn end is not a settlement for it.

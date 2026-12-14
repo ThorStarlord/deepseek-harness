@@ -20,7 +20,7 @@ import { isAbsolute, join } from 'node:path'
 import { captureDirtyPathSet, captureRepositoryEvidence, compareRepositoryEvidence, type RepositoryEvidence } from './repository-evidence.ts'
 import { ExpenditureEnvelope, type EnvelopeUsage } from './expenditure-envelope.ts'
 import { ExpenditureEnvelopeStore } from './expenditure-store.ts'
-import { StallWatchdog } from './stall-watchdog.ts'
+import { EXPENDITURE_REVIEW_RATIO, StallWatchdog } from './stall-watchdog.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { ActivityId, type Activity } from '@deepseek-ai/dsh-home-activity'
@@ -113,7 +113,19 @@ interface PermissionPresetReader {
 interface EnvelopeEntry {
   readonly envelope: ExpenditureEnvelope
   responsibilityId: string
+  readonly coordinatorId?: string
+  readonly title?: string
+  readonly activityName?: string
+  reviewNotified?: boolean
+  denialNotified?: boolean
+  unknownNotified?: boolean
 }
+
+/** Event-driven expenditure observations emitted outside the watchdog timer. */
+export type ExpenditureObservation =
+  | { readonly kind: 'reservation-denied'; readonly estimated: number; readonly maxTokens: number }
+  | { readonly kind: 'review'; readonly consumed: number; readonly limit: number }
+  | { readonly kind: 'usage-unavailable'; readonly consumed: number; readonly limit: number }
 
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
 
@@ -256,8 +268,11 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     if (!WRITE_TOOL_NAMES.has(execution.name)) return
     return `This Session is executing a strictly read-only objective responsibility. Tool "${execution.name}" is blocked before dispatch; report findings without changing files.`
   })
+  const observeExpenditure: { current?: ((event: ExpenditureObservation, sessionId: string, entry: EnvelopeEntry) => void) } = {}
   const stopExpenditureGuard = ctx.on('llm/stream', (options, next) =>
-    governedExpenditureStream(ctx, options, next, expenditureEnvelopes, expenditureStore), { prepend: true })
+    governedExpenditureStream(ctx, options, next, expenditureEnvelopes, expenditureStore, (event, sessionId, entry) => {
+      observeExpenditure.current?.(event, sessionId, entry)
+    }), { prepend: true })
   const releaseExpenditure = async (sessionId: string): Promise<void> => {
     expenditureEnvelopes.delete(sessionId)
     await expenditureStore.delete(sessionId).catch(() => undefined)
@@ -359,6 +374,48 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       return true
     },
   })
+  observeExpenditure.current = (event, sessionId, entry) => {
+    const coordinatorId = entry.coordinatorId
+    if (coordinatorId === undefined) return
+    const coordinator = ctx.agents.get(SessionId(coordinatorId))
+    if (coordinator === undefined) return
+    const title = entry.title ?? 'target'
+    const activityName = entry.activityName ?? 'objective'
+    if (event.kind === 'review') {
+      if (entry.reviewNotified || event.limit <= 0 || event.consumed / event.limit < EXPENDITURE_REVIEW_RATIO) return
+      entry.reviewNotified = true
+      supervisor.noteExpenditureNotified(sessionId)
+      coordinator.inject(createUserMessage({
+        source: { kind: 'user' },
+        content: [{
+          type: 'text',
+          text: `Activity hard-envelope review: target "${title}" (${sessionId}) has consumed ${event.consumed.toLocaleString('en-US')} provider tokens against its estimated-hard envelope of ${event.limit.toLocaleString('en-US')} for "${activityName}". This is a soft review threshold, not a completion or failure claim. Assess marginal value now; later requests will be refused once the envelope is exhausted.`,
+        }],
+      }))
+      return
+    }
+    if (event.kind === 'reservation-denied') {
+      if (entry.denialNotified) return
+      entry.denialNotified = true
+      coordinator.inject(createUserMessage({
+        source: { kind: 'user' },
+        content: [{
+          type: 'text',
+          text: `Activity hard-envelope admission denied: target "${title}" (${sessionId}) could not reserve an estimated ${event.estimated.toLocaleString('en-US')} tokens with max output ${event.maxTokens.toLocaleString('en-US')} against an envelope of ${entry.envelope.limitTokens.toLocaleString('en-US')}; consumed ${entry.envelope.consumed.toLocaleString('en-US')}. No provider call was started. Assess marginal value and choose a bounded alternative or conclude.`,
+        }],
+      }))
+      return
+    }
+    if (entry.unknownNotified) return
+    entry.unknownNotified = true
+    coordinator.inject(createUserMessage({
+      source: { kind: 'user' },
+      content: [{
+        type: 'text',
+        text: `Activity hard-envelope usage unavailable: target "${title}" (${sessionId}) settled without reliable provider usage for "${activityName}". Later requests are refused until the authorization state is resolved. Do not infer completion.`,
+      }],
+    }))
+  }
   const stopTargetNotifications = ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
     supervisor.settle(String(session.id))
@@ -583,7 +640,13 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           activityName: activity.name,
         }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline ?? 0)
         if (target.hardTokenEnvelope !== undefined) {
-          expenditureEnvelopes.set(target.sessionId, { envelope: new ExpenditureEnvelope(target.hardTokenEnvelope), responsibilityId: '' })
+          expenditureEnvelopes.set(target.sessionId, {
+            envelope: new ExpenditureEnvelope(target.hardTokenEnvelope),
+            responsibilityId: '',
+            coordinatorId: String(agent.session.id),
+            title: target.title,
+            activityName: activity.name,
+          })
           const pendingEnvelope = expenditureEnvelopes.get(target.sessionId)
           if (pendingEnvelope !== undefined) {
             await persistEnvelope(expenditureStore, target.sessionId, pendingEnvelope).catch(() => undefined)
@@ -2332,6 +2395,7 @@ function normalize(value: string): string {
  * @param next - the next provider-stream handler in the waterfall.
  * @param envelopes - process-local envelopes keyed by Session identity.
  * @param store - durable authorization and settlement state.
+ * @param observe - optional event-driven observation sink for denial, review and missing usage.
  * @returns the governed provider stream.
  */
 export async function* governedExpenditureStream(
@@ -2340,6 +2404,7 @@ export async function* governedExpenditureStream(
   next: () => AsyncIterable<StreamChunk>,
   envelopes: Map<string, EnvelopeEntry>,
   store: ExpenditureEnvelopeStore,
+  observe?: (event: ExpenditureObservation, sessionId: string, entry: EnvelopeEntry) => void,
 ): AsyncIterable<StreamChunk> {
   const sessionId = options.sessionId === undefined ? undefined : String(options.sessionId)
   let entry = sessionId === undefined ? undefined : envelopes.get(sessionId)
@@ -2371,7 +2436,13 @@ export async function* governedExpenditureStream(
       ...(options.tools === undefined ? {} : { tools: options.tools }),
       ...(options.toolHistory === undefined ? {} : { toolHistory: options.toolHistory }),
     }).length / 4)
-  const reservation = entry.envelope.reserve(estimated, options.maxTokens ?? 0)
+  let reservation: ReturnType<ExpenditureEnvelope['reserve']>
+  try {
+    reservation = entry.envelope.reserve(estimated, options.maxTokens ?? 0)
+  } catch (error: unknown) {
+    observe?.({ kind: 'reservation-denied', estimated, maxTokens: options.maxTokens ?? 0 }, sessionId, entry)
+    throw error
+  }
   let stream: AsyncIterable<StreamChunk>
   try {
     stream = next()
@@ -2391,6 +2462,10 @@ export async function* governedExpenditureStream(
     if (started) {
       entry.envelope.settle(reservation, usage)
       await persistEnvelope(store, sessionId, entry).catch(() => undefined)
+      observe?.({ kind: 'review', consumed: entry.envelope.consumed, limit: entry.envelope.limitTokens }, sessionId, entry)
+      if (entry.envelope.usageUnknown) {
+        observe?.({ kind: 'usage-unavailable', consumed: entry.envelope.consumed, limit: entry.envelope.limitTokens }, sessionId, entry)
+      }
     } else {
       entry.envelope.release(reservation)
     }

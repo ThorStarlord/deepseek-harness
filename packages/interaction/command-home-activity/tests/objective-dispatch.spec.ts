@@ -1913,3 +1913,23 @@ it('recovers a target-reported status without treating it as a completed result'
   expect(collected).toContain('not a completed turn')
   expect(collected).toContain('Progress: 0 of 1 targets have an attributable report')
 })
+
+it('notifies the coordinator when an admission is denied by the hard envelope', async () => {
+  const test = await harness()
+  const inject = vi.spyOn(test.coordinator, 'inject')
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Admission denial notice', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 1 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  test.stateOf(SessionId(sent.sessionId)).running = true
+  const options = {
+    sessionId: sent.sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {})())) { /* consume */ }
+  })()).rejects.toThrow(/cannot admit|reservation|envelope/)
+  expect(inject.mock.calls.some(([message]) =>
+    message.content.some(block => block.type === 'text' && block.text.includes('admission denied')))).toBe(true)
+})
