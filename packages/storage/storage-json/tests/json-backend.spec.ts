@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Storage, { storageBackendServiceKey } from '@deepseek-ai/dsh-storage'
 import { runKvBackendContract } from '../../storage/tests/contract.ts'
 import { Config, JsonStorageBackend, apply } from '../src/index.ts'
+import { writeAtomicIfAbsent } from '../src/atomic.ts'
 
 const roots: string[] = []
 
@@ -581,4 +582,12 @@ describe('per-record layout', () => {
     expect(await unit6.loadAll()).toEqual({ tables: { t: {} }, global: null })
     await backend6.close()
   })
+})
+
+it('creates a migration record only when the target is absent', async () => {
+  const root = await freshRoot()
+  const path = join(root, 'record.json')
+  expect(await writeAtomicIfAbsent(path, 'first')).toBe(true)
+  expect(await writeAtomicIfAbsent(path, 'second')).toBe(false)
+  await expect(readFile(path, 'utf8')).resolves.toBe('first')
 })
