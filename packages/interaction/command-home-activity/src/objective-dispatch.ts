@@ -113,7 +113,7 @@ interface EnvelopeEntry {
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
 
 /** Delegation tools can create a child that writes outside the parent Session's guard. */
-const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork', 'workflow', 'coordinate_repositories', 'send_message'])
+const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork', 'workflow', 'coordinate_repositories', 'send_message', 'schedule_create', 'team_task_create'])
 
 /** Bounds for the bounded path-level comparison shown at collection and verification. */
 const MAX_BASELINE_EXAMPLES = 5
@@ -570,6 +570,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           delivery = await deliver(ctx, activity, agent, target, baseline, exec.signal)
         } catch (error: unknown) {
           readOnlyTargets.delete(target.sessionId)
+          await releaseExpenditure(target.sessionId)
           supervisor.retract(target.sessionId)
           throw error
         }
@@ -722,10 +723,14 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           if (report === undefined && reconciled?.kind === 'reported') {
             reportedCount += 1
             readOnlyTargets.delete(target.sessionId)
+            await releaseExpenditure(target.sessionId)
             lines.push(`Owner-reconciled continuation report: ${reconciled.summary}`)
             lines.push('Source: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
           } else if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
+            if (!after.running && (after.queue?.length ?? 0) === 0 && after.pendingInput.length === 0) {
+              await releaseExpenditure(target.sessionId)
+            }
             const lastEventTime = events.at(-1)?.time ?? 0
             const stalled = !reportWindowLimited && after.running && (after.queue?.length ?? 0) === 0
               && after.pendingInput.length === 0 && lastEventTime > 0
@@ -752,6 +757,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             const reportWarning = await recordReport(ctx, activity.id, target, report)
             reportedCount += 1
             readOnlyTargets.delete(target.sessionId)
+            await releaseExpenditure(target.sessionId)
             lines.push(formatReport(report))
             if (target.changeKind === 'implementation') {
               lines.push('Implementation is a target self-report, not independent verification. Inspect the exact working tree and the listed verification before declaring the objective accomplished.')

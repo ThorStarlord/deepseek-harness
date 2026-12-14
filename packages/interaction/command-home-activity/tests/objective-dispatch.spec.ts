@@ -1632,6 +1632,9 @@ it('blocks delegation from a target with a hard expenditure envelope', async () 
   const guard = test.guards[0]
   if (guard === undefined) throw new Error('The objective guard was not registered')
   expect(guard({ name: 'subagent', agent: test.consumer })).toContain('child Session would not inherit')
+  for (const name of ['subagent_fork', 'workflow', 'coordinate_repositories', 'send_message', 'schedule_create', 'team_task_create']) {
+    expect(guard({ name, agent: test.consumer })).toContain('child Session would not inherit')
+  }
 })
 it('blocks further provider calls when the hard envelope sees no usage', async () => {
   const test = await harness()
@@ -1717,4 +1720,24 @@ it('rejects a non-positive hard token envelope before approval', async () => {
     target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 0 }),
   ]))).rejects.toThrow(/hardTokenEnvelope/)
   expect(test.prompts).toHaveLength(0)
+})
+
+it('releases a durable envelope after an idle collection with no report', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Release durable envelope', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: '{}',
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  const stored = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8')) as {
+    tables: { envelopes: Record<string, unknown> }
+  }
+  expect(stored.tables.envelopes[sent.sessionId]).toBeUndefined()
 })
