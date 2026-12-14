@@ -54,7 +54,7 @@ export const name = 'command-home-activity'
 /** Optional composition defaults for governed provider admission. */
 export const Config = z.object({
   defaultHardTokenEnvelope: z.number().int().min(1).max(2_000_000).optional(),
-})
+}).default({})
 export const inject = [
   'commands',
   'tools',
