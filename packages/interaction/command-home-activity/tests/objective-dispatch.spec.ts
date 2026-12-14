@@ -2002,3 +2002,24 @@ it('counts durable outstanding target envelopes after a coordinator reload', asy
   ]))).rejects.toThrow(/outstanding and requested/)
   expect(test.prompts).toHaveLength(0)
 })
+
+it('notifies the coordinator when provider usage is unavailable', async () => {
+  const test = await harness()
+  const inject = vi.spyOn(test.coordinator, 'inject')
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Missing usage notice', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10_000 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  test.stateOf(SessionId(sent.sessionId)).running = true
+  const options = {
+    sessionId: sent.sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  const next = () => (async function* () {
+    yield { type: 'finish', reason: { kind: 'completed' } }
+  })() as AsyncIterable<never>
+  for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+  expect(inject.mock.calls.some(([message]) =>
+    message.content.some(block => block.type === 'text' && block.text.includes('usage unavailable')))).toBe(true)
+})
