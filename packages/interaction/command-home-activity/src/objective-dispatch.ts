@@ -104,6 +104,11 @@ interface TokenMeterReader {
   measure(session: unknown): { readonly totalTokens: number }
 }
 
+/** Narrow permission-preset service used only to constrain a newly created read-only Session. */
+interface PermissionPresetReader {
+  set(session: Agent['session'], name: string): void
+}
+
 /** One in-memory envelope plus the responsibility that authorized it. */
 interface EnvelopeEntry {
   readonly envelope: ExpenditureEnvelope
@@ -176,6 +181,7 @@ interface Target extends ResponsibilityDraft {
   readonly title: string
   readonly workspaceId: string
   readonly sessionId: string
+  readonly agentPreset?: string
   readonly rootSessionCount: number
   readonly selection: 'created' | 'blank' | 'newest' | 'explicit'
   readonly alternatives: readonly string[]
@@ -197,6 +203,7 @@ interface PlannedTarget extends ResponsibilityDraft {
   readonly title: string
   readonly workspaceId: string
   readonly sessionId: string | null
+  readonly agentPreset?: string
   readonly rootSessionCount: number
   readonly selection: 'created' | 'blank' | 'newest' | 'explicit'
   readonly alternatives: readonly string[]
@@ -989,6 +996,7 @@ async function assertReadOnlyAuthority(ctx: Context, targets: readonly PlannedTa
   for (const target of targets) {
     if (target.changeKind !== 'read-only') continue
     if (target.sessionId === null) {
+      if (target.freshSession && ctx.get('permissionPresets') !== undefined) continue
       if (policy?.resolve({}).mode !== 'read-only') {
         throw new Error(`Read-only responsibility in "${target.title}" cannot be dispatched: a new Session would use the deployment sandbox mode "${policy?.resolve({}).mode ?? 'unknown'}", not read-only.`)
       }
@@ -1116,13 +1124,21 @@ async function materializeTargets(
       targets.push({ ...target, sessionId: target.sessionId })
       continue
     }
-    const created = await ctx.sessionController.create({ workspaceId: WorkspaceId(target.workspaceId) })
+    const created = await ctx.sessionController.create({ workspaceId: WorkspaceId(target.workspaceId), agentPreset: target.agentPreset ?? 'standard' })
     if (created.sessionId === coordinatorId) {
       throw new Error(`The new root Session in "${target.title}" resolved to the coordinating Session.`)
     }
     const header = ctx.agents.get(created.sessionId)?.session.header ?? (await ctx.sessionPersistence.stat(created.sessionId))?.header
     if (header?.id !== created.sessionId || header.origin === 'subagent' || header.cwd !== target.path) {
       throw new Error(`The new root Session in "${target.title}" does not match its Workspace root.`)
+    }
+    if (target.changeKind === 'read-only') {
+      const presets = ctx.get('permissionPresets') as PermissionPresetReader | undefined
+      const createdSession = ctx.sessions.get(created.sessionId)
+      if (presets === undefined || createdSession === undefined) {
+        throw new Error(`The new root Session in "${target.title}" cannot be constrained to read-only authority.`)
+      }
+      presets.set(createdSession, 'read-only')
     }
     targets.push({ ...target, sessionId: String(created.sessionId) })
   }
