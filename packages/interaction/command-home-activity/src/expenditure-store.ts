@@ -42,14 +42,23 @@ const recordSchema = z.object({
   activityId: z.string().min(1).max(128).optional(),
 }).strict() satisfies z.ZodType<ExpenditureEnvelopeRecord>
 
-/** Additive durable table owned by the objective route. */
-export const expenditureEnvelopeDomain = defineDomain({
+const envelopeTables = {
+  envelopes: domainTable<string, ExpenditureEnvelopeRecord>(recordSchema),
+}
+
+/** Original whole-file domain retained as the legacy read source. */
+const legacyExpenditureEnvelopeDomain = defineDomain({
   name: 'command_home_activity_expenditure',
   version: 1,
+  tables: envelopeTables,
+})
+
+/** Additive durable table owned by the objective route. */
+export const expenditureEnvelopeDomain = defineDomain({
+  name: 'command_home_activity_expenditure_v2',
+  version: 1,
   layout: 'per-record',
-  tables: {
-    envelopes: domainTable<string, ExpenditureEnvelopeRecord>(recordSchema),
-  },
+  tables: envelopeTables,
 })
 
 /** Per-record keys must be path-safe; preserve ordinary safe ids and encode every other id. */
@@ -61,19 +70,33 @@ function envelopeStorageKey(sessionId: string): string {
 /** Read/write access to durable envelope state, opened lazily on first use. */
 export class ExpenditureEnvelopeStore {
   private table: KvTable<string, ExpenditureEnvelopeRecord> | undefined
+  private legacyTable: KvTable<string, ExpenditureEnvelopeRecord> | undefined
   private opening: Promise<KvTable<string, ExpenditureEnvelopeRecord>> | undefined
   private operationTail: Promise<void> = Promise.resolve()
   private domain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
+  private legacyDomain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
 
   constructor(private readonly ctx: Context) {}
 
-  /** Open the domain once and retain its table until disposal. */
+  /** Open the current per-record domain and the legacy whole-file domain once. */
   private async open(): Promise<KvTable<string, ExpenditureEnvelopeRecord>> {
-    this.opening ??= this.ctx.storageDomain.open(expenditureEnvelopeDomain).then((domain) => {
+    this.opening ??= (async () => {
+      let domain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
+      let legacyDomain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
+      try {
+        domain = await this.ctx.storageDomain.open(expenditureEnvelopeDomain)
+        legacyDomain = await this.ctx.storageDomain.open(legacyExpenditureEnvelopeDomain)
+      } catch (error: unknown) {
+        await domain?.close().catch(() => undefined)
+        await legacyDomain?.close().catch(() => undefined)
+        throw error
+      }
       this.domain = domain
       this.table = domain.table('envelopes')
+      this.legacyDomain = legacyDomain
+      this.legacyTable = legacyDomain.table('envelopes')
       return this.table
-    }).catch((error: unknown) => {
+    })().catch((error: unknown) => {
       this.opening = undefined
       throw error
     })
@@ -88,18 +111,22 @@ export class ExpenditureEnvelopeStore {
   async get(sessionId: string): Promise<ExpenditureEnvelopeRecord | undefined> {
     await this.operationTail
     const table = await this.open()
-    const key = envelopeStorageKey(sessionId)
-    const record = await table.get(key)
-    if (record !== undefined || key === sessionId || !/^[a-zA-Z0-9_-]+$/.test(sessionId)) return record
-    return table.get(sessionId)
+    const record = await table.get(envelopeStorageKey(sessionId))
+    if (record?.sessionId === sessionId) return record
+    const legacy = await this.legacyTable?.get(sessionId)
+    return legacy?.sessionId === sessionId ? legacy : undefined
   }
 
-  /** List every durable envelope after pending writes settle.
-   * @returns stored envelope records.
-   */
+  /** List every durable envelope after pending writes settle; current records win. */
   async list(): Promise<readonly ExpenditureEnvelopeRecord[]> {
     await this.operationTail
-    return [...(await this.open()).entries()].map(([, record]) => record)
+    const table = await this.open()
+    const records = new Map<string, ExpenditureEnvelopeRecord>()
+    for (const [, record] of await table.entries()) records.set(record.sessionId, record)
+    for (const [, record] of await this.legacyTable?.entries() ?? []) {
+      if (!records.has(record.sessionId)) records.set(record.sessionId, record)
+    }
+    return [...records.values()]
   }
 
   /**
@@ -107,12 +134,7 @@ export class ExpenditureEnvelopeStore {
    * @param record - complete current envelope state.
    */
   async put(record: ExpenditureEnvelopeRecord): Promise<void> {
-    await this.enqueue(async () => {
-      const table = await this.open()
-      const key = envelopeStorageKey(record.sessionId)
-      await table.put(key, record)
-      if (key !== record.sessionId && /^[a-zA-Z0-9_-]+$/.test(record.sessionId)) await table.delete(record.sessionId)
-    })
+    await this.enqueue(async () => { await (await this.open()).put(envelopeStorageKey(record.sessionId), record) })
   }
 
   /**
@@ -121,10 +143,8 @@ export class ExpenditureEnvelopeStore {
    */
   async delete(sessionId: string): Promise<void> {
     await this.enqueue(async () => {
-      const table = await this.open()
-      const key = envelopeStorageKey(sessionId)
-      await table.delete(key)
-      if (key !== sessionId && /^[a-zA-Z0-9_-]+$/.test(sessionId)) await table.delete(sessionId)
+      await (await this.open()).delete(envelopeStorageKey(sessionId))
+      await this.legacyTable?.delete(sessionId)
     })
   }
 
@@ -138,8 +158,11 @@ export class ExpenditureEnvelopeStore {
   /** Close the storage domain, if it was opened. */
   async close(): Promise<void> {
     await this.domain?.close()
+    await this.legacyDomain?.close()
     this.domain = undefined
+    this.legacyDomain = undefined
     this.table = undefined
+    this.legacyTable = undefined
     this.opening = undefined
   }
 }

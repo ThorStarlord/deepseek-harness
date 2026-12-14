@@ -19,6 +19,7 @@ import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, governedExpenditureStream, registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
+import { ExpenditureEnvelopeStore } from '../src/expenditure-store.ts'
 
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 const PURSUE = 'pursue_activity_objective'
@@ -1688,7 +1689,7 @@ it('persists a dispatch envelope and recovers it in a fresh map', async () => {
   const sent = receiptOf(result).targets[0]
   if (sent === undefined) throw new Error('No target was admitted')
   const stored = JSON.parse(await readFile(join(
-    test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${sent.sessionId}.json`,
+    test.root, 'storage', 'command_home_activity_expenditure_v2', 'envelopes', `${sent.sessionId}.json`,
   ), 'utf8')) as { record: { sessionId: string; limitTokens: number; consumedTokens: number } }
   const record = stored.record
   expect(record).toMatchObject({ sessionId: sent.sessionId, limitTokens: 10, consumedTokens: 0 })
@@ -1752,7 +1753,7 @@ it('releases a durable envelope after an idle collection with no report', async 
     turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
   }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
   await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
-  const storedPath = join(test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${sent.sessionId}.json`)
+  const storedPath = join(test.root, 'storage', 'command_home_activity_expenditure_v2', 'envelopes', `${sent.sessionId}.json`)
   await expect(readFile(storedPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
@@ -2099,7 +2100,7 @@ it('applies the configured composition default envelope to an unenveloped Sessio
     for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {})())) { /* consume */ }
   })()).rejects.toThrow(/cannot admit|reservation|envelope/)
   const stored = await readFile(join(
-    test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${child.id}.json`,
+    test.root, 'storage', 'command_home_activity_expenditure_v2', 'envelopes', `${child.id}.json`,
   ), 'utf8')
   expect(stored).toContain('"limitTokens": 100')
 })
@@ -2120,7 +2121,7 @@ it('keeps an explicit envelope ahead of the composition default', async () => {
     yield { type: 'finish', reason: { kind: 'completed' } }
   })())) { /* consume */ }
   const stored = await readFile(join(
-    test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${child.id}.json`,
+    test.root, 'storage', 'command_home_activity_expenditure_v2', 'envelopes', `${child.id}.json`,
   ), 'utf8')
   expect(stored).toContain('"limitTokens": 10000')
 })
@@ -2134,7 +2135,34 @@ it('stores an unsafe Session identity under a path-safe envelope key', async () 
   await service.authorize({ sessionId: 'unsafe.session', limitTokens: 1 })
   const key = `z${Buffer.from('unsafe.session', 'utf8').toString('base64url')}`
   const stored = await readFile(join(
-    test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${key}.json`,
+    test.root, 'storage', 'command_home_activity_expenditure_v2', 'envelopes', `${key}.json`,
   ), 'utf8')
   expect(stored).toContain('"sessionId": "unsafe.session"')
+})
+
+it('reads legacy unsafe and encoded-looking Session keys without collision', async () => {
+  const test = await harness()
+  const path = join(test.root, 'storage', 'command_home_activity_expenditure.json')
+  await mkdir(join(test.root, 'storage'), { recursive: true })
+  const record = (sessionId: string, consumedTokens: number) => ({
+    sessionId,
+    responsibilityId: 'legacy',
+    limitTokens: 100,
+    consumedTokens,
+    unknownUsage: false,
+    exhausted: false,
+    updatedAt: new Date().toISOString(),
+  })
+  await writeFile(path, JSON.stringify({
+    unit: { name: 'command_home_activity_expenditure', version: 1 },
+    global: null,
+    tables: { envelopes: { 'a.b': record('a.b', 1), 'zYS5i': record('zYS5i', 2) } },
+  }))
+  const store = new ExpenditureEnvelopeStore(test.ctx)
+  try {
+    await expect(store.get('a.b')).resolves.toMatchObject({ sessionId: 'a.b', consumedTokens: 1 })
+    await expect(store.get('zYS5i')).resolves.toMatchObject({ sessionId: 'zYS5i', consumedTokens: 2 })
+  } finally {
+    await store.close()
+  }
 })

@@ -32,7 +32,7 @@ import { dirname, join } from 'node:path'
 import type { Dirent } from 'node:fs'
 import { StorageError } from '@deepseek-ai/dsh-storage'
 import type { KvUnit, KvUnitDescriptor } from '@deepseek-ai/dsh-storage'
-import { fsyncDirectory, writeAtomic, writeAtomicIfAbsent } from './atomic.ts'
+import { fsyncDirectory, writeAtomic } from './atomic.ts'
 import { parseRecord, serializeRecord } from './format.ts'
 import type { UnitState } from './format.ts'
 
@@ -150,12 +150,10 @@ async function bootstrapLegacyUnit(descriptor: KvUnitDescriptor, dir: string, st
     const target = state.tables.get(table)
     if (target === undefined) continue
     for (const [key, value] of Object.entries(records)) {
-      if (!SAFE_KEY_RE.test(key)) continue
       const path = join(dir, table, `${key}.json`)
       await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-      const created = await writeAtomicIfAbsent(path, serializeRecord(descriptor.version, value))
-      const current = created ? value : await readRecord(path, acceptedStamps(descriptor))
-      if (current !== undefined) target.set(key, current)
+      await writeAtomic(path, serializeRecord(descriptor.version, value))
+      target.set(key, value)
     }
   }
 }
