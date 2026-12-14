@@ -2680,6 +2680,12 @@ todo_write 是会话所有的状态；UI 将最新的 todo/write 事件渲染为
     "task": {
       "type": "string",
       "description": "One analysis task to perform independently in each repository."
+    },
+    "hardTokenEnvelope": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2000000,
+      "description": "Optional positive estimated-hard provider-token envelope applied to each child Session; refuses to start if the Session expenditure service is unavailable."
     }
   },
   "required": [
