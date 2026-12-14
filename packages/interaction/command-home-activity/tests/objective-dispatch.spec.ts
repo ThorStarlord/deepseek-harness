@@ -1885,7 +1885,7 @@ it('caps combined delegated target envelopes by the coordinator envelope', async
   expect(test.prompts).toHaveLength(0)
 })
 
-it('recovers a target-reported status without treating it as a completed result', async () => {
+it('attributes a target-reported ready status without treating it as completed', async () => {
   const test = await harness()
   const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Status recovery', [
     target(test.consumerWorkspace, 'Read the consumer loader'),
@@ -1909,9 +1909,9 @@ it('recovers a target-reported status without treating it as a completed result'
     summary: 'Found the loader contract; no completion claim.',
   })
   const collected = await invoke(test, 'collect_activity_objective_results', { sessionIds: [sent.sessionId] })
-  expect(collected).toContain('Target-reported ready status')
-  expect(collected).toContain('not a completed turn')
-  expect(collected).toContain('Progress: 0 of 1 targets have an attributable report')
+  expect(collected).toContain('Target-reported ready result')
+  expect(collected).toContain('not independent verification')
+  expect(collected).toContain('Progress: 1 of 1 targets have an attributable report')
 })
 
 it('notifies the coordinator when an admission is denied by the hard envelope', async () => {

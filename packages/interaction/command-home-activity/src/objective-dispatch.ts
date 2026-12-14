@@ -823,24 +823,33 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             lines.push('Source: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
           } else if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
-            if (!after.running && (after.queue?.length ?? 0) === 0 && after.pendingInput.length === 0) {
+            const settledIdle = !after.running && (after.queue?.length ?? 0) === 0 && after.pendingInput.length === 0
+            if (settledIdle) {
               await releaseExpenditure(target.sessionId)
             }
             const latestStatus = ctx.homeActivityResponsibilities
               .listTargetStatusReports(ActivityId(receipt.activityId), target.responsibilityId as ActivityResponsibilityId)
               .findLast(item => String(item.promptRequestId) === target.requestId)
-            const lastEventTime = events.at(-1)?.time ?? 0
-            const stalled = !reportWindowLimited && after.running && (after.queue?.length ?? 0) === 0
-              && after.pendingInput.length === 0 && lastEventTime > 0
-              && Date.now() - lastEventTime > STALL_AFTER_MS
-            lines.push(stalled
-              ? `Target appears stalled: no session event for more than ${Math.round(STALL_AFTER_MS / 60_000)} minutes while running. Do not infer completion. Prepare a bounded replacement responsibility with a new approval, or ask the owner to cancel the target.`
-              : after.running || (after.queue?.length ?? 0) > 0 || after.pendingInput.length > 0
-                ? 'Target is still running; no completed result yet. A progress notice will arrive when it settles; otherwise call collect again. Do not inspect or replace its work without evidence.'
-                : `No attributable completed result (${value?.reason ?? 'status-only'}); inspect the exact target before deciding whether more work is needed.`)
-            if (latestStatus !== undefined) {
-              lines.push(`Target-reported ${latestStatus.status} status (source event ${latestStatus.sourceEventSeq}; self-report): ${boundedReport(latestStatus.summary, MAX_RESULT_CHARS)}`)
-              lines.push('This recovered status is not a completed turn, not a completion record, and not independent verification.')
+            const readyStatus = settledIdle && latestStatus?.status === 'ready' ? latestStatus : undefined
+            if (readyStatus !== undefined) {
+              reportedCount += 1
+              readOnlyTargets.delete(target.sessionId)
+              lines.push(`Target-reported ready result (source event ${readyStatus.sourceEventSeq}; self-report): ${boundedReport(readyStatus.summary, MAX_RESULT_CHARS)}`)
+              lines.push('This attributed result is a target self-report emitted before the turn ended without completion. It is not independent verification and not a completion record.')
+            } else {
+              const lastEventTime = events.at(-1)?.time ?? 0
+              const stalled = !reportWindowLimited && after.running && (after.queue?.length ?? 0) === 0
+                && after.pendingInput.length === 0 && lastEventTime > 0
+                && Date.now() - lastEventTime > STALL_AFTER_MS
+              lines.push(stalled
+                ? `Target appears stalled: no session event for more than ${Math.round(STALL_AFTER_MS / 60_000)} minutes while running. Do not infer completion. Prepare a bounded replacement responsibility with a new approval, or ask the owner to cancel the target.`
+                : after.running || (after.queue?.length ?? 0) > 0 || after.pendingInput.length > 0
+                  ? 'Target is still running; no completed result yet. A progress notice will arrive when it settles; otherwise call collect again. Do not inspect or replace its work without evidence.'
+                  : `No attributable completed result (${value?.reason ?? 'status-only'}); inspect the exact target before deciding whether more work is needed.`)
+              if (latestStatus !== undefined) {
+                lines.push(`Target-reported ${latestStatus.status} status (source event ${latestStatus.sourceEventSeq}; self-report): ${boundedReport(latestStatus.summary, MAX_RESULT_CHARS)}`)
+                lines.push('This recovered status is not a completed turn, not a completion record, and not independent verification.')
+              }
             }
             const turnsStarted = events.filter(event => event.type === 'turn/start').length
             const turnsEnded = events.filter(event => event.type === 'turn/end').length

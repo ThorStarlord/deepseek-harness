@@ -115,7 +115,7 @@ A target may set `freshSession: true` with an optional bounded `handoff`. The ro
 
 If the coordinating Session itself has a durable expenditure envelope, every target must state an explicit `hardTokenEnvelope`, and the combined target envelopes must not exceed the coordinator's limit. An exhausted or usage-unknown coordinator refuses new paid dispatch. This prevents a governed coordinator from delegating an unbounded responsibility by omitting the field.
 
-When a target has no completed attributed result, collection still surfaces the latest target-reported status for that exact dispatch, including a `ready` report emitted before a turn error. It labels that report as a self-report, not a completed turn, completion record, or independent verification.
+When a target is idle after a turn error, collection attributes a `ready` target-reported status for that exact dispatch as a self-report result, explicitly noting that the turn did not complete; it is not independent verification or a completion record. Other non-ready status reports remain visible as status-only evidence.
 
 Hard-envelope observations are event-driven at provider settlement and reservation denial: the coordinator receives one review notice at the 80% threshold, one admission-denied notice, and one missing-usage notice. The timer-based watchdog observation remains a supplementary fallback and does not duplicate an event-driven review notice.
 
