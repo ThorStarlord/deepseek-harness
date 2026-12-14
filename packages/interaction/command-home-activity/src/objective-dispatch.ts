@@ -118,6 +118,8 @@ export interface EnvelopeEntry {
   readonly title?: string
   readonly activityName?: string
   readonly activityId?: string
+  /** Session-carried authorization outranks a composition default. */
+  sessionCarried?: boolean
   reviewNotified?: boolean
   denialNotified?: boolean
   unknownNotified?: boolean
@@ -2555,7 +2557,7 @@ export async function* governedExpenditureStream(
   }
   if (
     sessionId !== undefined && entry !== undefined && defaultLimit !== undefined
-    && authoritativeDefault && entry.envelope.limitTokens !== defaultLimit
+    && authoritativeDefault && entry.sessionCarried !== true && entry.envelope.limitTokens !== defaultLimit
   ) {
     const previous = entry.envelope
     entry = {

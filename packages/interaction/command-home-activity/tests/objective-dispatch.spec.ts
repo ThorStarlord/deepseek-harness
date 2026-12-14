@@ -20,6 +20,7 @@ import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, governedExpenditureStream, registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
 import { registerDefaultExpenditureGovernance } from '../src/index.ts'
+import { ExpenditureEnvelope } from '../src/expenditure-envelope.ts'
 import { ExpenditureEnvelopeStore } from '../src/expenditure-store.ts'
 
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
@@ -2225,4 +2226,21 @@ it('provides session-carried authorization for ACP sessions', async () => {
   expect(await service.authorize(sessionId, 100)).toEqual({ limitTokens: 100, consumedTokens: 0, unknownUsage: false, exhausted: false })
   expect(await service.status(sessionId)).toEqual({ limitTokens: 100, consumedTokens: 0, unknownUsage: false, exhausted: false })
   expect(await service.authorize(sessionId, 200)).toEqual({ limitTokens: 200, consumedTokens: 0, unknownUsage: false, exhausted: false })
+})
+
+it('keeps a session-carried envelope ahead of a composition default', async () => {
+  const test = await harness()
+  const sessionId = randomUUID()
+  const envelope = new ExpenditureEnvelope(500)
+  const entries = new Map([[sessionId, { envelope, responsibilityId: '', sessionCarried: true }]])
+  const store = { get: async () => undefined, put: async () => undefined, delete: async () => undefined }
+  const options = {
+    sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  for await (const _chunk of governedExpenditureStream(
+    test.ctx, options as never, () => (async function* () {})(),
+    entries, store as never, undefined, 1000, false, true,
+  )) { /* consume */ }
+  expect(entries.get(sessionId)?.envelope.limitTokens).toBe(500)
 })
