@@ -86,6 +86,8 @@ interface ReceiptTarget {
   readonly path: string
   readonly workspaceId: string
   readonly sessionId: string
+  readonly hardTokenEnvelope?: number
+  readonly selection?: string
   readonly responsibilityId: string
   readonly requestId: string
   readonly afterSeq: number
