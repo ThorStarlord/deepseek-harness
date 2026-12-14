@@ -142,6 +142,12 @@ async function harness(options: {
   const agents = new Map<string, Agent>()
   ctx.provide('agents', { get: (id: SessionId) => agents.get(id) } as never)
   ctx.provide('sandboxPolicy', { resolve: () => ({ mode: sandboxMode.value }) } as never)
+  ctx.provide('permissionPresets', {
+    set: (session: { append: (type: string, data: unknown) => void }, name: string) => {
+      session.append('permission/preset', { preset: name })
+      session.append('sandbox/mode', { mode: name === 'read-only' ? 'read-only' : sandboxMode.value })
+    },
+  } as never)
 
   const states = new Map<string, FakeState>()
   const stateOf = (sessionId: SessionId): FakeState => {
@@ -1814,6 +1820,7 @@ it('creates a fresh Session with a bounded knowledge handoff', async () => {
       hardTokenEnvelope: 20_000,
     }),
   ]))
+  console.log('FRESH_RESULT', result)
   const sent = receiptOf(result).targets[0]
   if (sent === undefined) throw new Error('No target was admitted')
   expect(sent.selection).toBe('created')
