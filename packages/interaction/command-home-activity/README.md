@@ -115,6 +115,8 @@ A target may set `freshSession: true` with an optional bounded `handoff`. The ro
 
 If the coordinating Session itself has a durable expenditure envelope, every target must state an explicit `hardTokenEnvelope`, and the combined target envelopes must not exceed the coordinator's limit. An exhausted or usage-unknown coordinator refuses new paid dispatch. This prevents a governed coordinator from delegating an unbounded responsibility by omitting the field.
 
+When a target has no completed attributed result, collection still surfaces the latest target-reported status for that exact dispatch, including a `ready` report emitted before a turn error. It labels that report as a self-report, not a completed turn, completion record, or independent verification.
+
 ## Understand the implementation
 
 <details>

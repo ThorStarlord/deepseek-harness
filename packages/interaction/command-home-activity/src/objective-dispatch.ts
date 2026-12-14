@@ -760,6 +760,9 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             if (!after.running && (after.queue?.length ?? 0) === 0 && after.pendingInput.length === 0) {
               await releaseExpenditure(target.sessionId)
             }
+            const latestStatus = ctx.homeActivityResponsibilities
+              .listTargetStatusReports(ActivityId(receipt.activityId), target.responsibilityId as ActivityResponsibilityId)
+              .findLast(item => String(item.promptRequestId) === target.requestId)
             const lastEventTime = events.at(-1)?.time ?? 0
             const stalled = !reportWindowLimited && after.running && (after.queue?.length ?? 0) === 0
               && after.pendingInput.length === 0 && lastEventTime > 0
@@ -769,6 +772,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
               : after.running || (after.queue?.length ?? 0) > 0 || after.pendingInput.length > 0
                 ? 'Target is still running; no completed result yet. A progress notice will arrive when it settles; otherwise call collect again. Do not inspect or replace its work without evidence.'
                 : `No attributable completed result (${value?.reason ?? 'status-only'}); inspect the exact target before deciding whether more work is needed.`)
+            if (latestStatus !== undefined) {
+              lines.push(`Target-reported ${latestStatus.status} status (source event ${latestStatus.sourceEventSeq}; self-report): ${boundedReport(latestStatus.summary, MAX_RESULT_CHARS)}`)
+              lines.push('This recovered status is not a completed turn, not a completion record, and not independent verification.')
+            }
             const turnsStarted = events.filter(event => event.type === 'turn/start').length
             const turnsEnded = events.filter(event => event.type === 'turn/end').length
             const lastEnd = events.findLast(event => event.type === 'turn/end')

@@ -11,7 +11,7 @@ import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { ToolCallId, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolExecutionToken, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import HomeActivityService from '@deepseek-ai/dsh-home-activity'
+import HomeActivityService, { ActivityId } from '@deepseek-ai/dsh-home-activity'
 import HomeActivityAssociationService from '@deepseek-ai/dsh-home-activity/associations'
 import HomeActivityResponsibilityService, { activityResponsibilityRequestId } from '@deepseek-ai/dsh-home-activity/responsibilities'
 import Storage from '@deepseek-ai/dsh-storage'
@@ -1883,4 +1883,33 @@ it('caps combined delegated target envelopes by the coordinator envelope', async
     target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 150_000 }),
   ]))).rejects.toThrow(/exceeds the coordinating Session's authorized envelope/)
   expect(test.prompts).toHaveLength(0)
+})
+
+it('recovers a target-reported status without treating it as a completed result', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Status recovery', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ])))
+  const receipt = receiptOf(result)
+  const sent = receipt.targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`status-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(pursueArgs(test, 'Status recovery', [target(test.consumerWorkspace, 'Read the consumer loader')])),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1,
+    message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  await test.ctx.homeActivityResponsibilities.recordTargetStatusReport({
+    activityId: ActivityId(receipt.activityId),
+    responsibilityId: sent.responsibilityId as never,
+    callerSessionId: SessionId(sent.sessionId),
+    sourceEventSeq: 5,
+    status: 'ready',
+    summary: 'Found the loader contract; no completion claim.',
+  })
+  const collected = await invoke(test, 'collect_activity_objective_results', { sessionIds: [sent.sessionId] })
+  expect(collected).toContain('Target-reported ready status')
+  expect(collected).toContain('not a completed turn')
+  expect(collected).toContain('Progress: 0 of 1 targets have an attributable report')
 })
