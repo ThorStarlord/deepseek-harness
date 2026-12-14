@@ -97,6 +97,26 @@ describe('automation-only ACP bridge', () => {
     expect(harness.adapter.requests[0]?.messages.at(-1)?.content).toEqual([{ type: 'text', text: 'say hello' }])
   })
 
+  it('carries per-session metadata through creation and resume', async () => {
+    harness = await makeBridgeHarness({ script: [textResponse('stored')] })
+    await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    const created = await harness.client.newSession({
+      cwd: process.cwd(),
+      mcpServers: [],
+      _meta: { 'deepseek-harness/expenditure': { version: 1, limitTokens: 100 } },
+    })
+    await harness.client.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text: 'persist this session' }] })
+    await harness.client.closeSession({ sessionId: created.sessionId })
+    const resumed = await harness.client.resumeSession({
+      sessionId: created.sessionId,
+      cwd: process.cwd(),
+      mcpServers: [],
+      _meta: { 'deepseek-harness/expenditure': { version: 1, limitTokens: 200 } },
+    })
+    expect(resumed).toBeDefined()
+    expect(harness.ctx.agents.get(SessionId(created.sessionId))).toBeDefined()
+  })
+
   it('closes one active session without affecting its neighbor', async () => {
     harness = await makeBridgeHarness()
     await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
