@@ -1764,3 +1764,37 @@ it('reports a full report window as possibly incomplete', async () => {
   expect(collected).toContain('may be incomplete')
   expect(collected).toContain('not proof that no report exists')
 })
+
+it('notifies the coordinator once at 80 percent of a hard envelope', async () => {
+  const handlers: Array<() => void> = []
+  const real = globalThis.setInterval
+  const interval = vi.spyOn(globalThis, 'setInterval').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: never[]) => {
+    if (timeout === 30_000) handlers.push(handler as () => void)
+    return real(handler, timeout === 30_000 ? 1_000_000 : timeout, ...args)
+  }) as typeof setInterval)
+  try {
+    const test = await harness()
+    const inject = vi.spyOn(test.coordinator, 'inject')
+    const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Envelope review notice', [
+      target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10_000 }),
+    ])))
+    const sent = receiptOf(result).targets[0]
+    if (sent === undefined) throw new Error('No target was admitted')
+    test.stateOf(SessionId(sent.sessionId)).running = true
+    const options = {
+      sessionId: sent.sessionId, provider: 'test', model: 'test',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+    }
+    const next = () => (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 8_500, outputTokens: 0 } }
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+    for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+    for (const handler of handlers) handler()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(inject.mock.calls.some(([message]) =>
+      message.content.some(block => block.type === 'text' && block.text.includes('hard-envelope review')))).toBe(true)
+  } finally {
+    interval.mockRestore()
+  }
+})
