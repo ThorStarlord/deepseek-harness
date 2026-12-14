@@ -36,6 +36,8 @@ Each child receives one repository's root instructions, current branch and commi
 
 The result identifies each Workspace and Git directory, child Session, run, stop reason, and findings. It reports the observation interval and whether a final Git and filesystem check detected a source-state change. Treat findings as potentially stale when the source changed or could not be rechecked.
 
+Each call may set `hardTokenEnvelope`, a positive integer no greater than 2,000,000, to apply the same estimated-hard provider-token envelope to both child Sessions. This requires the optional Session expenditure service supplied by `command-home-activity`; the tool refuses to start a child when the field is present and that service is unavailable. Authorization is durable before the child starts, and each child envelope is released after the child settles.
+
 ### Minimal configuration
 
 Add the plugin to a DSH composition that provides `workspaceRegistry`, `fs`, `subprocess`, `sandbox`, `subagents`, `agentPresets`, and a user-answerable approval service:
