@@ -121,6 +121,7 @@ interface EnvelopeEntry {
   denialNotified?: boolean
   unknownNotified?: boolean
   statusReported?: boolean
+  persistenceFailed?: boolean
 }
 
 /** Event-driven expenditure observations emitted outside the watchdog timer. */
@@ -277,7 +278,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     }), { prepend: true })
   const releaseExpenditure = async (sessionId: string): Promise<void> => {
     expenditureEnvelopes.delete(sessionId)
-    await expenditureStore.delete(sessionId).catch(() => undefined)
+    await expenditureStore.delete(sessionId)
   }
   const tokenTotals = new Map<string, CachedTokenUsage>()
   const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
@@ -482,8 +483,17 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           }
           delegated += target.hardTokenEnvelope
         }
-        if (delegated > coordinatorEnvelope.limitTokens) {
-          throw new Error(`The combined target hardTokenEnvelope (${delegated.toLocaleString('en-US')}) exceeds the coordinating Session's authorized envelope (${coordinatorEnvelope.limitTokens.toLocaleString('en-US')}). Narrow the responsibility or reduce the delegated envelopes.`)
+        const currentSessions = new Set(targets.flatMap(target => target.sessionId === null ? [] : [target.sessionId]))
+        let outstanding = 0
+        for (const [sessionId, entry] of expenditureEnvelopes) {
+          if (entry.coordinatorId === String(agent.session.id) && !currentSessions.has(sessionId)) {
+            outstanding += entry.envelope.limitTokens
+          }
+        }
+        const remaining = Math.max(0, coordinatorEnvelope.limitTokens - coordinatorEnvelope.consumedTokens)
+        const projected = outstanding + delegated
+        if (projected > remaining) {
+          throw new Error(`The combined outstanding and requested target hardTokenEnvelope (${projected.toLocaleString('en-US')}) exceeds the coordinating Session's remaining authorized envelope (${remaining.toLocaleString('en-US')} of ${coordinatorEnvelope.limitTokens.toLocaleString('en-US')}). Narrow the responsibility or reduce the delegated envelopes.`)
         }
       }
       const delta = configurationDelta(
@@ -652,11 +662,22 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           })
           const pendingEnvelope = expenditureEnvelopes.get(target.sessionId)
           if (pendingEnvelope !== undefined) {
-            await persistEnvelope(expenditureStore, target.sessionId, pendingEnvelope).catch(() => undefined)
+            try {
+              await persistEnvelope(expenditureStore, target.sessionId, pendingEnvelope)
+            } catch (error: unknown) {
+              expenditureEnvelopes.delete(target.sessionId)
+              supervisor.retract(target.sessionId)
+              throw new Error(`No prompt was sent to ${target.title}: the durable expenditure authorization could not be recorded (${error instanceof Error ? error.message : 'unknown failure'}).`)
+            }
           }
         } else {
           expenditureEnvelopes.delete(target.sessionId)
-          await expenditureStore.delete(target.sessionId).catch(() => undefined)
+          try {
+            await expenditureStore.delete(target.sessionId)
+          } catch (error: unknown) {
+            supervisor.retract(target.sessionId)
+            throw new Error(`No prompt was sent to ${target.title}: the prior durable expenditure state could not be cleared (${error instanceof Error ? error.message : 'unknown failure'}).`)
+          }
         }
         if (target.changeKind === 'read-only') readOnlyTargets.add(target.sessionId)
         else readOnlyTargets.delete(target.sessionId)
@@ -682,7 +703,11 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           const envelopeEntry = expenditureEnvelopes.get(target.sessionId)
           if (envelopeEntry !== undefined) {
             envelopeEntry.responsibilityId = delivery.responsibilityId
-            await persistEnvelope(expenditureStore, target.sessionId, envelopeEntry).catch(() => undefined)
+            try {
+              await persistEnvelope(expenditureStore, target.sessionId, envelopeEntry)
+            } catch (_error: unknown) {
+              envelopeEntry.persistenceFailed = true
+            }
           }
         }
         if (delivery.kind === 'admission-unavailable') {
@@ -832,10 +857,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
               .findLast(item => String(item.promptRequestId) === target.requestId)
             const readyStatus = settledIdle && latestStatus?.status === 'ready' ? latestStatus : undefined
             if (readyStatus !== undefined) {
-              reportedCount += 1
-              readOnlyTargets.delete(target.sessionId)
               lines.push(`Target-reported ready result (source event ${readyStatus.sourceEventSeq}; self-report): ${boundedReport(readyStatus.summary, MAX_RESULT_CHARS)}`)
-              lines.push('This attributed result is a target self-report emitted before the turn ended without completion. It is not independent verification and not a completion record.')
+              lines.push('This recovered status is not an attributable completed result, not a completion record, and not independent verification.')
             } else {
               const lastEventTime = events.at(-1)?.time ?? 0
               const stalled = !reportWindowLimited && after.running && (after.queue?.length ?? 0) === 0
@@ -1148,7 +1171,18 @@ async function attachAll(ctx: Context, drafts: readonly ResponsibilityDraft[], c
     if (draft === undefined) throw new Error('Every resolved target requires one responsibility.')
     const { requestedSessionId, ...responsibility } = draft
     if (responsibility.freshSession) {
-      return { ...target, ...responsibility, sessionId: null, selection: 'created' as const, alternatives: [] }
+      const selectedHeader = target.sessionId === null
+        ? undefined
+        : ctx.agents.get(SessionId(target.sessionId))?.session.header
+          ?? (await ctx.sessionPersistence.stat(SessionId(target.sessionId)))?.header
+      return {
+        ...target,
+        ...responsibility,
+        sessionId: null,
+        selection: 'created' as const,
+        alternatives: [],
+        ...(selectedHeader?.agentPreset === undefined ? {} : { agentPreset: selectedHeader.agentPreset }),
+      }
     }
     if (requestedSessionId === undefined) return { ...target, ...responsibility }
     const sessionId = SessionId(requestedSessionId)
@@ -1222,7 +1256,10 @@ async function materializeTargets(
       targets.push({ ...target, sessionId: target.sessionId })
       continue
     }
-    const created = await ctx.sessionController.create({ workspaceId: WorkspaceId(target.workspaceId), agentPreset: target.agentPreset ?? 'standard' })
+    const created = await ctx.sessionController.create({
+      workspaceId: WorkspaceId(target.workspaceId),
+      ...(target.agentPreset === undefined ? {} : { agentPreset: target.agentPreset }),
+    })
     if (created.sessionId === coordinatorId) {
       throw new Error(`The new root Session in "${target.title}" resolved to the coordinating Session.`)
     }
@@ -1237,6 +1274,10 @@ async function materializeTargets(
         throw new Error(`The new root Session in "${target.title}" cannot be constrained to read-only authority.`)
       }
       presets.set(createdSession, 'read-only')
+      const policy = ctx.get('sandboxPolicy') as SandboxPolicyReader | undefined
+      if (policy?.resolve({ session: createdSession }).mode !== 'read-only') {
+        throw new Error(`The new root Session in "${target.title}" did not resolve to the read-only sandbox after applying its preset.`)
+      }
     }
     targets.push({ ...target, sessionId: String(created.sessionId) })
   }
@@ -2431,6 +2472,10 @@ export async function* governedExpenditureStream(
           record.exhausted,
         ),
         responsibilityId: record.responsibilityId,
+        ...(record.coordinatorId === undefined ? {} : { coordinatorId: record.coordinatorId }),
+        ...(record.title === undefined ? {} : { title: record.title }),
+        ...(record.activityName === undefined ? {} : { activityName: record.activityName }),
+        ...(record.activityId === undefined ? {} : { activityId: record.activityId }),
       }
       envelopes.set(sessionId, entry)
     }
@@ -2438,6 +2483,9 @@ export async function* governedExpenditureStream(
   if (entry === undefined || sessionId === undefined) {
     yield* next()
     return
+  }
+  if (entry.persistenceFailed === true) {
+    throw new Error('The estimated-hard expenditure enforcement state could not be persisted; no provider call is admitted.')
   }
   const meter = ctx.get('tokenMeter') as TokenMeterReader | undefined
   const session = ctx.sessions.get(SessionId(sessionId))
@@ -2453,16 +2501,20 @@ export async function* governedExpenditureStream(
     reservation = entry.envelope.reserve(estimated, options.maxTokens ?? 0)
   } catch (error: unknown) {
     if (entry.activityId !== undefined && entry.responsibilityId !== '' && entry.statusReported !== true) {
-      entry.statusReported = true
       const targetSession = ctx.sessions.get(SessionId(sessionId))
-      await ctx.homeActivityResponsibilities.recordTargetStatusReport({
-        activityId: ActivityId(entry.activityId),
-        responsibilityId: entry.responsibilityId as ActivityResponsibilityId,
-        callerSessionId: SessionId(sessionId),
-        sourceEventSeq: targetSession?.seq ?? 0,
-        status: 'blocked',
-        summary: `Hard-envelope admission denied: estimated ${estimated} tokens, max output ${options.maxTokens ?? 0}, consumed ${entry.envelope.consumed} of ${entry.envelope.limitTokens}; no provider call started.`,
-      }).catch(() => undefined)
+      try {
+        await ctx.homeActivityResponsibilities.recordTargetStatusReport({
+          activityId: ActivityId(entry.activityId),
+          responsibilityId: entry.responsibilityId as ActivityResponsibilityId,
+          callerSessionId: SessionId(sessionId),
+          sourceEventSeq: targetSession?.seq ?? 0,
+          status: 'blocked',
+          summary: `Hard-envelope admission denied: estimated ${estimated} tokens, max output ${options.maxTokens ?? 0}, consumed ${entry.envelope.consumed} of ${entry.envelope.limitTokens}; no provider call started.`,
+        })
+        entry.statusReported = true
+      } catch (_error: unknown) {
+        // The denial remains enforced even when the explanatory status cannot be recorded.
+      }
     }
     observe?.({ kind: 'reservation-denied', estimated, maxTokens: options.maxTokens ?? 0 }, sessionId, entry)
     throw error
@@ -2485,7 +2537,11 @@ export async function* governedExpenditureStream(
   } finally {
     if (started) {
       entry.envelope.settle(reservation, usage)
-      await persistEnvelope(store, sessionId, entry).catch(() => undefined)
+      try {
+        await persistEnvelope(store, sessionId, entry)
+      } catch (_error: unknown) {
+        entry.persistenceFailed = true
+      }
       observe?.({ kind: 'review', consumed: entry.envelope.consumed, limit: entry.envelope.limitTokens }, sessionId, entry)
       if (entry.envelope.usageUnknown) {
         observe?.({ kind: 'usage-unavailable', consumed: entry.envelope.consumed, limit: entry.envelope.limitTokens }, sessionId, entry)
@@ -2506,5 +2562,9 @@ async function persistEnvelope(store: ExpenditureEnvelopeStore, sessionId: strin
     unknownUsage: entry.envelope.usageUnknown,
     exhausted: entry.envelope.isExhausted,
     updatedAt: new Date().toISOString(),
+    ...(entry.coordinatorId === undefined ? {} : { coordinatorId: entry.coordinatorId }),
+    ...(entry.title === undefined ? {} : { title: entry.title }),
+    ...(entry.activityName === undefined ? {} : { activityName: entry.activityName }),
+    ...(entry.activityId === undefined ? {} : { activityId: entry.activityId }),
   })
 }
