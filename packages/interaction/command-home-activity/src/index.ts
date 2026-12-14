@@ -83,14 +83,18 @@ export const inject = [
  * Install only the composition-default expenditure guard over the provider admission seam.
  * Hosts such as ACP that do not mount the full Activity stack can use this without registering tools or commands.
  * @param ctx - Application context providing storage-domain, Session and token-meter services.
- * @param defaultHardTokenEnvelope - Envelope applied to Sessions with no explicit authorization.
+ * @param config - Default and fail-closed admission policy for Sessions without explicit authorization.
  */
-export function registerDefaultExpenditureGovernance(ctx: Context, defaultHardTokenEnvelope: number): void {
+export function registerDefaultExpenditureGovernance(
+  ctx: Context,
+  config: { defaultHardTokenEnvelope?: number; requireHardTokenEnvelope?: boolean; authoritativeDefault?: boolean } = {},
+): void {
   const expenditureStore = new ExpenditureEnvelopeStore(ctx)
   ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.defaultExpenditureStoreClose')
   const expenditureEnvelopes = new Map<string, EnvelopeEntry>()
   ctx.on('llm/stream', (options, next) => governedExpenditureStream(
-    ctx, options, next, expenditureEnvelopes, expenditureStore, undefined, defaultHardTokenEnvelope,
+    ctx, options, next, expenditureEnvelopes, expenditureStore, undefined,
+    config.defaultHardTokenEnvelope, config.requireHardTokenEnvelope === true, config.authoritativeDefault === true,
   ), { prepend: true })
 }
 

@@ -2507,6 +2507,8 @@ function normalize(value: string): string {
  * @param store - durable authorization and settlement state.
  * @param observe - optional event-driven observation sink for denial, review and missing usage.
  * @param defaultLimit - optional composition-wide envelope for Sessions with no explicit authorization.
+ * @param requireEnvelope - refuse provider admission when no envelope is authorized.
+ * @param authoritativeDefault - a configured default replaces an existing stored limit while preserving consumption.
  * @returns the governed provider stream.
  */
 export async function* governedExpenditureStream(
@@ -2517,10 +2519,12 @@ export async function* governedExpenditureStream(
   store: ExpenditureEnvelopeStore,
   observe?: (event: ExpenditureObservation, sessionId: string, entry: EnvelopeEntry) => void,
   defaultLimit?: number,
+  requireEnvelope = false,
+  authoritativeDefault = false,
 ): AsyncIterable<StreamChunk> {
   const sessionId = options.sessionId === undefined ? undefined : String(options.sessionId)
   let entry = sessionId === undefined ? undefined : envelopes.get(sessionId)
-  if (sessionId !== undefined && entry === undefined) {
+  if (sessionId !== undefined && entry === undefined && !(requireEnvelope && defaultLimit === undefined)) {
     const record = await store.get(sessionId)
     if (record !== undefined) {
       entry = {
@@ -2549,7 +2553,27 @@ export async function* governedExpenditureStream(
       throw error
     }
   }
+  if (
+    sessionId !== undefined && entry !== undefined && defaultLimit !== undefined
+    && authoritativeDefault && entry.envelope.limitTokens !== defaultLimit
+  ) {
+    const previous = entry.envelope
+    entry = {
+      ...entry,
+      envelope: ExpenditureEnvelope.restore(defaultLimit, previous.consumed, previous.usageUnknown, previous.isExhausted),
+    }
+    envelopes.set(sessionId, entry)
+    try {
+      await persistEnvelope(store, sessionId, entry)
+    } catch (error: unknown) {
+      envelopes.delete(sessionId)
+      throw error
+    }
+  }
   if (entry === undefined || sessionId === undefined) {
+    if (requireEnvelope) {
+      throw new Error('No estimated-hard expenditure envelope is authorized for this Session; no provider call is admitted.')
+    }
     yield* next()
     return
   }

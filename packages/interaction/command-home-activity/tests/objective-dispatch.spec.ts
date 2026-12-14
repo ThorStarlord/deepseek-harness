@@ -2166,3 +2166,47 @@ it('reads legacy unsafe and encoded-looking Session keys without collision', asy
     await store.close()
   }
 })
+
+it('refuses provider admission when no envelope is authorized and the composition requires one', async () => {
+  const test = await harness()
+  let invoked = 0
+  const store = { get: async () => undefined, put: async () => undefined, delete: async () => undefined }
+  const options = {
+    sessionId: randomUUID(), provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'x' }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of governedExpenditureStream(
+      test.ctx, options as never,
+      () => { invoked += 1; return (async function* () {})() },
+      new Map(), store as never, undefined, undefined, true,
+    )) { /* consume */ }
+  })()).rejects.toThrow(/No estimated-hard expenditure envelope/)
+  expect(invoked).toBe(0)
+})
+it('does not resurrect stored authorization when the composition requires an explicit envelope', async () => {
+  const test = await harness()
+  let reads = 0
+  const store = {
+    get: async () => {
+      reads += 1
+      return {
+        sessionId: 'session-test', responsibilityId: 'legacy', limitTokens: 600_000, consumedTokens: 100,
+        unknownUsage: false, exhausted: false, updatedAt: new Date().toISOString(),
+      }
+    },
+    put: async () => undefined,
+    delete: async () => undefined,
+  }
+  const options = {
+    sessionId: randomUUID(), provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of governedExpenditureStream(
+      test.ctx, options as never, () => (async function* () {})(),
+      new Map(), store as never, undefined, undefined, true,
+    )) { /* consume */ }
+  })()).rejects.toThrow(/No estimated-hard expenditure envelope/)
+  expect(reads).toBe(0)
+})

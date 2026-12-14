@@ -7,7 +7,7 @@
  */
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
-import { defineDomain, domainTable, type KvTable } from '@deepseek-ai/dsh-storage-domain'
+import { defineDomain, domainTable, type Domain, type KvTable } from '@deepseek-ai/dsh-storage-domain'
 
 /** One persisted envelope for a target Session. */
 export interface ExpenditureEnvelopeRecord {
@@ -81,20 +81,19 @@ export class ExpenditureEnvelopeStore {
   /** Open the current per-record domain and the legacy whole-file domain once. */
   private async open(): Promise<KvTable<string, ExpenditureEnvelopeRecord>> {
     this.opening ??= (async () => {
-      let domain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
-      let legacyDomain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
+      const current = await this.ctx.storageDomain.open(expenditureEnvelopeDomain)
+      let legacy: Domain<typeof legacyExpenditureEnvelopeDomain> | undefined
       try {
-        domain = await this.ctx.storageDomain.open(expenditureEnvelopeDomain)
-        legacyDomain = await this.ctx.storageDomain.open(legacyExpenditureEnvelopeDomain)
+        legacy = await this.ctx.storageDomain.open(legacyExpenditureEnvelopeDomain)
       } catch (error: unknown) {
-        await domain?.close().catch(() => undefined)
-        await legacyDomain?.close().catch(() => undefined)
+        await current.close().catch(() => undefined)
         throw error
       }
-      this.domain = domain
-      this.table = domain.table('envelopes')
-      this.legacyDomain = legacyDomain
-      this.legacyTable = legacyDomain.table('envelopes')
+      if (legacy === undefined) throw new Error('The legacy expenditure domain did not open.')
+      this.domain = current
+      this.table = current.table('envelopes')
+      this.legacyDomain = legacy
+      this.legacyTable = legacy.table('envelopes')
       return this.table
     })().catch((error: unknown) => {
       this.opening = undefined
