@@ -134,7 +134,7 @@ export type ExpenditureObservation =
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
 
 /** Delegation tools can create a child that writes outside the parent Session's guard. */
-const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork', 'workflow', 'coordinate_repositories', 'send_message', 'schedule_create', 'team_task_create'])
+export const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork', 'workflow', 'coordinate_repositories', 'send_message', 'schedule_create', 'team_task_create'])
 
 /** Bounds for the bounded path-level comparison shown at collection and verification. */
 const MAX_BASELINE_EXAMPLES = 5
@@ -2560,7 +2560,10 @@ export async function* governedExpenditureStream(
     const previous = entry.envelope
     entry = {
       ...entry,
-      envelope: ExpenditureEnvelope.restore(defaultLimit, previous.consumed, previous.usageUnknown, previous.isExhausted),
+      envelope: ExpenditureEnvelope.restore(
+        defaultLimit, previous.consumed, previous.usageUnknown,
+        previous.usageUnknown ? previous.isExhausted : false,
+      ),
     }
     envelopes.set(sessionId, entry)
     try {
