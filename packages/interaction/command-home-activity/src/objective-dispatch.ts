@@ -485,8 +485,15 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         }
         const currentSessions = new Set(targets.flatMap(target => target.sessionId === null ? [] : [target.sessionId]))
         let outstanding = 0
+        const counted = new Set<string>()
+        for (const record of await expenditureStore.list()) {
+          if (record.coordinatorId === String(agent.session.id) && !currentSessions.has(record.sessionId)) {
+            outstanding += record.limitTokens
+            counted.add(record.sessionId)
+          }
+        }
         for (const [sessionId, entry] of expenditureEnvelopes) {
-          if (entry.coordinatorId === String(agent.session.id) && !currentSessions.has(sessionId)) {
+          if (entry.coordinatorId === String(agent.session.id) && !currentSessions.has(sessionId) && !counted.has(sessionId)) {
             outstanding += entry.envelope.limitTokens
           }
         }
@@ -667,7 +674,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             } catch (error: unknown) {
               expenditureEnvelopes.delete(target.sessionId)
               supervisor.retract(target.sessionId)
-              throw new Error(`No prompt was sent to ${target.title}: the durable expenditure authorization could not be recorded (${error instanceof Error ? error.message : 'unknown failure'}).`)
+              interruption = `No prompt was sent to ${target.title}: the durable expenditure authorization could not be recorded (${error instanceof Error ? error.message : 'unknown failure'}).`
+              break
             }
           }
         } else {
@@ -676,7 +684,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             await expenditureStore.delete(target.sessionId)
           } catch (error: unknown) {
             supervisor.retract(target.sessionId)
-            throw new Error(`No prompt was sent to ${target.title}: the prior durable expenditure state could not be cleared (${error instanceof Error ? error.message : 'unknown failure'}).`)
+            interruption = `No prompt was sent to ${target.title}: the prior durable expenditure state could not be cleared (${error instanceof Error ? error.message : 'unknown failure'}).`
+            break
           }
         }
         if (target.changeKind === 'read-only') readOnlyTargets.add(target.sessionId)
