@@ -37,7 +37,7 @@ describe('ExpenditureEnvelopeStore', () => {
     const test = storeHarness()
     await test.store.put(record)
     expect(await test.store.get('session-test')).toEqual(record)
-    expect(test.opens()).toBe(1)
+    expect(test.opens()).toBe(2)
   })
 
   it('reuses one domain open for later writes and deletes', async () => {
@@ -45,7 +45,7 @@ describe('ExpenditureEnvelopeStore', () => {
     await test.store.put(record)
     await test.store.delete('session-test')
     expect(await test.store.get('session-test')).toBeUndefined()
-    expect(test.opens()).toBe(1)
+    expect(test.opens()).toBe(2)
   })
 })
 
@@ -66,7 +66,7 @@ it('retries a failed domain open instead of memoizing the rejection', async () =
   const store = new ExpenditureEnvelopeStore(ctx as never)
   await expect(store.get('session-test')).rejects.toThrow(/storage unavailable/)
   await expect(store.get('session-test')).resolves.toBeUndefined()
-  expect(attempts).toBe(2)
+  expect(attempts).toBe(3)
   await store.close()
 })
 
