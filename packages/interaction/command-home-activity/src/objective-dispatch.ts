@@ -695,9 +695,14 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           delivery = await deliver(ctx, activity, agent, target, baseline, exec.signal)
         } catch (error: unknown) {
           readOnlyTargets.delete(target.sessionId)
-          await releaseExpenditure(target.sessionId)
+          try {
+            await releaseExpenditure(target.sessionId)
+          } catch (_releaseError: unknown) {
+            // The delivery failure below is the primary interruption; the durable state remains fail-closed.
+          }
           supervisor.retract(target.sessionId)
-          throw error
+          interruption = `No prompt was sent to ${target.title}: ${error instanceof Error ? error.message : 'unknown failure'}.`
+          break
         }
         if (delivery.kind !== 'accepted') {
           if (delivery.kind === 'uncertain') {
@@ -705,7 +710,13 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             // collection or an explicit intervention reconciles the responsibility.
           } else {
             readOnlyTargets.delete(target.sessionId)
-            await releaseExpenditure(target.sessionId)
+            try {
+              await releaseExpenditure(target.sessionId)
+            } catch (error: unknown) {
+              supervisor.retract(target.sessionId)
+              interruption = `No prompt was sent to ${target.title}: the prior durable expenditure state could not be cleared (${error instanceof Error ? error.message : 'unknown failure'}).`
+              break
+            }
             supervisor.retract(target.sessionId)
           }
         } else {
