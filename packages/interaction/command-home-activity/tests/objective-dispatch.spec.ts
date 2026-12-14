@@ -1,6 +1,6 @@
 import { afterAll, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,7 +18,7 @@ import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
+import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, governedExpenditureStream, registerActivityObjectiveTools } from '../src/objective-dispatch.ts'
 
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 const PURSUE = 'pursue_activity_objective'
@@ -74,6 +74,7 @@ interface TargetInput {
   readonly protectedPaths?: string[]
   readonly verification?: string[]
   readonly tokenBudget?: number
+  readonly hardTokenEnvelope?: number
   readonly sessionId?: string
 }
 
@@ -365,6 +366,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
   protectedPaths?: string[]
   verification?: string[]
   tokenBudget?: number
+  hardTokenEnvelope?: number
   sessionId?: string
 } = {}): TargetInput {
   return {
@@ -379,6 +381,7 @@ function target(workspace: FakeWorkspace, task: string, options: {
     ...(options.protectedPaths === undefined ? {} : { protectedPaths: options.protectedPaths }),
     ...(options.verification === undefined ? {} : { verification: options.verification }),
     ...(options.tokenBudget === undefined ? {} : { tokenBudget: options.tokenBudget }),
+    ...(options.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: options.hardTokenEnvelope }),
     ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
   }
 }
@@ -752,7 +755,6 @@ it('refuses coordination when the exact assignment is queued but not yet in the 
 it('refuses coordination when the Session history cannot establish the delegation state', async () => {
   const test = await harness()
   await seedTargetResponsibility(test, { settlement: 'accepted' })
-  const original = test.consumer.session.snapshotEvents
   const spy = vi.spyOn(test.consumer.session, 'snapshotEvents').mockImplementation(() => {
     throw new Error('Session history unavailable')
   })
@@ -767,7 +769,6 @@ it('refuses coordination when the Session history cannot establish the delegatio
     expect(test.prompts).toHaveLength(0)
   } finally {
     spy.mockRestore()
-    expect(test.consumer.session.snapshotEvents).toBe(original)
   }
 })
 
@@ -1083,7 +1084,7 @@ it('delivers an owner-reconciled continuation report at collection', async () =>
     activityId: test.activity.id,
     responsibilityId: history.id,
     requestId: activityResponsibilityRequestId(randomUUID()),
-    promptRequestId: activityResponsibilityRequestId(String(sent.requestId)),
+    promptRequestId: activityResponsibilityRequestId(sent.requestId),
     sourceEventSeqs: [1],
     summary: 'The owner reconciled a completed continuation turn.',
     reportedAt: new Date().toISOString(),
@@ -1564,4 +1565,236 @@ it('refuses an approved fallback whose effective sandbox is not read-only', asyn
     target(test.consumerWorkspace, 'Survey the module'),
   ]))).rejects.toThrow('workspace-write')
   expect(test.prompts).toHaveLength(0)
+})
+
+it('refuses provider invocation before the hard envelope can admit the request', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Bounded hard envelope', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  expect(sent.hardTokenEnvelope).toBe(10)
+  let invocations = 0
+  const next = (): AsyncIterable<never> => {
+    invocations += 1
+    return (async function* () {
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+  }
+  const options = {
+    sessionId: sent.sessionId,
+    provider: 'test',
+    model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(1_000) }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+  })()).rejects.toThrow(/envelope/)
+  expect(invocations).toBe(0)
+})
+it('admits a below-limit request then refuses the next request from settled usage', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Bounded hard envelope settlement', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 5_000 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  let invocations = 0
+  const next = (): AsyncIterable<never> => {
+    invocations += 1
+    return (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 1_000, outputTokens: 0 } }
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+  }
+  const small = {
+    sessionId: sent.sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  for await (const _chunk of test.ctx.waterfall('llm/stream', small as never, next)) { /* consume */ }
+  expect(invocations).toBe(1)
+  const large = {
+    sessionId: sent.sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(20_000) }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of test.ctx.waterfall('llm/stream', large as never, next)) { /* consume */ }
+  })()).rejects.toThrow(/envelope/)
+  expect(invocations).toBe(1)
+})
+
+it('blocks delegation from a target with a hard expenditure envelope', async () => {
+  const test = await harness()
+  await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Hard envelope delegation guard', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10_000 }),
+  ])))
+  const guard = test.guards[0]
+  if (guard === undefined) throw new Error('The objective guard was not registered')
+  expect(guard({ name: 'subagent', agent: test.consumer })).toContain('child Session would not inherit')
+  for (const name of ['subagent_fork', 'workflow', 'coordinate_repositories', 'send_message', 'schedule_create', 'team_task_create']) {
+    expect(guard({ name, agent: test.consumer })).toContain('child Session would not inherit')
+  }
+})
+it('blocks further provider calls when the hard envelope sees no usage', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Hard envelope unknown usage', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 5_000 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  let invocations = 0
+  const next = (): AsyncIterable<never> => {
+    invocations += 1
+    return (async function* () {
+      yield { type: 'text-delta', index: 0, text: 'x' }
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+  }
+  const options = {
+    sessionId: sent.sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+  expect(invocations).toBe(1)
+  await expect((async () => {
+    for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+  })()).rejects.toThrow(/already blocked/)
+  expect(invocations).toBe(1)
+})
+
+it('persists a dispatch envelope and recovers it in a fresh map', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Durable dispatch envelope', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  const stored = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8')) as {
+    tables: { envelopes: Record<string, { sessionId: string; limitTokens: number; consumedTokens: number }> }
+  }
+  expect(stored.tables.envelopes[sent.sessionId]).toMatchObject({ sessionId: sent.sessionId, limitTokens: 10, consumedTokens: 0 })
+  const record = stored.tables.envelopes[sent.sessionId]
+  if (record === undefined) throw new Error('The dispatch did not persist an envelope')
+  const store = {
+    get: async () => record,
+    put: async () => undefined,
+    delete: async () => undefined,
+  }
+  let invocations = 0
+  const next = () => {
+    invocations += 1
+    return (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 0 } }
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+  }
+  const options = {
+    sessionId: sent.sessionId,
+    provider: 'test',
+    model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(1_000) }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of governedExpenditureStream(test.ctx, options as never, next, new Map(), store as never)) { /* consume */ }
+  })()).rejects.toThrow(/envelope/)
+  expect(invocations).toBe(0)
+})
+
+it('refuses to replace an explicitly selected busy target with a fallback', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const explicit = target(test.consumerWorkspace, 'Survey the consumer module', {
+    sessionId: String(test.consumer.session.id),
+  })
+  test.stateOf(test.consumer.session.id).running = true
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Explicit target identity', [explicit]))
+  expect(result).toContain('explicitly selected Session')
+  expect(result).toContain('was not replaced with a fallback')
+  expect(test.prompts).toHaveLength(0)
+  expect(test.ctx.homeActivityResponsibilities.list(test.activity.id)).toHaveLength(0)
+})
+
+it('rejects a non-positive hard token envelope before approval', async () => {
+  const test = await harness()
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Invalid hard envelope', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 0 }),
+  ]))).rejects.toThrow(/hardTokenEnvelope/)
+  expect(test.prompts).toHaveLength(0)
+})
+
+it('releases a durable envelope after an idle collection with no report', async () => {
+  const test = await harness()
+  const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Release durable envelope', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10 }),
+  ])))
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target was admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: '{}',
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  const stored = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8')) as {
+    tables: { envelopes: Record<string, unknown> }
+  }
+  expect(stored.tables.envelopes[sent.sessionId]).toBeUndefined()
+})
+
+it('reports a full report window as possibly incomplete', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const args = pursueArgs(test, 'Survey a long turn', [target(test.consumerWorkspace, 'Survey the consumer module')])
+  const result = await invoke(test, PURSUE, args)
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(args),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  const events = [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+  ]
+  for (let index = 2; index < 4_096; index += 1) events.push(event('step/start', index, { turn: 1, step: index }))
+  test.storedEvents.set(sent.sessionId, events)
+  const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collected).toContain('may be incomplete')
+  expect(collected).toContain('not proof that no report exists')
+})
+
+it('notifies the coordinator once at 80 percent of a hard envelope', async () => {
+  const handlers: Array<() => void> = []
+  const real = globalThis.setInterval
+  const interval = vi.spyOn(globalThis, 'setInterval').mockImplementation(((handler: TimerHandler, timeout?: number, ...args: never[]) => {
+    if (timeout === 30_000) handlers.push(handler as () => void)
+    return real(handler, timeout === 30_000 ? 1_000_000 : timeout, ...args)
+  }) as typeof setInterval)
+  try {
+    const test = await harness()
+    const inject = vi.spyOn(test.coordinator, 'inject')
+    const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Envelope review notice', [
+      target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 10_000 }),
+    ])))
+    const sent = receiptOf(result).targets[0]
+    if (sent === undefined) throw new Error('No target was admitted')
+    test.stateOf(SessionId(sent.sessionId)).running = true
+    const options = {
+      sessionId: sent.sessionId, provider: 'test', model: 'test',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+    }
+    const next = () => (async function* () {
+      yield { type: 'usage', usage: { inputTokens: 8_500, outputTokens: 0 } }
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+    for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+    for (const handler of handlers) handler()
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(inject.mock.calls.some(([message]) =>
+      message.content.some(block => block.type === 'text' && block.text.includes('hard-envelope review')))).toBe(true)
+  } finally {
+    interval.mockRestore()
+  }
 })

@@ -19,6 +19,7 @@
     { "path": "../../core/session" },
     { "path": "../../core/system-prompt" },
     { "path": "../../session/session-persistence" },
+    { "path": "../../storage/storage-domain" },
     { "path": "../../workspace/workspace" }
   ]
 }

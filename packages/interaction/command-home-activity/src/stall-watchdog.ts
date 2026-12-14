@@ -12,6 +12,9 @@ export interface SupervisedTarget {
   readonly activityName: string
 }
 
+/** Fraction of an estimated-hard envelope that triggers one coordinator review notice. */
+const EXPENDITURE_REVIEW_RATIO = 0.8
+
 /** Minimal target observation the watchdog needs. */
 export interface SupervisedTargetState {
   /** Latest native Session cursor. */
@@ -20,6 +23,8 @@ export interface SupervisedTargetState {
   readonly running: boolean
   /** Cumulative provider-reported tokens observed for the target, when readable. */
   readonly tokens?: number
+  /** Estimated-hard envelope state, when one was authorized. */
+  readonly expenditure?: { readonly consumed: number; readonly limit: number }
 }
 
 /** External effects one watchdog instance depends on. */
@@ -40,6 +45,10 @@ export interface StallWatchdogOptions {
    * @returns True when the notice was delivered; false retries on the next observation.
    */
   readonly onBudget?: (sessionId: string, target: SupervisedTarget, consumedTokens: number, tokenBudget: number) => boolean
+  /** Called once when an estimated-hard envelope reaches its review threshold.
+   * @returns True when the notice was delivered; false retries on the next observation.
+   */
+  readonly onExpenditure?: (sessionId: string, target: SupervisedTarget, consumedTokens: number, limitTokens: number) => boolean
 }
 
 interface SupervisedEntry {
@@ -48,6 +57,7 @@ interface SupervisedEntry {
   readonly tokenBudget: number | undefined
   readonly tokenBaseline: number
   budgetNotified: boolean
+  expenditureNotified: boolean
   checking: boolean
 }
 
@@ -92,6 +102,7 @@ export class StallWatchdog {
       tokenBudget,
       tokenBaseline,
       budgetNotified: false,
+      expenditureNotified: false,
       checking: false,
     })
   }
@@ -147,6 +158,16 @@ export class StallWatchdog {
           entry.budgetNotified = true
         } else if (onBudget(sessionId, entry.target, state.tokens - entry.tokenBaseline, entry.tokenBudget)) {
           entry.budgetNotified = true
+          return
+        }
+      }
+      if (state.running && !entry.expenditureNotified && state.expenditure !== undefined
+        && state.expenditure.limit > 0 && state.expenditure.consumed / state.expenditure.limit >= EXPENDITURE_REVIEW_RATIO) {
+        const onExpenditure = this.options.onExpenditure
+        if (onExpenditure === undefined) {
+          entry.expenditureNotified = true
+        } else if (onExpenditure(sessionId, entry.target, state.expenditure.consumed, state.expenditure.limit)) {
+          entry.expenditureNotified = true
           return
         }
       }

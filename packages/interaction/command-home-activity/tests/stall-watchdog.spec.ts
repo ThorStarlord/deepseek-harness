@@ -15,6 +15,7 @@ interface Fixture {
   readonly stalls: string[]
   readonly settled: string[]
   readonly reads: string[]
+  readonly expenditures: Array<{ consumed: number; limit: number }>
   state: SupervisedTargetState
   gate: Promise<void> | undefined
 }
@@ -23,6 +24,7 @@ function fixture(state: SupervisedTargetState = { cursor: 2, running: true }): F
   const stalls: string[] = []
   const settled: string[] = []
   const reads: string[] = []
+  const expenditures: Array<{ consumed: number; limit: number }> = []
   const control: { state: SupervisedTargetState; gate: Promise<void> | undefined } = { state, gate: undefined }
   const watchdog = new StallWatchdog({
     // The interval never fires in these tests; each observation is an explicit tick.
@@ -35,12 +37,14 @@ function fixture(state: SupervisedTargetState = { cursor: 2, running: true }): F
     },
     onSettle: (sessionId) => { settled.push(sessionId) },
     onStall: (sessionId) => { stalls.push(sessionId); return true },
+    onExpenditure: (_sessionId, _target, consumed, limit) => { expenditures.push({ consumed, limit }); return true },
   })
   return {
     watchdog,
     stalls,
     settled,
     reads,
+    expenditures,
     get state() { return control.state },
     set state(value: SupervisedTargetState) { control.state = value },
     get gate() { return control.gate },
@@ -305,5 +309,65 @@ it('measures the budget from the admission baseline', async () => {
   control.state = { cursor: 2, running: true, tokens: 600 }
   await watchdog.tick(1_200)
   expect(notices).toEqual([{ tokens: 100, budget: 100 }])
+  watchdog.dispose()
+})
+
+it('reports one soft review notice when an estimated-hard envelope reaches 80 percent', async () => {
+  const test = fixture({ cursor: 2, running: true, expenditure: { consumed: 79, limit: 100 } })
+  test.watchdog.watch(SESSION, target, 2, 1_000)
+  await test.watchdog.tick(1_100)
+  expect(test.expenditures).toEqual([])
+  test.state = { cursor: 2, running: true, expenditure: { consumed: 80, limit: 100 } }
+  await test.watchdog.tick(1_200)
+  expect(test.expenditures).toEqual([{ consumed: 80, limit: 100 }])
+  await test.watchdog.tick(1_300)
+  expect(test.expenditures).toHaveLength(1)
+  test.watchdog.dispose()
+})
+
+it('marks an expenditure review as notified without an onExpenditure callback', async () => {
+  const stalls: string[] = []
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ cursor: 2, running: true, expenditure: { consumed: 90, limit: 100 } }),
+    onSettle: () => {},
+    onStall: (sessionId) => { stalls.push(sessionId); return true },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000)
+  await watchdog.tick(1_100)
+  await watchdog.tick(1_200)
+  expect(stalls).toEqual([])
+  watchdog.dispose()
+})
+it('marks a budget notice as notified without an onBudget callback', async () => {
+  const stalls: string[] = []
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ cursor: 2, running: true, tokens: 100 }),
+    onSettle: () => {},
+    onStall: (sessionId) => { stalls.push(sessionId); return true },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000, 50, 0)
+  await watchdog.tick(1_100)
+  await watchdog.tick(1_200)
+  expect(stalls).toEqual([])
+  watchdog.dispose()
+})
+it('retries an undelivered expenditure review notice', async () => {
+  const reviews: number[] = []
+  const watchdog = new StallWatchdog({
+    intervalMs: 3_600_000,
+    stallAfterMs: 300,
+    readState: async () => ({ cursor: 2, running: true, expenditure: { consumed: 90, limit: 100 } }),
+    onSettle: () => {},
+    onStall: () => true,
+    onExpenditure: (_sessionId, _target, consumed) => { reviews.push(consumed); return false },
+  })
+  watchdog.watch(SESSION, target, 2, 1_000)
+  await watchdog.tick(1_100)
+  await watchdog.tick(1_200)
+  expect(reviews).toEqual([90, 90])
   watchdog.dispose()
 })

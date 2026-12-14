@@ -18,6 +18,8 @@ import { randomUUID } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { captureDirtyPathSet, captureRepositoryEvidence, compareRepositoryEvidence, type RepositoryEvidence } from './repository-evidence.ts'
+import { ExpenditureEnvelope, type EnvelopeUsage } from './expenditure-envelope.ts'
+import { ExpenditureEnvelopeStore } from './expenditure-store.ts'
 import { StallWatchdog } from './stall-watchdog.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -27,7 +29,7 @@ import type { ActivityResponsibilityId } from '@deepseek-ai/dsh-home-activity/re
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { createUserMessage, lastAssistantStreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, lastAssistantStreamChunk, type GenerateOptions, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { PromptContentPart, SessionRequestId, SessionState } from '@deepseek-ai/dsh-api-session-controller/types'
@@ -97,10 +99,21 @@ function addUsage(cache: CachedTokenUsage, turn: number, step: number, usage: To
 }
 
 /** Tools that can mutate repository files directly; used only to warn about read-only overreach. */
+/** Structural token-meter reader used only for request-pressure estimates. */
+interface TokenMeterReader {
+  measure(session: unknown): { readonly totalTokens: number }
+}
+
+/** One in-memory envelope plus the responsibility that authorized it. */
+interface EnvelopeEntry {
+  readonly envelope: ExpenditureEnvelope
+  responsibilityId: string
+}
+
 const WRITE_TOOL_NAMES = new Set(['write', 'edit', 'apply_patch', 'str_replace_editor', 'create_file', 'delete_file'])
 
 /** Delegation tools can create a child that writes outside the parent Session's guard. */
-const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork'])
+const DELEGATION_TOOL_NAMES = new Set(['subagent', 'subagent_fork', 'workflow', 'coordinate_repositories', 'send_message', 'schedule_create', 'team_task_create'])
 
 /** Bounds for the bounded path-level comparison shown at collection and verification. */
 const MAX_BASELINE_EXAMPLES = 5
@@ -148,6 +161,8 @@ interface ResponsibilityDraft {
   readonly verification: readonly string[]
   /** Optional cumulative provider-token budget for this responsibility. */
   readonly tokenBudget?: number | undefined
+  /** Optional estimated-hard expenditure envelope, separate from the advisory budget. */
+  readonly hardTokenEnvelope?: number | undefined
   /** Optional exact root Session id the owner/coordinator selected for this target. */
   readonly requestedSessionId?: string | undefined
 }
@@ -200,6 +215,7 @@ const receiptSchema = z.object({
     protectedPaths: z.array(z.string().min(1).max(512)).max(16).default([]),
     verification: z.array(z.string().min(1).max(300)).max(8).default([]),
     tokenBudget: z.number().int().positive().max(2_000_000).optional(),
+    hardTokenEnvelope: z.number().int().positive().max(2_000_000).optional(),
     tokenBaseline: z.number().int().nonnegative().optional(),
     baselinePathCount: z.number().int().nonnegative().default(0),
   })).min(1).max(MAX_TARGETS),
@@ -213,15 +229,28 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
  */
 export function registerActivityObjectiveTools(ctx: Context): () => void {
   const readOnlyTargets = new Set<string>()
+  const expenditureStore = new ExpenditureEnvelopeStore(ctx)
+  ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.expenditureStoreClose')
+  const expenditureEnvelopes = new Map<string, EnvelopeEntry>()
   const stopReadOnlyGuard = ctx.tools.guard((execution) => {
     const sessionId = execution.agent?.session.id
-    if (sessionId === undefined || !readOnlyTargets.has(String(sessionId))) return
+    if (sessionId === undefined) return
+    if (expenditureEnvelopes.has(String(sessionId)) && DELEGATION_TOOL_NAMES.has(execution.name)) {
+      return 'This Session is executing a responsibility with an estimated-hard expenditure envelope. Delegation is blocked because a child Session would not inherit the envelope.'
+    }
+    if (!readOnlyTargets.has(String(sessionId))) return
     if (DELEGATION_TOOL_NAMES.has(execution.name)) {
       return 'This Session is executing a strictly read-only objective responsibility. Delegation is blocked because a spawned agent could write outside this Session\'s guard.'
     }
     if (!WRITE_TOOL_NAMES.has(execution.name)) return
     return `This Session is executing a strictly read-only objective responsibility. Tool "${execution.name}" is blocked before dispatch; report findings without changing files.`
   })
+  const stopExpenditureGuard = ctx.on('llm/stream', (options, next) =>
+    governedExpenditureStream(ctx, options, next, expenditureEnvelopes, expenditureStore), { prepend: true })
+  const releaseExpenditure = async (sessionId: string): Promise<void> => {
+    expenditureEnvelopes.delete(sessionId)
+    await expenditureStore.delete(sessionId).catch(() => undefined)
+  }
   const tokenTotals = new Map<string, CachedTokenUsage>()
   const readTargetTokens = async (sessionId: string, signal: AbortSignal): Promise<number> => {
     const cached = tokenTotals.get(sessionId) ?? { seq: -1, tokens: 0, last: null }
@@ -261,7 +290,15 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       } catch (_error: unknown) {
         // Token usage is advisory; an unreadable log leaves the inactivity signal intact.
       }
-      return { cursor: state.cursor, running: state.running, ...(tokens === undefined ? {} : { tokens }) }
+      const expenditure = expenditureEnvelopes.get(sessionId)
+      return {
+        cursor: state.cursor,
+        running: state.running,
+        ...(tokens === undefined ? {} : { tokens }),
+        ...(expenditure === undefined ? {} : {
+          expenditure: { consumed: expenditure.envelope.consumed, limit: expenditure.envelope.limitTokens },
+        }),
+      }
     },
     onSettle: (sessionId, target) => {
       const coordinator = ctx.agents.get(target.coordinatorId)
@@ -282,6 +319,18 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         content: [{
           type: 'text',
           text: `Activity objective progress: target "${target.title}" (${sessionId}) has produced no new session event for more than ${Math.round(STALL_AFTER_MS / 60_000)} minutes. Do not infer completion. Collect the status, then prepare a bounded replacement responsibility with a new approval or ask the owner to cancel.`,
+        }],
+      }))
+      return true
+    },
+    onExpenditure: (sessionId, target, consumedTokens, limitTokens) => {
+      const coordinator = ctx.agents.get(target.coordinatorId)
+      if (coordinator === undefined) return false
+      coordinator.inject(createUserMessage({
+        source: { kind: 'user' },
+        content: [{
+          type: 'text',
+          text: `Activity hard-envelope review: target "${target.title}" (${sessionId}) has consumed ${consumedTokens.toLocaleString('en-US')} provider tokens against its estimated-hard envelope of ${limitTokens.toLocaleString('en-US')} for "${target.activityName}". This is a soft review threshold, not a completion or failure claim. Assess marginal value now; later requests will be refused once the envelope is exhausted.`,
         }],
       }))
       return true
@@ -331,6 +380,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             protectedPaths: { type: 'array', description: 'Optional repository-relative paths or globs that must not change. A change to a protected path fails verification even when the path is also allowed.' },
             verification: { type: 'array', description: 'Optional repository-relative checks or commands the target should run and report.' },
             tokenBudget: { type: 'number', description: 'Optional positive cumulative provider-token budget for this responsibility, at most 2,000,000. The supervisor observes durable provider usage every 30 seconds and sends one early budget notice at the threshold; it never cancels the target automatically.' },
+            hardTokenEnvelope: { type: 'number', description: 'Optional separately authorized estimated-hard expenditure envelope in provider tokens since admission, at most 2,000,000. The route reserves estimated request pressure before each provider call in that target Session and refuses calls that cannot fit. This is an estimated containment contract, not an exact ceiling: one in-flight request may settle above its reservation, which then blocks subsequent requests. Missing usage blocks future requests.' },
           },
         },
       },
@@ -430,6 +480,10 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         validateReceiptTarget(ctx, activity, currentCoordinator.id, agent.session.id, reviewed)
         let state = await ctx.sessionController.state({ sessionId: SessionId(target.sessionId) }, exec.signal)
         if (state.running || (state.queue?.length ?? 0) > 0 || state.pendingInput.length > 0) {
+          if (reviewed.selection === 'explicit') {
+            interruption = `Target ${reviewed.title} is busy. The explicitly selected Session ${reviewed.sessionId} was not replaced with a fallback; no responsibility was recorded for it. Reuse that Session when it is idle, or prepare a new objective without sessionId to allow automatic selection. Remaining prompts were not sent.`
+            break
+          }
           const alternateCandidates = reviewed.alternatives
           let selectedFallback: string | undefined
           for (const alternative of alternateCandidates) {
@@ -499,6 +553,16 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           title: target.title,
           activityName: activity.name,
         }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline ?? 0)
+        if (target.hardTokenEnvelope !== undefined) {
+          expenditureEnvelopes.set(target.sessionId, { envelope: new ExpenditureEnvelope(target.hardTokenEnvelope), responsibilityId: '' })
+          const pendingEnvelope = expenditureEnvelopes.get(target.sessionId)
+          if (pendingEnvelope !== undefined) {
+            await persistEnvelope(expenditureStore, target.sessionId, pendingEnvelope).catch(() => undefined)
+          }
+        } else {
+          expenditureEnvelopes.delete(target.sessionId)
+          await expenditureStore.delete(target.sessionId).catch(() => undefined)
+        }
         if (target.changeKind === 'read-only') readOnlyTargets.add(target.sessionId)
         else readOnlyTargets.delete(target.sessionId)
         let delivery: Awaited<ReturnType<typeof deliver>>
@@ -506,12 +570,25 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           delivery = await deliver(ctx, activity, agent, target, baseline, exec.signal)
         } catch (error: unknown) {
           readOnlyTargets.delete(target.sessionId)
+          await releaseExpenditure(target.sessionId)
           supervisor.retract(target.sessionId)
           throw error
         }
         if (delivery.kind !== 'accepted') {
-          if (delivery.kind !== 'uncertain') readOnlyTargets.delete(target.sessionId)
-          supervisor.retract(target.sessionId)
+          if (delivery.kind === 'uncertain') {
+            // The prompt may have been admitted. Keep the envelope and supervision until
+            // collection or an explicit intervention reconciles the responsibility.
+          } else {
+            readOnlyTargets.delete(target.sessionId)
+            await releaseExpenditure(target.sessionId)
+            supervisor.retract(target.sessionId)
+          }
+        } else {
+          const envelopeEntry = expenditureEnvelopes.get(target.sessionId)
+          if (envelopeEntry !== undefined) {
+            envelopeEntry.responsibilityId = delivery.responsibilityId
+            await persistEnvelope(expenditureStore, target.sessionId, envelopeEntry).catch(() => undefined)
+          }
         }
         if (delivery.kind === 'admission-unavailable') {
           interruption = `Prompt not sent to ${target.title}: ${delivery.reason}. Inspect the responsibility ledger before retrying. Remaining prompts were not sent.`
@@ -532,6 +609,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           protectedPaths: [...target.protectedPaths],
           verification: [...target.verification],
           ...(target.tokenBudget === undefined ? {} : { tokenBudget: target.tokenBudget }),
+          ...(target.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: target.hardTokenEnvelope }),
           ...(target.tokenBudget === undefined ? {} : { tokenBaseline: tokenBaseline ?? 0 }),
           baselinePathCount: baseline?.entries.length ?? 0,
           responsibilityId: delivery.responsibilityId,
@@ -634,6 +712,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             throw new Error('The receipt target no longer matches its root Session.')
           }
           const { events } = await handle.read(target.afterSeq + 1, MAX_REPORT_EVENTS, { signal: exec.signal })
+          const reportWindowLimited = events.length >= MAX_REPORT_EVENTS
           const report = objectiveReportDetail(events, target.requestId)
           const reconciled = report === undefined
             ? ctx.homeActivityResponsibilities.get(activity.id, target.responsibilityId as ActivityResponsibilityId)
@@ -644,12 +723,16 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
           if (report === undefined && reconciled?.kind === 'reported') {
             reportedCount += 1
             readOnlyTargets.delete(target.sessionId)
+            await releaseExpenditure(target.sessionId)
             lines.push(`Owner-reconciled continuation report: ${reconciled.summary}`)
             lines.push('Source: the owner reconciled this responsibility from a later completed continuation turn in this target Session, so the summary comes from that turn rather than the admitted prompt. Its source events remain in the Session log. This is still a target self-report, not independent verification.')
           } else if (report === undefined) {
             const after = await ctx.sessionController.state({ sessionId }, exec.signal)
+            if (!after.running && (after.queue?.length ?? 0) === 0 && after.pendingInput.length === 0) {
+              await releaseExpenditure(target.sessionId)
+            }
             const lastEventTime = events.at(-1)?.time ?? 0
-            const stalled = after.running && (after.queue?.length ?? 0) === 0
+            const stalled = !reportWindowLimited && after.running && (after.queue?.length ?? 0) === 0
               && after.pendingInput.length === 0 && lastEventTime > 0
               && Date.now() - lastEventTime > STALL_AFTER_MS
             lines.push(stalled
@@ -667,10 +750,14 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
                 ? `the newest turn ended with reason "${lastEndReason}", so it did not complete`
                 : 'every observed turn ended, so the missing report is not an interruption'
             lines.push(`Target turn state from ${turnsStarted} observed turn(s): ${turnState}.`)
+            if (reportWindowLimited) {
+              lines.push(`The bounded report window reached its ${MAX_REPORT_EVENTS.toLocaleString('en-US')}-event limit. This window may be incomplete and is not proof that no report exists; inspect the exact target or prepare a bounded follow-up responsibility.`)
+            }
           } else {
             const reportWarning = await recordReport(ctx, activity.id, target, report)
             reportedCount += 1
             readOnlyTargets.delete(target.sessionId)
+            await releaseExpenditure(target.sessionId)
             lines.push(formatReport(report))
             if (target.changeKind === 'implementation') {
               lines.push('Implementation is a target self-report, not independent verification. Inspect the exact working tree and the listed verification before declaring the objective accomplished.')
@@ -751,6 +838,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
         await handle.close()
       }
       ctx.sessionController.cancel({ sessionId })
+      await releaseExpenditure(String(sessionId))
       return `Intervention requested for ${located.target.title} (${sessionId}) under ${activity.name}: ${reason}. Cancellation was admitted; the turn ends aborted. Collection may report the aborted state without recording a completed responsibility report, so reconcile or replace the responsibility. This is not a completion or failure judgment.`
     },
   }), { when: ({ agent }) => isCandidate(ctx, agent) })
@@ -862,6 +950,8 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
     supervisor.dispose()
     stopTargetNotifications()
     stopReadOnlyGuard()
+    stopExpenditureGuard()
+    expenditureEnvelopes.clear()
     pursue()
     collect()
     interrupt()
@@ -1056,6 +1146,7 @@ function responsibilityDrafts(value: readonly unknown[], changeKind: ChangeKind)
       protectedPaths: allowedPathList(record.protectedPaths, `Target ${index + 1} protectedPaths`, false),
       verification: scopeList(record.verification, `Target ${index + 1} verification`, false),
       tokenBudget: tokenBudgetValue(record.tokenBudget, index + 1),
+      hardTokenEnvelope: hardTokenEnvelopeValue(record.hardTokenEnvelope, index + 1),
       requestedSessionId: record.sessionId === undefined || record.sessionId === null
         ? undefined
         : singleLine(record.sessionId, `Target ${index + 1} sessionId`, 256),
@@ -1080,6 +1171,15 @@ function tokenBudgetValue(value: unknown, index: number): number | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > 2_000_000) {
     throw new Error(`Target ${index} tokenBudget must be a positive integer no greater than 2,000,000.`)
+  }
+  return value
+}
+
+/** Validate an optional separately authorized estimated-hard envelope. */
+function hardTokenEnvelopeValue(value: unknown, index: number): number | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0 || value > 2_000_000) {
+    throw new Error(`Target ${index} hardTokenEnvelope must be a positive integer no greater than 2,000,000.`)
   }
   return value
 }
@@ -1841,6 +1941,7 @@ function renderResponsibility(target: PlannedTarget, index: number, handoff?: Se
     ...(target.protectedPaths.length === 0 ? [] : [`   Protected paths: ${target.protectedPaths.join(' | ')}`]),
     ...(target.verification.length === 0 ? [] : [`   Verification: ${target.verification.join(' | ')}`]),
     ...(target.tokenBudget === undefined ? [] : [`   Token budget: ${target.tokenBudget.toLocaleString('en-US')} provider tokens (early notice only; no automatic cancellation)`]),
+    ...(target.hardTokenEnvelope === undefined ? [] : [`   Hard expenditure envelope: ${target.hardTokenEnvelope.toLocaleString('en-US')} provider tokens (estimated-hard; reserves before each request and refuses further calls after exhaustion or unknown usage; not an exact ceiling)`]),
     `   Task: ${target.task}`,
     `   Expected outcome: ${target.expectedOutcome}`,
     `   In scope: ${target.inScope.join(' | ')}`,
@@ -1927,6 +2028,7 @@ function renderTask(activity: Activity, target: Target, responsibilityId: Activi
     ...(target.prerequisites.length === 0 ? [] : [`Prerequisites: ${target.prerequisites.join(' | ')}`]),
     ...(target.conflictingWork.length === 0 ? [] : [`Known conflicting work: ${target.conflictingWork.join(' | ')}`]),
     ...(target.tokenBudget === undefined ? [] : [`Resource supervision: this responsibility has a cumulative provider-token budget of ${target.tokenBudget.toLocaleString('en-US')} tokens. The coordinator receives one early notice at the threshold and decides whether to continue, narrow, or stop the work.`]),
+    ...(target.hardTokenEnvelope === undefined ? [] : [`Expenditure envelope: this responsibility has a separately authorized estimated-hard envelope of ${target.hardTokenEnvelope.toLocaleString('en-US')} provider tokens since admission. The route reserves estimated request pressure before each provider call and refuses requests that cannot fit; after exhaustion or missing usage no further provider call is admitted. This is containment, not an exact ceiling: one in-flight request can settle above its reservation.`]),
     ...authority,
     'For meaningful progress or blockers, call report_activity_responsibility_status with the Activity ID and Responsibility ID above. That report is only your self-report; it does not mark the work verified, accepted, or complete.',
     'Work under this Session\'s own runtime, permissions, and repository context; this authorization does not grant new permissions.',
@@ -2161,4 +2263,89 @@ export function objectiveReport(events: readonly SessionEvent[], requestId: stri
 
 function normalize(value: string): string {
   return value.trim().replace(/\\/gu, '/').replace(/\/+$/u, '').toLocaleLowerCase()
+}
+
+/**
+ * Recover or reserve one estimated-hard envelope around a provider stream.
+ * @param ctx - context carrying the optional token meter and live Sessions.
+ * @param options - provider request options, including the target Session.
+ * @param next - the next provider-stream handler in the waterfall.
+ * @param envelopes - process-local envelopes keyed by Session identity.
+ * @param store - durable authorization and settlement state.
+ * @returns the governed provider stream.
+ */
+export async function* governedExpenditureStream(
+  ctx: Context,
+  options: GenerateOptions,
+  next: () => AsyncIterable<StreamChunk>,
+  envelopes: Map<string, EnvelopeEntry>,
+  store: ExpenditureEnvelopeStore,
+): AsyncIterable<StreamChunk> {
+  const sessionId = options.sessionId === undefined ? undefined : String(options.sessionId)
+  let entry = sessionId === undefined ? undefined : envelopes.get(sessionId)
+  if (sessionId !== undefined && entry === undefined) {
+    const record = await store.get(sessionId)
+    if (record !== undefined) {
+      entry = {
+        envelope: ExpenditureEnvelope.restore(
+          record.limitTokens,
+          record.consumedTokens,
+          record.unknownUsage,
+          record.exhausted,
+        ),
+        responsibilityId: record.responsibilityId,
+      }
+      envelopes.set(sessionId, entry)
+    }
+  }
+  if (entry === undefined || sessionId === undefined) {
+    yield* next()
+    return
+  }
+  const meter = ctx.get('tokenMeter') as TokenMeterReader | undefined
+  const session = ctx.sessions.get(SessionId(sessionId))
+  const estimated = meter !== undefined && session !== undefined
+    ? meter.measure(session).totalTokens
+    : Math.ceil(JSON.stringify({
+      messages: options.messages,
+      ...(options.tools === undefined ? {} : { tools: options.tools }),
+      ...(options.toolHistory === undefined ? {} : { toolHistory: options.toolHistory }),
+    }).length / 4)
+  const reservation = entry.envelope.reserve(estimated, options.maxTokens ?? 0)
+  let stream: AsyncIterable<StreamChunk>
+  try {
+    stream = next()
+  } catch (error: unknown) {
+    entry.envelope.release(reservation)
+    throw error
+  }
+  let usage: EnvelopeUsage | undefined
+  let started = false
+  try {
+    for await (const chunk of stream) {
+      started = true
+      if (chunk.type === 'usage') usage = chunk.usage
+      yield chunk
+    }
+  } finally {
+    if (started) {
+      entry.envelope.settle(reservation, usage)
+      await persistEnvelope(store, sessionId, entry).catch(() => undefined)
+    } else {
+      entry.envelope.release(reservation)
+    }
+  }
+}
+
+/** Persist the current authorization and settled state of one envelope. */
+async function persistEnvelope(store: ExpenditureEnvelopeStore, sessionId: string, entry: EnvelopeEntry): Promise<void> {
+  await store.put({
+    sessionId,
+    responsibilityId: entry.responsibilityId || 'pending',
+    limitTokens: entry.envelope.limitTokens,
+    consumedTokens: entry.envelope.consumed,
+    unknownUsage: entry.envelope.usageUnknown,
+    exhausted: entry.envelope.isExhausted,
+    updatedAt: new Date().toISOString(),
+  })
 }

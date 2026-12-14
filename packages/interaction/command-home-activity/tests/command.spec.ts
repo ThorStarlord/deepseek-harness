@@ -462,7 +462,7 @@ it('registers a discoverable command and creates, lists, and reopens without sta
     'homeActivityAssociations', 'homeActivityArtifacts', 'homeActivityHandoffs',
     'homeActivityReviews', 'homeActivityAnnotations',
     'homeActivityResponsibilities',
-    'workspaceRegistry', 'sessionPersistence', 'sessionController', 'approval',
+    'workspaceRegistry', 'sessionPersistence', 'sessionController', 'storageDomain', 'sessions', 'approval',
   ])
   const descriptor = test.ctx.commands.list(test.agent).find(command =>
     command.definitionId === '@deepseek-ai/dsh-command-home-activity',
