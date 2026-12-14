@@ -83,6 +83,14 @@ export class ExpenditureEnvelopeStore {
     return (await this.open()).get(sessionId)
   }
 
+  /** List every durable envelope after pending writes settle.
+   * @returns stored envelope records.
+   */
+  async list(): Promise<readonly ExpenditureEnvelopeRecord[]> {
+    await this.operationTail
+    return [...(await this.open()).entries()].map(([, record]) => record)
+  }
+
   /**
    * Replace one durable envelope after an authorization or settlement change.
    * @param record - complete current envelope state.

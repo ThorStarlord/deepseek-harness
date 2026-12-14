@@ -1962,3 +1962,43 @@ it('accounts for already consumed coordinator capacity when delegating', async (
   ]))).rejects.toThrow(/remaining authorized envelope/)
   expect(test.prompts).toHaveLength(0)
 })
+
+it('counts durable outstanding target envelopes after a coordinator reload', async () => {
+  const test = await harness()
+  const path = join(test.root, 'storage', 'command_home_activity_expenditure.json')
+  await mkdir(join(test.root, 'storage'), { recursive: true })
+  const coordinatorId = String(test.coordinator.session.id)
+  const coordinatorRecord = {
+    sessionId: coordinatorId,
+    responsibilityId: 'coordinator-self-governance-test',
+    limitTokens: 100_000,
+    consumedTokens: 0,
+    unknownUsage: false,
+    exhausted: false,
+    updatedAt: new Date().toISOString(),
+  }
+  const outstandingRecord = {
+    sessionId: 'session-outstanding-target',
+    responsibilityId: 'prior-responsibility',
+    limitTokens: 90_000,
+    consumedTokens: 0,
+    unknownUsage: false,
+    exhausted: false,
+    updatedAt: new Date().toISOString(),
+    coordinatorId,
+    title: 'Prior target',
+    activityName: 'Prior activity',
+  }
+  await writeFile(path, JSON.stringify({
+    unit: { name: 'command_home_activity_expenditure', version: 1 },
+    global: null,
+    tables: { envelopes: {
+      [coordinatorId]: coordinatorRecord,
+      [outstandingRecord.sessionId]: outstandingRecord,
+    } },
+  }))
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Durable outstanding refusal', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 20_000 }),
+  ]))).rejects.toThrow(/outstanding and requested/)
+  expect(test.prompts).toHaveLength(0)
+})
