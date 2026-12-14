@@ -46,6 +46,7 @@ const recordSchema = z.object({
 export const expenditureEnvelopeDomain = defineDomain({
   name: 'command_home_activity_expenditure',
   version: 1,
+  layout: 'per-record',
   tables: {
     envelopes: domainTable<string, ExpenditureEnvelopeRecord>(recordSchema),
   },

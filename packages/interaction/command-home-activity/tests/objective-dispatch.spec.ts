@@ -1687,12 +1687,11 @@ it('persists a dispatch envelope and recovers it in a fresh map', async () => {
   ])))
   const sent = receiptOf(result).targets[0]
   if (sent === undefined) throw new Error('No target was admitted')
-  const stored = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8')) as {
-    tables: { envelopes: Record<string, { sessionId: string; limitTokens: number; consumedTokens: number }> }
-  }
-  expect(stored.tables.envelopes[sent.sessionId]).toMatchObject({ sessionId: sent.sessionId, limitTokens: 10, consumedTokens: 0 })
-  const record = stored.tables.envelopes[sent.sessionId]
-  if (record === undefined) throw new Error('The dispatch did not persist an envelope')
+  const stored = JSON.parse(await readFile(join(
+    test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${sent.sessionId}.json`,
+  ), 'utf8')) as { record: { sessionId: string; limitTokens: number; consumedTokens: number } }
+  const record = stored.record
+  expect(record).toMatchObject({ sessionId: sent.sessionId, limitTokens: 10, consumedTokens: 0 })
   const store = {
     get: async () => record,
     put: async () => undefined,
@@ -1753,10 +1752,8 @@ it('releases a durable envelope after an idle collection with no report', async 
     turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
   }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
   await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
-  const stored = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8')) as {
-    tables: { envelopes: Record<string, unknown> }
-  }
-  expect(stored.tables.envelopes[sent.sessionId]).toBeUndefined()
+  const storedPath = join(test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${sent.sessionId}.json`)
+  await expect(readFile(storedPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
 it('reports a full report window as possibly incomplete', async () => {
@@ -2101,8 +2098,10 @@ it('applies the configured composition default envelope to an unenveloped Sessio
   await expect((async () => {
     for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {})())) { /* consume */ }
   })()).rejects.toThrow(/cannot admit|reservation|envelope/)
-  const stored: unknown = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8'))
-  expect(JSON.stringify(stored)).toContain('"limitTokens":100')
+  const stored = await readFile(join(
+    test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${child.id}.json`,
+  ), 'utf8')
+  expect(stored).toContain('"limitTokens": 100')
 })
 
 it('keeps an explicit envelope ahead of the composition default', async () => {
@@ -2120,6 +2119,8 @@ it('keeps an explicit envelope ahead of the composition default', async () => {
   for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {
     yield { type: 'finish', reason: { kind: 'completed' } }
   })())) { /* consume */ }
-  const stored = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8'))
-  expect(JSON.stringify(stored)).toContain('"limitTokens":10000')
+  const stored = await readFile(join(
+    test.root, 'storage', 'command_home_activity_expenditure', 'envelopes', `${child.id}.json`,
+  ), 'utf8')
+  expect(stored).toContain('"limitTokens": 10000')
 })
