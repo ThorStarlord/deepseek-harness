@@ -2027,14 +2027,25 @@ it('notifies the coordinator when provider usage is unavailable', async () => {
 it('authorizes and releases a child Session envelope through the expenditure service', async () => {
   const test = await harness()
   const service = test.ctx.get('sessionExpenditure') as {
-    authorize: (request: { sessionId: string; limitTokens: number; coordinatorId?: string; title?: string }) => Promise<void>
+    authorize: (request: {
+      sessionId: string
+      limitTokens: number
+      coordinatorId?: string
+      title?: string
+      activityName?: string
+      activityId?: string
+    }) => Promise<void>
     release: (sessionId: string) => Promise<void>
   } | undefined
   if (service === undefined) throw new Error('Expected the Session expenditure service')
   const child = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   await service.authorize({
     sessionId: String(child.id), limitTokens: 1, coordinatorId: String(test.coordinator.session.id), title: 'Child',
+    activityName: 'Child activity', activityId: 'child-activity',
   })
+  await expect(service.authorize({
+    sessionId: String(child.id), limitTokens: 2, coordinatorId: String(test.coordinator.session.id),
+  })).rejects.toThrow(/already has an estimated-hard expenditure envelope/)
   const options = {
     sessionId: child.id, provider: 'test', model: 'test',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
@@ -2042,6 +2053,7 @@ it('authorizes and releases a child Session envelope through the expenditure ser
   await expect((async () => {
     for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {})())) { /* consume */ }
   })()).rejects.toThrow(/cannot admit|reservation|envelope/)
+  await service.release(String(child.id))
   await service.release(String(child.id))
   const optionsAfter = { ...options }
   for await (const _chunk of test.ctx.waterfall('llm/stream', optionsAfter as never, () => (async function* () {
