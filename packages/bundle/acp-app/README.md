@@ -28,6 +28,8 @@ The startup provider binds stdin EOF to the launcher's bounded successful shutdo
 
 The shipped row creates sessions with `deepseek-official` and `deepseek-v4-flash`; a later patch can replace that row's complete config. The base profile owns adapters, tools, persistence, policy, settings, credentials, and the per-session workspace supplied by the ACP client.
 
+`defaultHardTokenEnvelope` is an optional `acp-app` setting. When set, the profile installs the composition-default estimated-hard envelope guard for every ACP Session, persists it on first provider admission, and refuses calls that cannot fit. It is absent by default; a deployment selects it explicitly in a profile or `--patch` overlay.
+
 -----
 
 <a id="standard-automation-workflow"></a>

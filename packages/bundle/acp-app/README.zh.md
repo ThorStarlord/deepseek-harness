@@ -28,6 +28,8 @@ kind: "package-bundle"
 
 随附配置项使用 `deepseek-official` 与 `deepseek-v4-flash` 创建会话；后续 patch 可以替换该配置项的完整配置。base profile 负责适配器、工具、持久化、策略、设置、凭据，以及 ACP client 为每个会话提供的工作区。
 
+`defaultHardTokenEnvelope` 是可选的 `acp-app` 设置。设置后，profile 会为每个 ACP 会话安装组合默认的估算硬性信封防护，在首次提供方准入时持久化，并拒绝无法容纳的调用。默认情况下未设置；部署在 profile 或 `--patch` overlay 中显式选择。
+
 -----
 
 <a id="standard-automation-workflow"></a>

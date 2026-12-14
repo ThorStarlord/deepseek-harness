@@ -110,7 +110,8 @@ interface PermissionPresetReader {
 }
 
 /** One in-memory envelope plus the responsibility that authorized it. */
-interface EnvelopeEntry {
+/** Process-local authorization and observed state for one Session envelope. */
+export interface EnvelopeEntry {
   readonly envelope: ExpenditureEnvelope
   responsibilityId: string
   readonly coordinatorId?: string

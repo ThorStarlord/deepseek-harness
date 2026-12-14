@@ -32,7 +32,8 @@ import { registerActivityCoordinationSetupTool } from './coordination-setup.ts'
 import { registerActivityCoordinationTargetsTool } from './coordination-targets.ts'
 import { registerActivityCoordinationWorkspacesTool } from './coordination-workspaces.ts'
 import { registerActivityCoordinationResponsibilitiesTool } from './coordination-responsibilities.ts'
-import { registerActivityObjectiveTools } from './objective-dispatch.ts'
+import { governedExpenditureStream, registerActivityObjectiveTools, type EnvelopeEntry } from './objective-dispatch.ts'
+import { ExpenditureEnvelopeStore } from './expenditure-store.ts'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 
 /** Stable model guidance for an objective spanning more than one registered project Workspace. */
@@ -77,6 +78,21 @@ export const inject = [
   'sessions',
   'approval',
 ]
+
+/**
+ * Install only the composition-default expenditure guard over the provider admission seam.
+ * Hosts such as ACP that do not mount the full Activity stack can use this without registering tools or commands.
+ * @param ctx - Application context providing storage-domain, Session and token-meter services.
+ * @param defaultHardTokenEnvelope - Envelope applied to Sessions with no explicit authorization.
+ */
+export function registerDefaultExpenditureGovernance(ctx: Context, defaultHardTokenEnvelope: number): void {
+  const expenditureStore = new ExpenditureEnvelopeStore(ctx)
+  ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.defaultExpenditureStoreClose')
+  const expenditureEnvelopes = new Map<string, EnvelopeEntry>()
+  ctx.on('llm/stream', (options, next) => governedExpenditureStream(
+    ctx, options, next, expenditureEnvelopes, expenditureStore, undefined, defaultHardTokenEnvelope,
+  ), { prepend: true })
+}
 
 const USAGE = `Usage: /activity create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | consider cancel | consider <activity-id> <brief-revision> <decision-question> | decisions <activity-id> | decision <activity-id> <decision-revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | ${CONFIGURATION_USAGE} | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>`
 const MAX_INPUT_BYTES = 16_384
