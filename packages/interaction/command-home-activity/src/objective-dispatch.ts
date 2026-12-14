@@ -251,9 +251,13 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
 
 /** Register the objective dispatch and collection tools.
  * @param ctx - Application context with Activity, association, responsibility, approval, and Session services.
+ * @param registrationOptions - Optional composition defaults; a default envelope governs Sessions with no explicit envelope.
  * @returns The disposer removing both registrations.
  */
-export function registerActivityObjectiveTools(ctx: Context): () => void {
+export function registerActivityObjectiveTools(
+  ctx: Context,
+  registrationOptions: { defaultHardTokenEnvelope?: number } = {},
+): () => void {
   const readOnlyTargets = new Set<string>()
   const expenditureStore = new ExpenditureEnvelopeStore(ctx)
   ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.expenditureStoreClose')
@@ -275,7 +279,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
   const stopExpenditureGuard = ctx.on('llm/stream', (options, next) =>
     governedExpenditureStream(ctx, options, next, expenditureEnvelopes, expenditureStore, (event, sessionId, entry) => {
       observeExpenditure.current?.(event, sessionId, entry)
-    }), { prepend: true })
+    }, registrationOptions.defaultHardTokenEnvelope), { prepend: true })
   const releaseExpenditure = async (sessionId: string): Promise<void> => {
     expenditureEnvelopes.delete(sessionId)
     await expenditureStore.delete(sessionId)
@@ -2501,6 +2505,7 @@ function normalize(value: string): string {
  * @param envelopes - process-local envelopes keyed by Session identity.
  * @param store - durable authorization and settlement state.
  * @param observe - optional event-driven observation sink for denial, review and missing usage.
+ * @param defaultLimit - optional composition-wide envelope for Sessions with no explicit authorization.
  * @returns the governed provider stream.
  */
 export async function* governedExpenditureStream(
@@ -2510,6 +2515,7 @@ export async function* governedExpenditureStream(
   envelopes: Map<string, EnvelopeEntry>,
   store: ExpenditureEnvelopeStore,
   observe?: (event: ExpenditureObservation, sessionId: string, entry: EnvelopeEntry) => void,
+  defaultLimit?: number,
 ): AsyncIterable<StreamChunk> {
   const sessionId = options.sessionId === undefined ? undefined : String(options.sessionId)
   let entry = sessionId === undefined ? undefined : envelopes.get(sessionId)
@@ -2530,6 +2536,16 @@ export async function* governedExpenditureStream(
         ...(record.activityId === undefined ? {} : { activityId: record.activityId }),
       }
       envelopes.set(sessionId, entry)
+    }
+  }
+  if (sessionId !== undefined && entry === undefined && defaultLimit !== undefined) {
+    entry = { envelope: new ExpenditureEnvelope(defaultLimit), responsibilityId: '' }
+    envelopes.set(sessionId, entry)
+    try {
+      await persistEnvelope(store, sessionId, entry)
+    } catch (error: unknown) {
+      envelopes.delete(sessionId)
+      throw error
     }
   }
   if (entry === undefined || sessionId === undefined) {
