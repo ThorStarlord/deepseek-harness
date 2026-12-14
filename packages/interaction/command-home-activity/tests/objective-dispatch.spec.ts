@@ -2062,3 +2062,25 @@ it('authorizes and releases a child Session envelope through the expenditure ser
     yield { type: 'finish', reason: { kind: 'completed' } }
   })())) { /* consume */ }
 })
+
+it('fails closed when a child envelope cannot be persisted', async () => {
+  const test = await harness()
+  const service = test.ctx.get('sessionExpenditure') as {
+    authorize: (request: { sessionId: string; limitTokens: number; coordinatorId?: string }) => Promise<void>
+    release: (sessionId: string) => Promise<void>
+  } | undefined
+  if (service === undefined) throw new Error('Expected the Session expenditure service')
+  const child = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const open = vi.spyOn(test.ctx.storageDomain, 'open').mockRejectedValueOnce(new Error('storage failed'))
+  await expect(service.authorize({
+    sessionId: String(child.id), limitTokens: 1, coordinatorId: String(test.coordinator.session.id),
+  })).rejects.toThrow(/storage failed|ENOENT/)
+  open.mockRestore()
+  const options = {
+    sessionId: child.id, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {
+    yield { type: 'finish', reason: { kind: 'completed' } }
+  })())) { /* consume */ }
+})
