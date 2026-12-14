@@ -2057,6 +2057,9 @@ it('authorizes and releases a child Session envelope through the expenditure ser
   })()).rejects.toThrow(/cannot admit|reservation|envelope/)
   await service.release(String(child.id))
   await service.release(String(child.id))
+  const bareChild = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  await service.authorize({ sessionId: String(bareChild.id), limitTokens: 1 })
+  await service.release(String(bareChild.id))
   const optionsAfter = { ...options }
   for await (const _chunk of test.ctx.waterfall('llm/stream', optionsAfter as never, () => (async function* () {
     yield { type: 'finish', reason: { kind: 'completed' } }
