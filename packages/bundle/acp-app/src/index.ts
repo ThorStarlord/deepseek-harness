@@ -14,8 +14,8 @@ import { z } from 'zod'
 /** Stable Cordis plugin name. */
 export const name = 'acp-app-startup'
 
-/** Launcher service required before this app can parse its invocation. */
-export const inject = ['cmdlineArgs']
+/** Launcher service required before this app can parse its invocation; Session services support the optional expenditure guard. */
+export const inject = ['cmdlineArgs', 'storageDomain', 'sessions']
 
 /** Optional ACP-only composition default for provider expenditure. */
 export const Config = z.object({
