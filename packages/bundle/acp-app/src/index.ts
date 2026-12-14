@@ -48,13 +48,11 @@ Example:
  * @param config - ACP app settings.
  */
 export function apply(ctx: Context, config: z.infer<typeof Config> = { requireHardTokenEnvelope: false }): void {
-  if (config.defaultHardTokenEnvelope !== undefined || config.requireHardTokenEnvelope) {
-    registerDefaultExpenditureGovernance(ctx, {
-      ...(config.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: config.defaultHardTokenEnvelope }),
-      requireHardTokenEnvelope: config.requireHardTokenEnvelope,
-      authoritativeDefault: true,
-    })
-  }
+  registerDefaultExpenditureGovernance(ctx, {
+    ...(config.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: config.defaultHardTokenEnvelope }),
+    requireHardTokenEnvelope: config.requireHardTokenEnvelope,
+    authoritativeDefault: true,
+  })
   const program = acpCommand()
   program.action(() => {
     exitOnStdinEnd(ctx, 'acp-app.stdin')

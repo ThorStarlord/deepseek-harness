@@ -97,13 +97,30 @@ describe('automation-only ACP bridge', () => {
     expect(harness.adapter.requests[0]?.messages.at(-1)?.content).toEqual([{ type: 'text', text: 'say hello' }])
   })
 
-  it('carries per-session metadata through creation and resume', async () => {
+  it('authorizes session-carried expenditure metadata on creation and resume', async () => {
     harness = await makeBridgeHarness({ script: [textResponse('stored')] })
+    const authorize = vi.fn(async (_sessionId: string, limitTokens: number) => ({
+      limitTokens,
+      consumedTokens: 0,
+      unknownUsage: false,
+      exhausted: false,
+    }))
+    const status = vi.fn(async () => ({
+      limitTokens: 100,
+      consumedTokens: 0,
+      unknownUsage: false,
+      exhausted: false,
+    }))
+    harness.ctx.provide('defaultSessionExpenditure', { authorize, status })
     await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
     const created = await harness.client.newSession({
       cwd: process.cwd(),
       mcpServers: [],
       _meta: { 'deepseek-harness/expenditure': { version: 1, limitTokens: 100 } },
+    })
+    expect(authorize).toHaveBeenCalledWith(created.sessionId, 100)
+    expect(created._meta).toEqual({
+      'deepseek-harness/expenditure': { limitTokens: 100, consumedTokens: 0, unknownUsage: false, exhausted: false },
     })
     await harness.client.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text: 'persist this session' }] })
     await harness.client.closeSession({ sessionId: created.sessionId })
@@ -113,8 +130,31 @@ describe('automation-only ACP bridge', () => {
       mcpServers: [],
       _meta: { 'deepseek-harness/expenditure': { version: 1, limitTokens: 200 } },
     })
-    expect(resumed).toBeDefined()
+    expect(authorize).toHaveBeenCalledWith(created.sessionId, 200)
+    expect(resumed._meta).toEqual({
+      'deepseek-harness/expenditure': { limitTokens: 100, consumedTokens: 0, unknownUsage: false, exhausted: false },
+    })
     expect(harness.ctx.agents.get(SessionId(created.sessionId))).toBeDefined()
+  })
+
+  it('refuses session-carried expenditure without a governance service', async () => {
+    harness = await makeBridgeHarness()
+    await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    await expect(harness.client.newSession({
+      cwd: process.cwd(),
+      mcpServers: [],
+      _meta: { 'deepseek-harness/expenditure': { version: 1, limitTokens: 100 } },
+    })).rejects.toThrow(/session expenditure service is unavailable/)
+  })
+
+  it('rejects malformed session expenditure metadata before creating a session', async () => {
+    harness = await makeBridgeHarness()
+    await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
+    await expect(harness.client.newSession({
+      cwd: process.cwd(),
+      mcpServers: [],
+      _meta: { 'deepseek-harness/expenditure': { version: 1, limitTokens: 0 } },
+    })).rejects.toThrow(/version 1 and an integer limitTokens/)
   })
 
   it('closes one active session without affecting its neighbor', async () => {
