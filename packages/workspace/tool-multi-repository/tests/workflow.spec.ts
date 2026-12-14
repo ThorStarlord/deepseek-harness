@@ -630,6 +630,8 @@ describe('read-only multi-repository coordination', () => {
 
   it('authorizes and releases one child envelope per repository', async () => {
     const f = await setup({ hardTokenEnvelope: 1234 })
+    const coordinate = f.ctx.tools.get('coordinate_repositories')
+    expect(coordinate?.parameters).toMatchObject({ properties: { hardTokenEnvelope: { type: 'integer' } } })
     f.parent.followup(createUserMessage({
       content: [{ type: 'text', text: 'Compare the current source and instructions in Alpha and Beta.' }],
       source: { kind: 'user' },

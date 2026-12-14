@@ -285,6 +285,12 @@ function createCoordinationTool(
           type: 'string',
           description: 'One analysis task to perform independently in each repository.',
         },
+        hardTokenEnvelope: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2_000_000,
+          description: 'Optional positive estimated-hard provider-token envelope applied to each child Session; refuses to start if the Session expenditure service is unavailable.',
+        },
       },
       required: ['repositories', 'task'],
       additionalProperties: false,
