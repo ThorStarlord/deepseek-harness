@@ -191,6 +191,7 @@ interface BridgeClient {
   closeSession: NonNullable<AcpAgent['closeSession']>
   setSessionConfigOption: NonNullable<AcpAgent['setSessionConfigOption']>
   prompt: (params: PromptRequest, options?: SendRequestOptions) => Promise<PromptResponse>
+  extMethod: (method: string, params: Record<string, unknown>) => Promise<Record<string, unknown>>
   cancel: NonNullable<AcpAgent['cancel']>
 }
 
@@ -304,6 +305,7 @@ export async function makeBridgeHarness(options: {
     setSessionConfigOption: params => client.request(methods.agent.session.setConfigOption, params),
     prompt: (params, options) => client.request(methods.agent.session.prompt, params, options),
     cancel: params => client.notify(methods.agent.session.cancel, params),
+    extMethod: (method, params) => client.request(method, params),
   }
   return harness
 }
