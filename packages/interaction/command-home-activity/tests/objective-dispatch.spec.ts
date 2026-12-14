@@ -2104,3 +2104,22 @@ it('applies the configured composition default envelope to an unenveloped Sessio
   const stored: unknown = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8'))
   expect(JSON.stringify(stored)).toContain('"limitTokens":100')
 })
+
+it('keeps an explicit envelope ahead of the composition default', async () => {
+  const test = await harness({ defaultHardTokenEnvelope: 10 })
+  const service = test.ctx.get('sessionExpenditure') as {
+    authorize: (request: { sessionId: string; limitTokens: number }) => Promise<void>
+  } | undefined
+  if (service === undefined) throw new Error('Expected the Session expenditure service')
+  const child = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  await service.authorize({ sessionId: String(child.id), limitTokens: 10_000 })
+  const options = {
+    sessionId: child.id, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(2000) }] }],
+  }
+  for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {
+    yield { type: 'finish', reason: { kind: 'completed' } }
+  })())) { /* consume */ }
+  const stored = JSON.parse(await readFile(join(test.root, 'storage', 'command_home_activity_expenditure.json'), 'utf8'))
+  expect(JSON.stringify(stored)).toContain('"limitTokens":10000')
+})
