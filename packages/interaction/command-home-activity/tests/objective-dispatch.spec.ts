@@ -1938,3 +1938,27 @@ it('notifies the coordinator when an admission is denied by the hard envelope', 
   )
   expect(statuses.some(item => item.status === 'blocked' && item.summary.includes('admission denied'))).toBe(true)
 })
+
+it('accounts for already consumed coordinator capacity when delegating', async () => {
+  const test = await harness()
+  const path = join(test.root, 'storage', 'command_home_activity_expenditure.json')
+  await mkdir(join(test.root, 'storage'), { recursive: true })
+  const record = {
+    sessionId: String(test.coordinator.session.id),
+    responsibilityId: 'coordinator-self-governance-test',
+    limitTokens: 100_000,
+    consumedTokens: 99_000,
+    unknownUsage: false,
+    exhausted: false,
+    updatedAt: new Date().toISOString(),
+  }
+  await writeFile(path, JSON.stringify({
+    unit: { name: 'command_home_activity_expenditure', version: 1 },
+    global: null,
+    tables: { envelopes: { [String(test.coordinator.session.id)]: record } },
+  }))
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Consumed coordinator refusal', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 100_000 }),
+  ]))).rejects.toThrow(/remaining authorized envelope/)
+  expect(test.prompts).toHaveLength(0)
+})
