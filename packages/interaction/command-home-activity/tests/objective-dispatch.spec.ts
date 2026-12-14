@@ -1741,3 +1741,26 @@ it('releases a durable envelope after an idle collection with no report', async 
   }
   expect(stored.tables.envelopes[sent.sessionId]).toBeUndefined()
 })
+
+it('reports a full report window as possibly incomplete', async () => {
+  const test = await harness({ approval: 'allowed-once' })
+  const args = pursueArgs(test, 'Survey a long turn', [target(test.consumerWorkspace, 'Survey the consumer module')])
+  const result = await invoke(test, PURSUE, args)
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target admitted')
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`pursue-${randomUUID()}`), name: PURSUE, arguments: JSON.stringify(args),
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  const events = [
+    event('turn/start', 0, { turn: 1 }),
+    event('user/message', 1, { source: { kind: 'user', rpcId: sent.requestId } }),
+  ]
+  for (let index = 2; index < 4_096; index += 1) events.push(event('step/start', index, { turn: 1, step: index }))
+  test.storedEvents.set(sent.sessionId, events)
+  const collected = await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  expect(collected).toContain('may be incomplete')
+  expect(collected).toContain('not proof that no report exists')
+})
