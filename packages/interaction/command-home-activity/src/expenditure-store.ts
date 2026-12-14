@@ -18,6 +18,14 @@ export interface ExpenditureEnvelopeRecord {
   readonly unknownUsage: boolean
   readonly exhausted: boolean
   readonly updatedAt: string
+  /** Coordinating Session that authorized this target envelope, when known. */
+  readonly coordinatorId?: string | undefined
+  /** Target title used in supervision notices, when known. */
+  readonly title?: string | undefined
+  /** Activity name used in supervision notices, when known. */
+  readonly activityName?: string | undefined
+  /** Activity identity used for deterministic status records, when known. */
+  readonly activityId?: string | undefined
 }
 
 const recordSchema = z.object({
@@ -28,6 +36,10 @@ const recordSchema = z.object({
   unknownUsage: z.boolean(),
   exhausted: z.boolean(),
   updatedAt: z.iso.datetime(),
+  coordinatorId: z.string().min(1).max(256).optional(),
+  title: z.string().min(1).max(200).optional(),
+  activityName: z.string().min(1).max(120).optional(),
+  activityId: z.string().min(1).max(128).optional(),
 }).strict() satisfies z.ZodType<ExpenditureEnvelopeRecord>
 
 /** Additive durable table owned by the objective route. */

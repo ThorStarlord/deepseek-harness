@@ -1820,7 +1820,6 @@ it('creates a fresh Session with a bounded knowledge handoff', async () => {
       hardTokenEnvelope: 20_000,
     }),
   ]))
-  console.log('FRESH_RESULT', result)
   const sent = receiptOf(result).targets[0]
   if (sent === undefined) throw new Error('No target was admitted')
   expect(sent.selection).toBe('created')
@@ -1881,11 +1880,11 @@ it('caps combined delegated target envelopes by the coordinator envelope', async
   }))
   await expect(invoke(test, PURSUE, pursueArgs(test, 'Oversized target refusal', [
     target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 150_000 }),
-  ]))).rejects.toThrow(/exceeds the coordinating Session's authorized envelope/)
+  ]))).rejects.toThrow(/exceeds the coordinating Session's remaining authorized envelope/)
   expect(test.prompts).toHaveLength(0)
 })
 
-it('attributes a target-reported ready status without treating it as completed', async () => {
+it('recovers a target-reported ready status without counting it as completed', async () => {
   const test = await harness()
   const result = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Status recovery', [
     target(test.consumerWorkspace, 'Read the consumer loader'),
@@ -1911,7 +1910,7 @@ it('attributes a target-reported ready status without treating it as completed',
   const collected = await invoke(test, 'collect_activity_objective_results', { sessionIds: [sent.sessionId] })
   expect(collected).toContain('Target-reported ready result')
   expect(collected).toContain('not independent verification')
-  expect(collected).toContain('Progress: 1 of 1 targets have an attributable report')
+  expect(collected).toContain('Progress: 0 of 1 targets have an attributable report')
 })
 
 it('notifies the coordinator when an admission is denied by the hard envelope', async () => {
