@@ -113,6 +113,8 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 <a id="understand-the-implementation"></a>
 目标可以设置 `freshSession: true` 并附带可选的有限 `handoff`。此时路由会创建新的根 Session，而不是复用空闲 Session；它保留所选目标的代理预设，在派发前把只读目标约束为只读权限，并把 handoff 写入投递的提示。新 Session 仍受相同的批准、Activity 关联、持久责任与硬性信封检查。若保留的上下文负担使当前 Session 的经济性不足，可使用这一显式选择，而不是自动回退。
 
+如果协调 Session 本身有持久的支出信封，每个目标都必须明确给出 `hardTokenEnvelope`，且所有目标的信封总和不得超过协调者的限额。已耗尽或用量未知的协调者会拒绝新的付费派发。这样可防止受治理的协调者通过省略字段来委派无界责任。
+
 ## 了解实现
 
 <details>

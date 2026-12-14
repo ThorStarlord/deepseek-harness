@@ -1836,3 +1836,51 @@ it('refuses a handoff without a fresh Session request', async () => {
   ]))).rejects.toThrow(/handoff requires freshSession/)
   expect(test.prompts).toHaveLength(0)
 })
+
+it('requires an explicit target envelope when the coordinator is governed', async () => {
+  const test = await harness()
+  const path = join(test.root, 'storage', 'command_home_activity_expenditure.json')
+  await mkdir(join(test.root, 'storage'), { recursive: true })
+  const record = {
+    sessionId: String(test.coordinator.session.id),
+    responsibilityId: 'coordinator-self-governance-test',
+    limitTokens: 100_000,
+    consumedTokens: 1_000,
+    unknownUsage: false,
+    exhausted: false,
+    updatedAt: new Date().toISOString(),
+  }
+  await writeFile(path, JSON.stringify({
+    unit: { name: 'command_home_activity_expenditure', version: 1 },
+    global: null,
+    tables: { envelopes: { [String(test.coordinator.session.id)]: record } },
+  }))
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Unbounded target refusal', [
+    target(test.consumerWorkspace, 'Read the consumer loader'),
+  ]))).rejects.toThrow(/requires an explicit hardTokenEnvelope/)
+  expect(test.prompts).toHaveLength(0)
+})
+
+it('caps combined delegated target envelopes by the coordinator envelope', async () => {
+  const test = await harness()
+  const path = join(test.root, 'storage', 'command_home_activity_expenditure.json')
+  await mkdir(join(test.root, 'storage'), { recursive: true })
+  const record = {
+    sessionId: String(test.coordinator.session.id),
+    responsibilityId: 'coordinator-self-governance-test',
+    limitTokens: 100_000,
+    consumedTokens: 1_000,
+    unknownUsage: false,
+    exhausted: false,
+    updatedAt: new Date().toISOString(),
+  }
+  await writeFile(path, JSON.stringify({
+    unit: { name: 'command_home_activity_expenditure', version: 1 },
+    global: null,
+    tables: { envelopes: { [String(test.coordinator.session.id)]: record } },
+  }))
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Oversized target refusal', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 150_000 }),
+  ]))).rejects.toThrow(/exceeds the coordinating Session's authorized envelope/)
+  expect(test.prompts).toHaveLength(0)
+})

@@ -113,6 +113,8 @@ Create, artifact, and review JSON are limited to 16,384 UTF-8 bytes. Each Activi
 <a id="understand-the-implementation"></a>
 A target may set `freshSession: true` with an optional bounded `handoff`. The route then creates a fresh root Session instead of reusing an idle one, preserves the selected target's agent preset, constrains a read-only target to read-only authority before dispatch, and includes the handoff in the delivered prompt. The fresh Session remains subject to the same approval, Activity linkage, durable responsibility and hard-envelope checks. Use it when retained context burden makes continuation in the current Session economically inadequate; it is an explicit choice, not an automatic fallback.
 
+If the coordinating Session itself has a durable expenditure envelope, every target must state an explicit `hardTokenEnvelope`, and the combined target envelopes must not exceed the coordinator's limit. An exhausted or usage-unknown coordinator refuses new paid dispatch. This prevents a governed coordinator from delegating an unbounded responsibility by omitting the field.
+
 ## Understand the implementation
 
 <details>
