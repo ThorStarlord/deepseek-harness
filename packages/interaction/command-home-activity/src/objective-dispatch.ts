@@ -411,6 +411,22 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
       const drafts = responsibilityDrafts(args.targets, changeKind)
       const targets = await attachAll(ctx, drafts, agent.session.id)
       await assertReadOnlyAuthority(ctx, targets)
+      const coordinatorEnvelope = await expenditureStore.get(agent.session.id)
+      if (coordinatorEnvelope !== undefined) {
+        if (coordinatorEnvelope.exhausted || coordinatorEnvelope.unknownUsage) {
+          throw new Error('The coordinating Session has an exhausted or unverified expenditure envelope and cannot dispatch further paid work.')
+        }
+        let delegated = 0
+        for (const target of targets) {
+          if (target.hardTokenEnvelope === undefined) {
+            throw new Error(`The governed coordinating Session requires an explicit hardTokenEnvelope for "${target.title}" before dispatch.`)
+          }
+          delegated += target.hardTokenEnvelope
+        }
+        if (delegated > coordinatorEnvelope.limitTokens) {
+          throw new Error(`The combined target hardTokenEnvelope (${delegated.toLocaleString('en-US')}) exceeds the coordinating Session's authorized envelope (${coordinatorEnvelope.limitTokens.toLocaleString('en-US')}). Narrow the responsibility or reduce the delegated envelopes.`)
+        }
+      }
       const delta = configurationDelta(
         ctx, existingActivity, activityName, objective, changeKind, coordinator.id, agent.session.id, targets,
       )
