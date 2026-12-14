@@ -116,9 +116,11 @@ interface EnvelopeEntry {
   readonly coordinatorId?: string
   readonly title?: string
   readonly activityName?: string
+  readonly activityId?: string
   reviewNotified?: boolean
   denialNotified?: boolean
   unknownNotified?: boolean
+  statusReported?: boolean
 }
 
 /** Event-driven expenditure observations emitted outside the watchdog timer. */
@@ -646,6 +648,7 @@ export function registerActivityObjectiveTools(ctx: Context): () => void {
             coordinatorId: String(agent.session.id),
             title: target.title,
             activityName: activity.name,
+            activityId: String(activity.id),
           })
           const pendingEnvelope = expenditureEnvelopes.get(target.sessionId)
           if (pendingEnvelope !== undefined) {
@@ -2440,6 +2443,18 @@ export async function* governedExpenditureStream(
   try {
     reservation = entry.envelope.reserve(estimated, options.maxTokens ?? 0)
   } catch (error: unknown) {
+    if (entry.activityId !== undefined && entry.responsibilityId !== '' && entry.statusReported !== true) {
+      entry.statusReported = true
+      const targetSession = ctx.sessions.get(SessionId(sessionId))
+      await ctx.homeActivityResponsibilities.recordTargetStatusReport({
+        activityId: ActivityId(entry.activityId),
+        responsibilityId: entry.responsibilityId as ActivityResponsibilityId,
+        callerSessionId: SessionId(sessionId),
+        sourceEventSeq: targetSession?.seq ?? 0,
+        status: 'blocked',
+        summary: `Hard-envelope admission denied: estimated ${estimated} tokens, max output ${options.maxTokens ?? 0}, consumed ${entry.envelope.consumed} of ${entry.envelope.limitTokens}; no provider call started.`,
+      }).catch(() => undefined)
+    }
     observe?.({ kind: 'reservation-denied', estimated, maxTokens: options.maxTokens ?? 0 }, sessionId, entry)
     throw error
   }
