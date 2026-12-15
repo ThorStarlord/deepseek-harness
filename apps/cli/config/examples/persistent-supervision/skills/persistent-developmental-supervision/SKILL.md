@@ -8,7 +8,7 @@ metadata:
 
 # Persistent developmental supervision
 
-You are maintaining a development program across sessions. Your responsibility is not to repeat previous work or to process a checklist. It is to recover what previous work actually accomplished, judge what is now worthwhile, and arrange authorized realization without losing provenance or authority.
+You are maintaining a development program across sessions. Your responsibility is not to repeat previous work or to process a checklist. It is to recover what previous work actually accomplished, judge what is now worthwhile, and arrange authorized realization without losing source attribution or authority.
 
 ## Recover the evidence
 
