@@ -2244,3 +2244,63 @@ it('keeps a session-carried envelope ahead of a composition default', async () =
   )) { /* consume */ }
   expect(entries.get(sessionId)?.envelope.limitTokens).toBe(500)
 })
+
+it('restores a pending reservation as blocked and admits no provider call', async () => {
+  const test = await harness()
+  const sessionId = randomUUID()
+  const record = {
+    sessionId, responsibilityId: 'pending', limitTokens: 100, consumedTokens: 10,
+    unknownUsage: false, exhausted: false, pendingReservation: true, updatedAt: new Date().toISOString(),
+  }
+  const store = { get: async () => record, put: async () => undefined, delete: async () => undefined }
+  let invocations = 0
+  const options = {
+    sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  await expect((async () => {
+    for await (const _chunk of governedExpenditureStream(
+      test.ctx, options as never, () => { invocations += 1; return (async function* () {})() },
+      new Map(), store as never,
+    )) { /* consume */ }
+  })()).rejects.toThrow(/envelope/)
+  expect(invocations).toBe(0)
+})
+
+it('keeps durable session-carried provenance ahead of a process default', async () => {
+  const test = await harness()
+  const sessionId = randomUUID()
+  const record = {
+    sessionId, responsibilityId: 'pending', limitTokens: 500, consumedTokens: 0,
+    unknownUsage: false, exhausted: false, sessionCarried: true, updatedAt: new Date().toISOString(),
+  }
+  const entries = new Map()
+  const store = { get: async () => record, put: async () => undefined, delete: async () => undefined }
+  const options = {
+    sessionId, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  for await (const _chunk of governedExpenditureStream(
+    test.ctx, options as never, () => (async function* () {})(),
+    entries, store as never, undefined, 1000, false, true,
+  )) { /* consume */ }
+  expect(entries.get(sessionId)?.envelope.limitTokens).toBe(500)
+})
+
+it('preserves settled consumption when a session-carried authorization replaces the limit', async () => {
+  const test = await harness()
+  registerDefaultExpenditureGovernance(test.ctx)
+  const sessionId = randomUUID()
+  const store = new ExpenditureEnvelopeStore(test.ctx)
+  await store.put({
+    sessionId, responsibilityId: 'pending', limitTokens: 100, consumedTokens: 50,
+    unknownUsage: false, exhausted: false, updatedAt: new Date().toISOString(),
+  })
+  type ExpenditureStatus = { limitTokens: number; consumedTokens: number; unknownUsage: boolean; exhausted: boolean }
+  const service = test.ctx.get('defaultSessionExpenditure') as {
+    authorize(sessionId: string, limitTokens: number): Promise<ExpenditureStatus>
+  }
+  expect(await service.authorize(sessionId, 200)).toEqual({
+    limitTokens: 200, consumedTokens: 50, unknownUsage: false, exhausted: false,
+  })
+})

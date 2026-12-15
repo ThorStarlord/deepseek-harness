@@ -84,6 +84,7 @@ interface SessionExpenditure {
 interface SessionExpenditureService {
   authorize(sessionId: string, limitTokens: number): Promise<SessionExpenditure>
   status(sessionId: string): Promise<SessionExpenditure | undefined>
+  release?(sessionId: string): void
 }
 
 /**
@@ -281,6 +282,8 @@ export function apply(ctx: Context, config: AcpConfig): void {
       } catch (error: unknown) {
         sessions.delete(sessionId)
         await record.close('session/new activation failed')
+        const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+        expenditureService?.release?.(sessionId)
         throw error
       }
     },
@@ -340,6 +343,8 @@ export function apply(ctx: Context, config: AcpConfig): void {
         } catch (error: unknown) {
           sessions.delete(sessionId)
           await record.close('session/resume option discovery failed')
+          const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+          expenditureService?.release?.(sessionId)
           throw error
         }
       })().finally(() => { activating.delete(sessionId) })
@@ -409,6 +414,8 @@ export function apply(ctx: Context, config: AcpConfig): void {
         throw internalError(`session close failed: ${errorChain(error)}`)
       } finally {
         if (sessions.get(sessionId) === record) sessions.delete(sessionId)
+        const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+        expenditureService?.release?.(sessionId)
       }
       return {}
     },
@@ -476,9 +483,11 @@ export function apply(ctx: Context, config: AcpConfig): void {
     // prompt stops before any descendant or persistence drain can block.
     quiescing = (async () => {
       const disposals = await Promise.allSettled(records.map(record => record.close('ACP bridge disposed')))
+      const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
       for (const record of records) {
         /* v8 ignore next -- closed blocks concurrent handlers; each captured record remains mapped until this loop. */
         if (sessions.get(record.agent.session.id) === record) sessions.delete(record.agent.session.id)
+        expenditureService?.release?.(String(record.agent.session.id))
       }
       const failures: unknown[] = []
       for (const result of disposals) {

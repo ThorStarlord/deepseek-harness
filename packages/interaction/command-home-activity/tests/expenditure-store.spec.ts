@@ -37,15 +37,15 @@ describe('ExpenditureEnvelopeStore', () => {
     const test = storeHarness()
     await test.store.put(record)
     expect(await test.store.get('session-test')).toEqual(record)
-    expect(test.opens()).toBe(2)
+    expect(test.opens()).toBe(4)
   })
 
-  it('reuses one domain open for later writes and deletes', async () => {
+  it('reopens fresh domains for later reads and writes', async () => {
     const test = storeHarness()
     await test.store.put(record)
     await test.store.delete('session-test')
     expect(await test.store.get('session-test')).toBeUndefined()
-    expect(test.opens()).toBe(2)
+    expect(test.opens()).toBe(6)
   })
 })
 
@@ -98,4 +98,29 @@ it('continues the write queue after one failed write', async () => {
   await store.put(record)
   expect(writes).toBe(2)
   await store.close()
+})
+
+it('sees a later write from another store instance on the next read', async () => {
+  const rows = new Map<string, ExpenditureEnvelopeRecord>()
+  const ctx = {
+    storageDomain: {
+      async open() {
+        const snapshot = new Map(rows)
+        return {
+          table: () => ({
+            get: (key: string) => snapshot.get(key),
+            put: (key: string, value: ExpenditureEnvelopeRecord) => { snapshot.set(key, value); rows.set(key, value) },
+            delete: (key: string) => { snapshot.delete(key); rows.delete(key) },
+          }),
+          async close() {},
+        }
+      },
+    },
+  }
+  const first = new ExpenditureEnvelopeStore(ctx as never)
+  const second = new ExpenditureEnvelopeStore(ctx as never)
+  await first.put(record)
+  expect((await first.get('session-test'))?.consumedTokens).toBe(400)
+  await second.put({ ...record, consumedTokens: 700, updatedAt: '2026-12-13T00:00:01.000Z' })
+  expect((await first.get('session-test'))?.consumedTokens).toBe(700)
 })

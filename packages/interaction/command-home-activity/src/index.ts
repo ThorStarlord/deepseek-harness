@@ -123,13 +123,21 @@ export function registerDefaultExpenditureGovernance(
       if (previous === undefined) {
         const record = await expenditureStore.get(sessionId)
         if (record !== undefined) {
+          const pending = record.pendingReservation === true
           previous = {
-            envelope: ExpenditureEnvelope.restore(record.limitTokens, record.consumedTokens, record.unknownUsage, record.exhausted),
+            envelope: ExpenditureEnvelope.restore(
+              record.limitTokens,
+              record.consumedTokens,
+              record.unknownUsage || pending,
+              record.exhausted || pending,
+            ),
             responsibilityId: record.responsibilityId,
             ...(record.coordinatorId === undefined ? {} : { coordinatorId: record.coordinatorId }),
             ...(record.title === undefined ? {} : { title: record.title }),
             ...(record.activityName === undefined ? {} : { activityName: record.activityName }),
             ...(record.activityId === undefined ? {} : { activityId: record.activityId }),
+            ...(record.sessionCarried === true ? { sessionCarried: true } : {}),
+            ...(pending ? { pendingReservation: true } : {}),
           }
         }
       }
@@ -157,6 +165,9 @@ export function registerDefaultExpenditureGovernance(
         exhausted: entry.envelope.isExhausted,
       }
     },
+    release(sessionId: string) {
+      expenditureEnvelopes.delete(sessionId)
+    },
     async status(sessionId: string) {
       const entry = expenditureEnvelopes.get(sessionId)
       if (entry !== undefined) {
@@ -169,11 +180,12 @@ export function registerDefaultExpenditureGovernance(
       }
       const record = await expenditureStore.get(sessionId)
       if (record === undefined) return undefined
+      const pending = record.pendingReservation === true
       return {
         limitTokens: record.limitTokens,
         consumedTokens: record.consumedTokens,
-        unknownUsage: record.unknownUsage,
-        exhausted: record.exhausted,
+        unknownUsage: record.unknownUsage || pending,
+        exhausted: record.exhausted || pending,
       }
     },
   })
