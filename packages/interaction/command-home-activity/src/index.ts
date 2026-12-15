@@ -17,6 +17,8 @@ import {
 } from './strategic-command.ts'
 import { executeActivityDelegation, renderActivityDelegation } from './delegation-command.ts'
 import { executeActivityContinuation } from './continuation-command.ts'
+import { executeActivityMandateCommand } from './mandate-command.ts'
+import { StandingMandateStore } from './standing-mandate.ts'
 import {
   createActivityStrategicDeliberationController,
   renderActivityStrategicDeliberation,
@@ -50,6 +52,7 @@ const OBJECTIVE_COORDINATION_GUIDANCE = [
   'Call list_coordination_workspaces to identify the exact registered Workspace roots, then call pursue_activity_objective with one bounded responsibility per project. It presents the Activity, the existing or newly created root Sessions, the links, and the exact responsibilities as one owner approval; on allow it creates the missing root Sessions and Activity, dispatches one prompt per target, and records durable responsibility facts.',
   'Choose changeKind deliberately: read-only for investigations, analysis for artifact-only work, and implementation only when the owner explicitly requests repository changes. Implementation requires each target\'s repository-relative allowedPaths and should list verification; it authorizes edits only inside that scope and still forbids commit, push, merge, deploy, publish, and permission changes.',
   'Set a separately authorized hardTokenEnvelope when a responsibility could spend a meaningful amount: it reserves estimated input pressure before each provider call, refuses calls that cannot fit, and blocks later calls after an overshoot or missing usage. It is estimated containment, not an exact ceiling; tokenBudget remains only an early notice. State that limit in the responsibility review.',
+  'When the owner has issued a bounded standing mandate for this exact Activity and supervising Session, include its mandateId in pursue_activity_objective. The mandate must already select every target Workspace and Session, authorize the changeKind, and provide an explicit hardTokenEnvelope for each target. The route reserves each target envelope from the mandate cumulative allocation before admission; it does not infer a mandate from general permission or reuse a mandate for another Activity.',
   'Treat a hard envelope as a mix of consumed, reserved, estimated request cost and remaining productive capacity, not just a percentage. If a responsibility cannot economically continue in its current Session despite unspent authorization, consider context reduction, a fresh Session with a bounded knowledge handoff (freshSession with handoff), narrowing, reuse of established evidence, a more suitable specialist, an explicitly justified extension, or concluding with useful partial results. Preparations consume resources; preserve authority and resource enforcement across every alternative.',
   'Plan a reserve for collection and closure when choosing your own envelope and target envelopes; do not assign all available authorization to target work. A denied admission records a durable blocked status, which is the termination explanation and does not require another paid model call merely to restate it.',
   'After dispatch, call collect_activity_objective_results with exactly the Session ids in its receipt. Collection is non-blocking by default: if a target is still running, report which targets are running and wait for the progress notice rather than polling or silently blocking; use waitMs only for an explicit bounded wait. Collect the attributed target reports before integrating or committing target work, then consolidate them and state uncertainty. For implementation, inspect the exact target working trees, read the actual changed paths from git, and run or confirm the listed verification before declaring the objective accomplished. Record that independent evidence with record_activity_verification, including the exact responsibilityId returned by collection and any detected-scope conflict; host-side verification records unavailable evidence, no-op implementation, and scope violations without treating them as success. Do not create child agents for the individual repositories and do not perform their investigations in this conversation.',
@@ -264,14 +267,16 @@ function parseCommand(rawInput: string): ActivityCommand {
 /** Register `/activity` against the durable Activity service. */
 export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
   const strategicDeliberation = createActivityStrategicDeliberationController(ctx)
+  const mandateStore = new StandingMandateStore(ctx)
+  ctx.effect(() => () => mandateStore.close(), 'Activity standing-mandate store close')
   ctx.effect(() => strategicDeliberation.register(), 'Activity Strategic Deliberation recorder')
   ctx.effect(() => ctx.commands.register({
     definitionId: CommandDefinitionId('@deepseek-ai/dsh-command-home-activity'),
     name: 'activity',
-    description: 'Create, list, reopen, associate, explicitly assess, and explicitly reconsider saved Activities; apply one owner-reviewed coordination configuration proposal; record external handoffs, artifact pointers, coordination notes, and outcome reviews; explicitly delegate one DSH-native task or one-shot Codex or Claude Code task, or start a new provider request under the saved objective and a selected in-scope statement',
-    input: { hint: `create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | consider cancel | consider <activity-id> <brief-revision> <decision-question> | decisions <activity-id> | decision <activity-id> <decision-revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | ${CONFIGURATION_USAGE} | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>` },
+    description: 'Create, list, reopen, associate, explicitly assess, and explicitly reconsider saved Activities; apply one owner-reviewed coordination configuration proposal; record external handoffs, artifact pointers, coordination notes, and outcome reviews; explicitly delegate one DSH-native task or one-shot Codex or Claude Code task, or start a new provider request under the saved objective and a selected in-scope statement; issue, inspect, and revoke owner-authorized bounded standing mandates',
+    input: { hint: `create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | consider cancel | consider <activity-id> <brief-revision> <decision-question> | decisions <activity-id> | decision <activity-id> <decision-revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | ${CONFIGURATION_USAGE} | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | mandate issue <JSON> | mandate list | mandate status <mandate-id> | mandate revoke <mandate-id> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>` },
     recordInput: false,
-    handler: invocation => execute(ctx, invocation, strategicDeliberation),
+    handler: invocation => execute(ctx, invocation, strategicDeliberation, mandateStore),
   }))
   ctx.effect(() => registerActivityStrategicBriefTool(ctx), 'Activity Strategic Brief recorder')
   ctx.effect(() => registerActivityResponsibilityStatusTool(ctx), 'Activity responsibility status reporter')
@@ -281,6 +286,7 @@ export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
   ctx.effect(() => registerActivityCoordinationResponsibilitiesTool(ctx), 'Activity responsibility recovery view')
   ctx.effect(() => registerActivityObjectiveTools(ctx, {
     ...(config.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: config.defaultHardTokenEnvelope }),
+    standingMandates: mandateStore,
   }), 'Activity objective dispatch and result collection')
   ctx.inject(['systemPrompt'], (scope) => {
     scope.effect(() => scope.systemPrompt.context({
@@ -306,9 +312,12 @@ async function execute(
   ctx: Context,
   invocation: CommandInvocation,
   strategicDeliberation: ReturnType<typeof createActivityStrategicDeliberationController>,
+  mandateStore: StandingMandateStore,
 ): Promise<CommandResult> {
   const handoffResult = await executeActivityHandoffCommand(ctx, invocation)
   if (handoffResult !== undefined) return handoffResult
+  const mandateResult = await executeActivityMandateCommand(ctx, invocation, mandateStore)
+  if (mandateResult !== undefined) return mandateResult
   const annotationResult = await executeActivityAnnotationCommand(ctx, invocation)
   if (annotationResult !== undefined) return annotationResult
   const associationResult = await executeAssociationCommand(ctx, invocation)

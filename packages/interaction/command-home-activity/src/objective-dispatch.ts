@@ -20,6 +20,7 @@ import { isAbsolute, join } from 'node:path'
 import { captureDirtyPathSet, captureRepositoryEvidence, compareRepositoryEvidence, type RepositoryEvidence } from './repository-evidence.ts'
 import { ExpenditureEnvelope, type EnvelopeUsage } from './expenditure-envelope.ts'
 import { ExpenditureEnvelopeStore } from './expenditure-store.ts'
+import { StandingMandateStore, type StandingMandateSummary } from './standing-mandate.ts'
 import { EXPENDITURE_REVIEW_RATIO, StallWatchdog } from './stall-watchdog.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -118,6 +119,10 @@ export interface EnvelopeEntry {
   readonly title?: string
   readonly activityName?: string
   readonly activityId?: string
+  /** Owner-issued standing mandate that reserved this envelope's allocation. */
+  readonly mandateId?: string
+  /** Exact standing-mandate reservation settled when this envelope is released. */
+  readonly mandateReservationId?: string
   /** Session-carried authorization outranks a composition default. */
   sessionCarried?: boolean
   /** A provider request is admitted and its settlement is not yet durable. */
@@ -261,11 +266,15 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
  */
 export function registerActivityObjectiveTools(
   ctx: Context,
-  registrationOptions: { defaultHardTokenEnvelope?: number } = {},
+  registrationOptions: { defaultHardTokenEnvelope?: number; standingMandates?: StandingMandateStore } = {},
 ): () => void {
   const readOnlyTargets = new Set<string>()
   const expenditureStore = new ExpenditureEnvelopeStore(ctx)
-  ctx.effect(() => () => { void expenditureStore.close() }, 'command-home-activity.expenditureStoreClose')
+  const mandateStore = registrationOptions.standingMandates ?? new StandingMandateStore(ctx)
+  ctx.effect(() => () => expenditureStore.close(), 'command-home-activity.expenditureStoreClose')
+  if (registrationOptions.standingMandates === undefined) {
+    ctx.effect(() => () => mandateStore.close(), 'command-home-activity.standingMandateStoreClose')
+  }
   const expenditureEnvelopes = new Map<string, EnvelopeEntry>()
   const stopReadOnlyGuard = ctx.tools.guard((execution) => {
     const sessionId = execution.agent?.session.id
@@ -286,6 +295,22 @@ export function registerActivityObjectiveTools(
       observeExpenditure.current?.(event, sessionId, entry)
     }, registrationOptions.defaultHardTokenEnvelope), { prepend: true })
   const releaseExpenditure = async (sessionId: string): Promise<void> => {
+    const entry = expenditureEnvelopes.get(sessionId)
+    let reservationId = entry?.mandateReservationId
+    let consumed = entry?.envelope.consumed
+    let unknownUsage = entry?.envelope.usageUnknown === true || entry?.pendingReservation === true
+    if (entry === undefined) {
+      const record = await expenditureStore.get(sessionId)
+      reservationId = record?.mandateReservationId
+      consumed = record?.consumedTokens
+      unknownUsage = record?.unknownUsage === true || record?.pendingReservation === true
+    }
+    if (reservationId !== undefined) {
+      await mandateStore.settleReservation(reservationId, {
+        consumedTokens: consumed ?? 0,
+        unknownUsage: unknownUsage === true,
+      })
+    }
     expenditureEnvelopes.delete(sessionId)
     await expenditureStore.delete(sessionId)
   }
@@ -467,6 +492,7 @@ export function registerActivityObjectiveTools(
     parameters: {
       activityName: { type: 'string', required: true, description: 'Short exact Activity name derived from the objective; an existing Activity with exactly this name is reused, otherwise it is created with this objective.' },
       objective: { type: 'string', required: true, description: 'One-line objective, echoed in the approval review and recorded when the Activity is created.' },
+      mandateId: { type: 'string', description: 'Optional owner-issued standing-mandate id for this exact Activity and supervising Session. When present, the supervisor must match the mandate, every target Workspace, Session and change kind must be in its scope, and the target hard envelopes are reserved from its cumulative allocation instead of requesting a new one-shot approval. The existing one-shot route remains the default when this is omitted.' },
       changeKind: { type: 'string', description: 'One of read-only, analysis, or implementation. Defaults to read-only. implementation authorizes repository file changes only inside each target\'s allowedPaths and requires at least one allowed path per target; analysis allows artifact/receipt creation only. The owner sees this authority in the one approval.' },
       targets: {
         type: 'array',
@@ -504,10 +530,62 @@ export function registerActivityObjectiveTools(
       const objective = singleLine(args.objective, 'Objective', 2_000)
       const changeKind = objectiveChangeKind(args.changeKind)
       const existingActivity = findActivity(ctx, activityName)
+      let mandate: StandingMandateSummary | undefined
+      if (args.mandateId !== undefined) {
+        const parsedMandateId = z.uuid().safeParse(args.mandateId)
+        if (!parsedMandateId.success) throw new Error('mandateId must be a UUID.')
+        mandate = await mandateStore.get(parsedMandateId.data)
+        if (mandate === undefined) throw new Error(`No standing mandate has id ${parsedMandateId.data}.`)
+        if (existingActivity === undefined || mandate.mandate.activityId !== String(existingActivity.id)) {
+          throw new Error('A standing mandate can be used only with its exact existing Activity and Activity name.')
+        }
+        if (mandate.mandate.supervisorSessionId !== String(agent.session.id)) {
+          throw new Error('This Session is not the supervisor authorized by the standing mandate.')
+        }
+        if (!mandate.active) {
+          throw new Error('The standing mandate is revoked, expired, or has unknown settled usage and cannot authorize new dispatch.')
+        }
+      }
       const coordinator = requireCoordinatorWorkspace(ctx, agent)
       const drafts = responsibilityDrafts(args.targets, changeKind)
       const targets = await attachAll(ctx, drafts, agent.session.id)
       await assertReadOnlyAuthority(ctx, targets)
+      if (mandate !== undefined) {
+        const record = mandate.mandate
+        if (changeKind === 'implementation' || !record.allowedChangeKinds.includes(changeKind)) {
+          throw new Error(
+            `The standing mandate does not authorize ${changeKind} responsibilities; `
+            + `its bounded kinds are ${record.allowedChangeKinds.join(', ')}.`,
+          )
+        }
+        if (new Set(targets.map(target => target.sessionId)).size !== targets.length) {
+          throw new Error('A standing mandate may target each selected Session only once per objective.')
+        }
+        for (const target of targets) {
+          if (target.selection !== 'explicit') {
+            throw new Error(
+              `Target "${target.title}" must explicitly select its Session under a standing mandate. `
+              + 'Automatic or fresh Session selection could substitute a Session the owner did not authorize.',
+            )
+          }
+          if (
+            !record.workspaceIds.includes(target.workspaceId)
+            || target.sessionId === null
+            || !record.targetSessionIds.includes(target.sessionId)
+          ) {
+            throw new Error(
+              `Target "${target.title}" is outside the Workspaces or Sessions selected by the standing mandate. `
+              + 'A mandate requires existing selected target Sessions; it does not create new ones.',
+            )
+          }
+          if (target.hardTokenEnvelope === undefined) {
+            throw new Error(
+              `The standing mandate requires an explicit hardTokenEnvelope for "${target.title}" `
+              + 'so it can reserve cumulative allocation before dispatch.',
+            )
+          }
+        }
+      }
       const coordinatorEnvelope = await expenditureStore.get(agent.session.id)
       if (coordinatorEnvelope !== undefined) {
         if (coordinatorEnvelope.exhausted || coordinatorEnvelope.unknownUsage) {
@@ -545,12 +623,22 @@ export function registerActivityObjectiveTools(
       )
       const handoffs = await sessionHandoffs(ctx, targets, exec.signal)
       const review = renderReview(objective, activityName, existingActivity, coordinator.path, targets, delta, handoffs)
-      const reviewedFacts = JSON.stringify([existingActivity ?? null, coordinator, targets, delta])
+        + (mandate === undefined ? '' : `\nStanding mandate: ${mandate.mandate.id} — allocation `
+          + `${mandate.mandate.allocationTokens.toLocaleString('en-US')} tokens; `
+          + `reserved ${mandate.reservedTokens.toLocaleString('en-US')}; `
+          + `settled ${mandate.settledTokens.toLocaleString('en-US')}; `
+          + `available ${mandate.availableTokens.toLocaleString('en-US')}. `
+          + 'This dispatch reserves each target\'s hard envelope from that allocation before admission.')
+      const reviewedFacts = JSON.stringify([
+        existingActivity ?? null, coordinator, targets, delta, mandate?.mandate.id ?? null,
+      ])
 
       // Trusted autonomy is an owner-selected deployment mode, never something the model can
       // assert: it is read from the Host process environment, which only the owner controls.
       let authorization = 'trusted-autonomy'
-      if (!trustedAutonomy()) {
+      if (mandate !== undefined) {
+        authorization = 'standing-mandate'
+      } else if (!trustedAutonomy()) {
         const outcome = await ctx.approval.request({
           agent,
           toolName: PURSUE,
@@ -582,8 +670,19 @@ export function registerActivityObjectiveTools(
       const currentDelta = configurationDelta(
         ctx, currentActivity, activityName, objective, changeKind, currentCoordinator.id, agent.session.id, currentTargets,
       )
-      if (reviewedFacts !== JSON.stringify([currentActivity ?? null, currentCoordinator, currentTargets, currentDelta])) {
-        return 'Nothing was linked, recorded or prompted: the reviewed Activity, target or configuration changed. Prepare a fresh objective.'
+      if (reviewedFacts !== JSON.stringify([
+        currentActivity ?? null, currentCoordinator, currentTargets, currentDelta, mandate?.mandate.id ?? null,
+      ])) {
+        return 'Nothing was linked, recorded or prompted: the reviewed Activity, target or configuration changed. '
+          + 'Prepare a fresh objective.'
+      }
+      let currentMandate: StandingMandateSummary | undefined
+      if (mandate !== undefined) {
+        currentMandate = await mandateStore.get(mandate.mandate.id)
+        if (currentMandate === undefined || !currentMandate.active) {
+          return 'Nothing was linked, recorded or prompted: the standing mandate is no longer active. '
+            + 'Revoked, expired, or unknown-usage mandates cannot authorize new dispatch.'
+        }
       }
 
       // The approval covers this creation and the creation of one root Session in each target
@@ -695,6 +794,42 @@ export function registerActivityObjectiveTools(
           title: target.title,
           activityName: activity.name,
         }, state.cursor, Date.now(), target.tokenBudget, tokenBaseline ?? 0)
+        let mandateReservationId: string | undefined
+        if (currentMandate !== undefined) {
+          let priorTargetEnvelope = expenditureEnvelopes.has(target.sessionId)
+          if (!priorTargetEnvelope) {
+            try {
+              priorTargetEnvelope = (await expenditureStore.get(target.sessionId)) !== undefined
+            } catch (error: unknown) {
+              interruption = `No prompt was sent to ${target.title}: the existing target expenditure state `
+                + `could not be read (${error instanceof Error ? error.message : 'unknown failure'}).`
+              break
+            }
+          }
+          if (priorTargetEnvelope) {
+            interruption = `No prompt was sent to ${target.title}: that target already has an open or durable `
+              + 'expenditure envelope. Collect or release it before dispatching under a standing mandate; the route '
+              + 'will not overwrite prior containment or an outstanding mandate reservation.'
+            break
+          }
+          if (target.hardTokenEnvelope === undefined) {
+            interruption = `No prompt was sent to ${target.title}: the standing mandate requires an explicit `
+              + 'hardTokenEnvelope so allocation can be reserved before admission.'
+            break
+          }
+          try {
+            const reservation = await mandateStore.reserve({
+              mandateId: currentMandate.mandate.id,
+              targetSessionId: target.sessionId,
+              amountTokens: target.hardTokenEnvelope,
+            })
+            mandateReservationId = reservation.id
+          } catch (error: unknown) {
+            interruption = `No prompt was sent to ${target.title}: the standing mandate could not reserve `
+              + `cumulative allocation (${error instanceof Error ? error.message : 'unknown failure'}).`
+            break
+          }
+        }
         if (target.hardTokenEnvelope !== undefined) {
           expenditureEnvelopes.set(target.sessionId, {
             envelope: new ExpenditureEnvelope(target.hardTokenEnvelope),
@@ -703,6 +838,8 @@ export function registerActivityObjectiveTools(
             title: target.title,
             activityName: activity.name,
             activityId: String(activity.id),
+            ...(currentMandate === undefined ? {} : { mandateId: currentMandate.mandate.id }),
+            ...(mandateReservationId === undefined ? {} : { mandateReservationId }),
           })
           const pendingEnvelope = expenditureEnvelopes.get(target.sessionId)
           if (pendingEnvelope !== undefined) {
@@ -711,7 +848,14 @@ export function registerActivityObjectiveTools(
             } catch (error: unknown) {
               expenditureEnvelopes.delete(target.sessionId)
               supervisor.retract(target.sessionId)
-              interruption = `No prompt was sent to ${target.title}: the durable expenditure authorization could not be recorded (${error instanceof Error ? error.message : 'unknown failure'}).`
+              if (mandateReservationId !== undefined) {
+                await mandateStore.settleReservation(mandateReservationId, {
+                  consumedTokens: 0,
+                  unknownUsage: false,
+                }).catch(() => undefined)
+              }
+              interruption = `No prompt was sent to ${target.title}: the durable expenditure authorization `
+                + `could not be recorded (${error instanceof Error ? error.message : 'unknown failure'}).`
               break
             }
           }
@@ -721,7 +865,8 @@ export function registerActivityObjectiveTools(
             await expenditureStore.delete(target.sessionId)
           } catch (error: unknown) {
             supervisor.retract(target.sessionId)
-            interruption = `No prompt was sent to ${target.title}: the prior durable expenditure state could not be cleared (${error instanceof Error ? error.message : 'unknown failure'}).`
+            interruption = `No prompt was sent to ${target.title}: the prior durable expenditure state `
+              + `could not be cleared (${error instanceof Error ? error.message : 'unknown failure'}).`
             break
           }
         }
@@ -729,7 +874,7 @@ export function registerActivityObjectiveTools(
         else readOnlyTargets.delete(target.sessionId)
         let delivery: Awaited<ReturnType<typeof deliver>>
         try {
-          delivery = await deliver(ctx, activity, agent, target, baseline, exec.signal)
+          delivery = await deliver(ctx, activity, agent, target, baseline, exec.signal, currentMandate?.mandate.id)
         } catch (error: unknown) {
           readOnlyTargets.delete(target.sessionId)
           try {
@@ -770,6 +915,15 @@ export function registerActivityObjectiveTools(
             }
           }
         }
+        let mandateLinkFailed = false
+        if (mandateReservationId !== undefined && delivery.kind !== 'admission-unavailable') {
+          try {
+            await mandateStore.linkReservation(mandateReservationId, String(delivery.responsibilityId))
+          } catch (error: unknown) {
+            interruption = `Prompt handling for ${target.title} reached ${delivery.kind}, but the standing-mandate reservation could not be linked to its responsibility (${error instanceof Error ? error.message : 'unknown failure'}). Inspect the mandate reservations before continuing; no further prompts were sent.`
+            mandateLinkFailed = true
+          }
+        }
         if (delivery.kind === 'admission-unavailable') {
           interruption = `Prompt not sent to ${target.title}: ${delivery.reason}. Inspect the responsibility ledger before retrying. Remaining prompts were not sent.`
           break
@@ -796,6 +950,10 @@ export function registerActivityObjectiveTools(
           requestId: delivery.requestId,
           afterSeq: state.cursor,
         })
+        if (mandateLinkFailed) break
+      }
+      if (currentMandate !== undefined) {
+        currentMandate = await mandateStore.get(currentMandate.mandate.id) ?? currentMandate
       }
       const receipt: ObjectiveReceipt = {
         activityId: String(activity.id),
@@ -805,6 +963,7 @@ export function registerActivityObjectiveTools(
       }
       return [
         `Objective authorization (${authorization}): ${activity.name}`,
+        ...(currentMandate === undefined ? [] : [`Standing mandate: ${currentMandate.mandate.id} — cumulative allocation ${currentMandate.mandate.allocationTokens.toLocaleString('en-US')} tokens; reserved ${currentMandate.reservedTokens.toLocaleString('en-US')}; settled ${currentMandate.settledTokens.toLocaleString('en-US')}; available ${currentMandate.availableTokens.toLocaleString('en-US')}.`]),
         `Objective: ${objective}`,
         applied.length === 0 ? 'Configuration: already complete; nothing new was linked.' : `Configuration applied: ${applied.join('; ')}.`,
         ...(recorded.length === 0 ? [] : ['Durable responsibilities recorded:', ...recorded.map(item => `- ${item}`)]),
@@ -1503,11 +1662,12 @@ async function deliver(
   target: Target,
   baseline: RepositoryEvidence | undefined,
   signal: AbortSignal,
+  mandateId?: string,
 ): Promise<Delivery> {
   let responsibilityId: ActivityResponsibilityId
   let requestId: string
   try {
-    const recorded = await recordResponsibility(ctx, activity, agent, target, baseline)
+    const recorded = await recordResponsibility(ctx, activity, agent, target, baseline, mandateId)
     responsibilityId = recorded.responsibilityId
     requestId = recorded.requestId
   } catch (error: unknown) {
@@ -1522,7 +1682,7 @@ async function deliver(
       requestId: requestId as SessionRequestId,
       sessionId: SessionId(target.sessionId),
       mode: 'queue',
-      content: [promptPart(renderTask(activity, target, responsibilityId))],
+      content: [promptPart(renderTask(activity, target, responsibilityId, mandateId))],
     }, signal)
     admitted = result.accepted === true
   } catch (_error: unknown) {
@@ -1538,9 +1698,12 @@ async function deliver(
 }
 
 /** Make the authorized scope and its enforcement boundary explicit in the durable proposal. */
-function durableAuthorization(target: ResponsibilityDraft): { inScope: string[]; outOfScope: string[] } {
+function durableAuthorization(target: ResponsibilityDraft, mandateId?: string): { inScope: string[]; outOfScope: string[] } {
   const inScope = [...target.inScope]
   const outOfScope = [...target.outOfScope]
+  if (mandateId !== undefined) {
+    inScope.push(`Authority: owner-issued standing mandate ${mandateId}; this responsibility is confirmed within its bounded scope`)
+  }
   if (target.changeKind === 'implementation') {
     inScope.push('Authority: implementation; only the listed paths may change')
     for (const path of target.allowedPaths) inScope.push(`Authorized implementation path: ${path}`)
@@ -1562,8 +1725,9 @@ async function recordResponsibility(
   agent: Agent,
   target: Target,
   baseline: RepositoryEvidence | undefined,
+  mandateId?: string,
 ): Promise<{ responsibilityId: ActivityResponsibilityId; requestId: string }> {
-  const authorization = durableAuthorization(target)
+  const authorization = durableAuthorization(target, mandateId)
   const proposal = await ctx.homeActivityResponsibilities.createProposal({
     activityId: activity.id,
     requestId: activityResponsibilityRequestId(randomUUID()),
@@ -1582,8 +1746,9 @@ async function recordResponsibility(
     requestId: activityResponsibilityRequestId(randomUUID()),
     proposalFactId: proposal.id,
     proposal: proposal.proposal,
-    // The one-shot approval, or the owner-selected trusted deployment mode, is the owner's
-    // authorization for exactly this proposal. Neither is a Client-read principal.
+    // The one-shot approval, the owner-issued standing mandate, or the owner-selected
+    // trusted deployment mode is the owner's authorization for this proposal. None is a
+    // Client-read principal; the proposal records the mandate identity in its scope.
     principal: { kind: 'owner' },
   })
   if (baseline !== undefined) {
@@ -2234,7 +2399,7 @@ function notAuthorized(review: string, outcome: string, policy: ApprovalPolicy, 
   ].join('\n')
 }
 
-function renderTask(activity: Activity, target: Target, responsibilityId: ActivityResponsibilityId): string {
+function renderTask(activity: Activity, target: Target, responsibilityId: ActivityResponsibilityId, mandateId?: string): string {
   const authority = target.changeKind === 'implementation'
     ? [
       'Change authority: implementation.',
@@ -2256,6 +2421,10 @@ function renderTask(activity: Activity, target: Target, responsibilityId: Activi
   return [
     `Superagent objective from the owner — ${activity.name}`,
     `Activity ID: ${String(activity.id)}`,
+    ...(mandateId === undefined ? [] : [
+      `Standing mandate: ${mandateId}. This responsibility is authorized under an owner-issued bounded `
+      + 'standing mandate; the durable proposal records its scope.',
+    ]),
     `Responsibility ID: ${String(responsibilityId)}`,
     `Objective: ${target.task}`,
     ...(target.handoff === undefined ? [] : [`Knowledge handoff from the earlier Session: ${target.handoff}`]),
@@ -2544,6 +2713,8 @@ export async function* governedExpenditureStream(
         ...(record.title === undefined ? {} : { title: record.title }),
         ...(record.activityName === undefined ? {} : { activityName: record.activityName }),
         ...(record.activityId === undefined ? {} : { activityId: record.activityId }),
+        ...(record.mandateId === undefined ? {} : { mandateId: record.mandateId }),
+        ...(record.mandateReservationId === undefined ? {} : { mandateReservationId: record.mandateReservationId }),
         ...(record.sessionCarried === true ? { sessionCarried: true } : {}),
         ...(pending ? { pendingReservation: true } : {}),
       }
@@ -2693,5 +2864,7 @@ export async function persistEnvelope(store: ExpenditureEnvelopeStore, sessionId
     ...(entry.title === undefined ? {} : { title: entry.title }),
     ...(entry.activityName === undefined ? {} : { activityName: entry.activityName }),
     ...(entry.activityId === undefined ? {} : { activityId: entry.activityId }),
+    ...(entry.mandateId === undefined ? {} : { mandateId: entry.mandateId }),
+    ...(entry.mandateReservationId === undefined ? {} : { mandateReservationId: entry.mandateReservationId }),
   })
 }

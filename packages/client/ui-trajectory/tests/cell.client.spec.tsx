@@ -66,7 +66,7 @@ describe('TrajectoryCell', () => {
     expect(screen.getByText('5,000 ms')).toBeTruthy()
   })
 
-  it('renders an approval provenance row with its own tag', () => {
+  it('renders an approval source row with its own tag', () => {
     render(
       <TrajectoryCell
         index={7}

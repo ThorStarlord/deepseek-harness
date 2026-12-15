@@ -30,6 +30,10 @@ export interface ExpenditureEnvelopeRecord {
   readonly activityName?: string | undefined
   /** Activity identity used for deterministic status records, when known. */
   readonly activityId?: string | undefined
+  /** Owner-issued standing mandate that reserved this envelope's allocation, when known. */
+  readonly mandateId?: string | undefined
+  /** Exact standing-mandate reservation settled when this envelope is released. */
+  readonly mandateReservationId?: string | undefined
 }
 
 const recordSchema = z.object({
@@ -46,6 +50,8 @@ const recordSchema = z.object({
   title: z.string().min(1).max(200).optional(),
   activityName: z.string().min(1).max(120).optional(),
   activityId: z.string().min(1).max(128).optional(),
+  mandateId: z.string().min(1).max(128).optional(),
+  mandateReservationId: z.string().min(1).max(128).optional(),
 }).strict() satisfies z.ZodType<ExpenditureEnvelopeRecord>
 
 const envelopeTables = {

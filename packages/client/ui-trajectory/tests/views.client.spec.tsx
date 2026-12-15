@@ -1721,7 +1721,7 @@ describe('TrajectoryView state', () => {
 
 })
 
-it('renders approval provenance in the shipped Trajectory ledger', () => {
+it('renders approval source in the shipped Trajectory ledger', () => {
   const snapshot = historySnapshot(NODES, {
     approvals: [{
       id: 'approval-1', seq: 5, time: 5_000, toolName: 'coordinate_repositories',

@@ -1,7 +1,7 @@
 // Web e2e: the shipped Trajectory ledger renders a recorded approval pair.
 // The real persistence reader, shipped Web composition, conversation
 // assembler, Trajectory Definition and table all participate; this is the
-// keyless assembled-page check for the approval provenance row.
+// keyless assembled-page check for the approval source row.
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import type { Browser, Page } from 'playwright'
@@ -28,7 +28,7 @@ async function openTrajectory(page: Page): Promise<void> {
   await page.locator('[data-trajectory-scroll] table[data-scroll-ready="true"]').waitFor({ timeout: 15_000 })
 }
 
-async function expectApprovalProvenance(page: Page): Promise<void> {
+async function expectApprovalSource(page: Page): Promise<void> {
   const ledger = page.locator('[data-trajectory-scroll]')
   const row = ledger.locator('tr[data-kind="approval"]').filter({ hasText: 'bash' })
   await row.waitFor({ timeout: 15_000 })
@@ -46,7 +46,7 @@ async function expectApprovalProvenance(page: Page): Promise<void> {
   expect(await row.locator('[data-role-kind="approval"]').getAttribute('class')).not.toMatch(/undefined/)
 }
 
-describe.skipIf(MODE === 'record')('web e2e: approval provenance in Trajectory', () => {
+describe.skipIf(MODE === 'record')('web e2e: approval source in Trajectory', () => {
   let scaffold: WebScaffold
   let browser: Browser
   let page: Page
@@ -73,14 +73,14 @@ describe.skipIf(MODE === 'record')('web e2e: approval provenance in Trajectory',
     await scaffold?.close()
   })
 
-  it('keeps approval provenance after a reload and re-open', async () => {
+  it('keeps approval source after a reload and re-open', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-trajectory-approval'))
-    await expectApprovalProvenance(page)
+    await expectApprovalSource(page)
 
     await page.reload({ waitUntil: 'load' })
     await page.clock.setFixedTime(WEB_FIXTURE_TIME)
     await openTrajectory(page)
-    await expectApprovalProvenance(page)
+    await expectApprovalSource(page)
 
     if (process.env.DSH_TRAJECTORY_SHOT) {
       await page.screenshot({ path: process.env.DSH_TRAJECTORY_SHOT, fullPage: true })

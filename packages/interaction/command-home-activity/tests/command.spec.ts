@@ -4006,3 +4006,56 @@ it('validates review commands and reports safe selection, read, and write failur
   expect((await run(test, ` open ${activity.id}`)).text)
     .toContain('User review state could not be read; no current disposition or evidence was confirmed.')
 })
+
+it('issues, inspects, and revokes a bounded owner standing mandate over linked Activity members', async () => {
+  const test = await harness()
+  const activity = await test.ctx.homeActivities.create({
+    name: 'Bounded supervision Activity',
+    objective: 'Exercise a bounded standing mandate.',
+    boundaries: { inScope: ['Do the bounded work.'], outOfScope: ['Do not merge or deploy.'] },
+  })
+  const workspaceId = WorkspaceId('00000000-0000-4000-8000-000000000011')
+  const workspace = test.workspaces.get(workspaceId)
+  if (workspace === undefined) throw new Error('workspace fixture missing')
+  Object.defineProperty(workspace, 'sessionIds', { value: [test.secondarySession.id], configurable: true })
+  await test.ctx.homeActivityAssociations.linkWorkspace(activity.id, workspaceId)
+  await test.ctx.homeActivityAssociations.linkSession(activity.id, test.session.id)
+  await test.ctx.homeActivityAssociations.linkSession(activity.id, test.secondarySession.id)
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+  const details = JSON.stringify({
+    activityId: activity.id,
+    supervisorSessionId: String(test.session.id),
+    workspaceIds: [String(workspaceId)],
+    targetSessionIds: [String(test.secondarySession.id)],
+    allowedChangeKinds: ['read-only', 'analysis'],
+    allocationTokens: 50_000,
+    expiresAt,
+    label: 'Bounded supervision',
+  })
+
+  const issued = await run(test, ` mandate issue ${details}`)
+  expect(issued.kind).toBe('success')
+  expect(issued.text).toContain('Standing mandate issued:')
+  expect(issued.text).toContain('Cumulative provider-token allocation: 50,000')
+  const mandateId = /Standing mandate issued: ([0-9a-f-]+)/u.exec(issued.text ?? '')?.[1]
+  if (mandateId === undefined) throw new Error('mandate id missing')
+  const duplicate = await run(test, ` mandate issue ${details}`)
+  expect(duplicate.kind).toBe('error')
+  expect(duplicate.text).toContain('already has an active standing mandate')
+  const status = await run(test, ` mandate status ${mandateId}`)
+  expect(status.kind).toBe('success')
+  expect(status.text).toContain('Selected target Sessions:')
+  expect(status.text).toContain('Available for new reservations: 50,000')
+  expect(status.text).toContain('Principal: local owner')
+  const revoked = await run(test, ` mandate revoke ${mandateId}`)
+  expect(revoked.kind).toBe('success')
+  expect(revoked.text).toContain('no new responsibility may reserve')
+  const inactive = await run(test, ` mandate status ${mandateId}`)
+  expect(inactive.text).toContain('State: inactive')
+  const outside = await run(test, ` mandate issue ${JSON.stringify({
+    ...JSON.parse(details),
+    targetSessionIds: [String(test.session.id)],
+  })}`)
+  expect(outside.kind).toBe('error')
+  expect(outside.text).toContain('cannot also be a target')
+})

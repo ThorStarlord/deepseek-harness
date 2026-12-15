@@ -29,3 +29,19 @@ export function queryCommand(text: string, commands: readonly CommandDescriptor[
   if (builtin === 'plan' || builtin === 'goal') return `/${descriptor.name}${rawInput}`
   return undefined
 }
+
+/**
+ * Reject an unavailable Home Activity administrative command instead of letting
+ * it fall through to a model prompt. This keeps a missing or stale profile
+ * command from spending provider tokens on an administrative line.
+ * @param text - original input.
+ * @returns a user-facing refusal when the reserved command is not registered.
+ */
+export function queryUnavailableAdminCommand(text: string): string | undefined {
+  const trimmed = text.trim()
+  if (!trimmed.startsWith('/')) return undefined
+  const separator = trimmed.search(/\s/u)
+  const name = separator === -1 ? trimmed.slice(1) : trimmed.slice(1, separator)
+  if (name !== 'activity') return undefined
+  return 'The /activity command is not registered in this SDK profile; no model turn was started. Check the profile and its loaded command plugins before retrying.'
+}

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Trajectory tab lets you inspect agent activity as a turn-aware ledger and interactive timing overview. It groups User, Assistant, Tool, nested Subtool, approval, and compaction records, marks turn and step boundaries, and opens a record inspector for token usage, duration, input, output, timing, images, and attachment summaries. Approval records show the tool, outcome, and recorded source: a delegated standing grant, a policy rejection, or “not recorded” when no non-interactive source claims the outcome. Absence is never presented as owner approval. Long histories open at the current tail, load older pages on demand, and render only visible rows. During streaming, the view follows the tail until you scroll upward, and in-flight records show a start marker without inventing elapsed time.
+The Trajectory tab shows agent activity as a turn-aware ledger and timing overview. It groups User, Assistant, Tool, nested Subtool, approval, and compaction records, marks turn and step boundaries, and opens an inspector for token usage, duration, input, output, timing, images, and attachments. Approval records show the tool, outcome, and recorded source; absence is not owner approval. Long histories open at the current tail and load older pages on demand. Streaming follows the tail until you scroll upward.
 
 ## Table of Contents
 

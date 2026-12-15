@@ -1219,7 +1219,7 @@ describe('Trajectory conversation Definitions', () => {
   })
 })
 
-it('renders approval provenance without claiming a person decided', () => {
+it('renders approval source without claiming a person decided', () => {
   const current = snapshot(assembler([
     at(1, 'turn/start', { turn: 1 }),
     at(2, 'approval/asked', {
