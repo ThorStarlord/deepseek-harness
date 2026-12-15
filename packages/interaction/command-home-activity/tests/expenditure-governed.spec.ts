@@ -134,15 +134,19 @@ it('releases a reservation when next throws synchronously', async () => {
     updatedAt: '2026-12-13T00:00:00.000Z',
   }
   let writes = 0
+  const records: Array<Record<string, unknown>> = []
   const store = {
     get: async () => record,
-    put: async () => { writes += 1 },
+    put: async (record: Record<string, unknown>) => { writes += 1; records.push(record) },
     delete: async () => undefined,
   }
   const next = () => { throw new Error('provider unavailable') }
   await expect(consume(governedExpenditureStream(fakeContext() as never, options as never, next, new Map() as never, store as never)))
     .rejects.toThrow(/provider unavailable/)
-  expect(writes).toBe(0)
+  expect(writes).toBe(2)
+  expect(records[0]?.pendingReservation).toBe(true)
+  expect(records.at(-1)?.pendingReservation).toBeUndefined()
+  expect(records.at(-1)?.unknownUsage).toBe(false)
 })
 
 it('releases a reservation for an empty provider stream', async () => {

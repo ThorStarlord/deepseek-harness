@@ -17,6 +17,10 @@ export interface ExpenditureEnvelopeRecord {
   readonly consumedTokens: number
   readonly unknownUsage: boolean
   readonly exhausted: boolean
+  /** A provider request was admitted and its settlement is not yet durable. */
+  readonly pendingReservation?: boolean | undefined
+  /** Authorization came from the client's Session metadata and outranks a composition default. */
+  readonly sessionCarried?: boolean | undefined
   readonly updatedAt: string
   /** Coordinating Session that authorized this target envelope, when known. */
   readonly coordinatorId?: string | undefined
@@ -35,6 +39,8 @@ const recordSchema = z.object({
   consumedTokens: z.number().int().nonnegative(),
   unknownUsage: z.boolean(),
   exhausted: z.boolean(),
+  pendingReservation: z.boolean().optional(),
+  sessionCarried: z.boolean().optional(),
   updatedAt: z.iso.datetime(),
   coordinatorId: z.string().min(1).max(256).optional(),
   title: z.string().min(1).max(200).optional(),
@@ -67,39 +73,33 @@ function envelopeStorageKey(sessionId: string): string {
   return `z${Buffer.from(sessionId, 'utf8').toString('base64url')}`
 }
 
-/** Read/write access to durable envelope state, opened lazily on first use. */
+/** Read/write access to durable envelope state, opened for each serialized operation. */
 export class ExpenditureEnvelopeStore {
-  private table: KvTable<string, ExpenditureEnvelopeRecord> | undefined
-  private legacyTable: KvTable<string, ExpenditureEnvelopeRecord> | undefined
-  private opening: Promise<KvTable<string, ExpenditureEnvelopeRecord>> | undefined
   private operationTail: Promise<void> = Promise.resolve()
-  private domain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
-  private legacyDomain: Awaited<ReturnType<Context['storageDomain']['open']>> | undefined
 
   constructor(private readonly ctx: Context) {}
 
-  /** Open the current per-record domain and the legacy whole-file domain once. */
-  private async open(): Promise<KvTable<string, ExpenditureEnvelopeRecord>> {
-    this.opening ??= (async () => {
-      const current = await this.ctx.storageDomain.open(expenditureEnvelopeDomain)
-      let legacy: Domain<typeof legacyExpenditureEnvelopeDomain> | undefined
-      try {
-        legacy = await this.ctx.storageDomain.open(legacyExpenditureEnvelopeDomain)
-      } catch (error: unknown) {
-        await current.close().catch(() => undefined)
-        throw error
-      }
+  /**
+   * Read fresh durable tables so another process's later settlement is visible.
+   * @param operation - work performed while both domains are open.
+   * @returns the operation's result.
+   */
+  private async withTables<T>(
+    operation: (
+      table: KvTable<string, ExpenditureEnvelopeRecord>,
+      legacyTable: KvTable<string, ExpenditureEnvelopeRecord>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    const current = await this.ctx.storageDomain.open(expenditureEnvelopeDomain)
+    let legacy: Domain<typeof legacyExpenditureEnvelopeDomain> | undefined
+    try {
+      legacy = await this.ctx.storageDomain.open(legacyExpenditureEnvelopeDomain)
       if (legacy === undefined) throw new Error('The legacy expenditure domain did not open.')
-      this.domain = current
-      this.table = current.table('envelopes')
-      this.legacyDomain = legacy
-      this.legacyTable = legacy.table('envelopes')
-      return this.table
-    })().catch((error: unknown) => {
-      this.opening = undefined
-      throw error
-    })
-    return this.opening
+      return await operation(current.table('envelopes'), legacy.table('envelopes'))
+    } finally {
+      await legacy?.close().catch(() => undefined)
+      await current.close().catch(() => undefined)
+    }
   }
 
   /**
@@ -108,24 +108,24 @@ export class ExpenditureEnvelopeStore {
    * @returns the stored record, or undefined when none was authorized.
    */
   async get(sessionId: string): Promise<ExpenditureEnvelopeRecord | undefined> {
-    await this.operationTail
-    const table = await this.open()
-    const record = await table.get(envelopeStorageKey(sessionId))
-    if (record?.sessionId === sessionId) return record
-    const legacy = await this.legacyTable?.get(sessionId)
-    return legacy?.sessionId === sessionId ? legacy : undefined
+    return await this.enqueue(() => this.withTables(async (table, legacy) => {
+      const record = await table.get(envelopeStorageKey(sessionId))
+      if (record?.sessionId === sessionId) return record
+      const legacyRecord = await legacy.get(sessionId)
+      return legacyRecord?.sessionId === sessionId ? legacyRecord : undefined
+    }))
   }
 
   /** List every durable envelope after pending writes settle; current records win. */
   async list(): Promise<readonly ExpenditureEnvelopeRecord[]> {
-    await this.operationTail
-    const table = await this.open()
-    const records = new Map<string, ExpenditureEnvelopeRecord>()
-    for (const [, record] of await table.entries()) records.set(record.sessionId, record)
-    for (const [, record] of await this.legacyTable?.entries() ?? []) {
-      if (!records.has(record.sessionId)) records.set(record.sessionId, record)
-    }
-    return [...records.values()]
+    return await this.enqueue(() => this.withTables(async (table, legacy) => {
+      const records = new Map<string, ExpenditureEnvelopeRecord>()
+      for (const [, record] of await table.entries()) records.set(record.sessionId, record)
+      for (const [, record] of await legacy.entries()) {
+        if (!records.has(record.sessionId)) records.set(record.sessionId, record)
+      }
+      return [...records.values()]
+    }))
   }
 
   /**
@@ -133,7 +133,9 @@ export class ExpenditureEnvelopeStore {
    * @param record - complete current envelope state.
    */
   async put(record: ExpenditureEnvelopeRecord): Promise<void> {
-    await this.enqueue(async () => { await (await this.open()).put(envelopeStorageKey(record.sessionId), record) })
+    await this.enqueue(() => this.withTables(async (table) => {
+      await table.put(envelopeStorageKey(record.sessionId), record)
+    }))
   }
 
   /**
@@ -141,27 +143,21 @@ export class ExpenditureEnvelopeStore {
    * @param sessionId - target Session identity.
    */
   async delete(sessionId: string): Promise<void> {
-    await this.enqueue(async () => {
-      await (await this.open()).delete(envelopeStorageKey(sessionId))
-      await this.legacyTable?.delete(sessionId)
-    })
+    await this.enqueue(() => this.withTables(async (table, legacy) => {
+      await table.delete(envelopeStorageKey(sessionId))
+      await legacy.delete(sessionId)
+    }))
   }
 
-  /** Serialize writes so a later settlement cannot be overwritten by an earlier one. */
+  /** Serialize operations so a later settlement cannot be overwritten by an earlier one. */
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
     const next = this.operationTail.then(operation, operation)
     this.operationTail = next.then(() => undefined, () => undefined)
     return next
   }
 
-  /** Close the storage domain, if it was opened. */
+  /** Wait for pending operations before the Host releases this store. */
   async close(): Promise<void> {
-    await this.domain?.close()
-    await this.legacyDomain?.close()
-    this.domain = undefined
-    this.legacyDomain = undefined
-    this.table = undefined
-    this.legacyTable = undefined
-    this.opening = undefined
+    await this.operationTail
   }
 }

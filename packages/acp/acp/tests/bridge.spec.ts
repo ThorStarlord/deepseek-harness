@@ -105,7 +105,8 @@ describe('automation-only ACP bridge', () => {
       return current
     })
     const status = vi.fn(async () => current)
-    harness.ctx.provide('defaultSessionExpenditure', { authorize, status })
+    const release = vi.fn()
+    harness.ctx.provide('defaultSessionExpenditure', { authorize, status, release })
     await harness.client.initialize({ protocolVersion: PROTOCOL_VERSION, clientCapabilities: {} })
     const created = await harness.client.newSession({
       cwd: process.cwd(),
@@ -127,6 +128,7 @@ describe('automation-only ACP bridge', () => {
     })
     await harness.client.prompt({ sessionId: created.sessionId, prompt: [{ type: 'text', text: 'persist this session' }] })
     await harness.client.closeSession({ sessionId: created.sessionId })
+    expect(release).toHaveBeenCalledWith(created.sessionId)
     const resumed = await harness.client.resumeSession({
       sessionId: created.sessionId,
       cwd: process.cwd(),

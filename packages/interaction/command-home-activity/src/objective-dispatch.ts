@@ -120,6 +120,8 @@ export interface EnvelopeEntry {
   readonly activityId?: string
   /** Session-carried authorization outranks a composition default. */
   sessionCarried?: boolean
+  /** A provider request is admitted and its settlement is not yet durable. */
+  pendingReservation?: boolean
   reviewNotified?: boolean
   denialNotified?: boolean
   unknownNotified?: boolean
@@ -2529,18 +2531,21 @@ export async function* governedExpenditureStream(
   if (sessionId !== undefined && entry === undefined && !(requireEnvelope && defaultLimit === undefined)) {
     const record = await store.get(sessionId)
     if (record !== undefined) {
+      const pending = record.pendingReservation === true
       entry = {
         envelope: ExpenditureEnvelope.restore(
           record.limitTokens,
           record.consumedTokens,
-          record.unknownUsage,
-          record.exhausted,
+          record.unknownUsage || pending,
+          record.exhausted || pending,
         ),
         responsibilityId: record.responsibilityId,
         ...(record.coordinatorId === undefined ? {} : { coordinatorId: record.coordinatorId }),
         ...(record.title === undefined ? {} : { title: record.title }),
         ...(record.activityName === undefined ? {} : { activityName: record.activityName }),
         ...(record.activityId === undefined ? {} : { activityId: record.activityId }),
+        ...(record.sessionCarried === true ? { sessionCarried: true } : {}),
+        ...(pending ? { pendingReservation: true } : {}),
       }
       envelopes.set(sessionId, entry)
     }
@@ -2617,11 +2622,26 @@ export async function* governedExpenditureStream(
     observe?.({ kind: 'reservation-denied', estimated, maxTokens: options.maxTokens ?? 0 }, sessionId, entry)
     throw error
   }
+  entry.pendingReservation = true
+  try {
+    await persistEnvelope(store, sessionId, entry)
+  } catch (error: unknown) {
+    entry.envelope.release(reservation)
+    entry.pendingReservation = false
+    entry.persistenceFailed = true
+    throw error
+  }
   let stream: AsyncIterable<StreamChunk>
   try {
     stream = next()
   } catch (error: unknown) {
     entry.envelope.release(reservation)
+    entry.pendingReservation = false
+    try {
+      await persistEnvelope(store, sessionId, entry)
+    } catch {
+      entry.persistenceFailed = true
+    }
     throw error
   }
   let usage: EnvelopeUsage | undefined
@@ -2635,6 +2655,7 @@ export async function* governedExpenditureStream(
   } finally {
     if (started) {
       entry.envelope.settle(reservation, usage)
+      entry.pendingReservation = false
       try {
         await persistEnvelope(store, sessionId, entry)
       } catch (_error: unknown) {
@@ -2646,6 +2667,12 @@ export async function* governedExpenditureStream(
       }
     } else {
       entry.envelope.release(reservation)
+      entry.pendingReservation = false
+      try {
+        await persistEnvelope(store, sessionId, entry)
+      } catch (_error: unknown) {
+        entry.persistenceFailed = true
+      }
     }
   }
 }
@@ -2659,6 +2686,8 @@ export async function persistEnvelope(store: ExpenditureEnvelopeStore, sessionId
     consumedTokens: entry.envelope.consumed,
     unknownUsage: entry.envelope.usageUnknown,
     exhausted: entry.envelope.isExhausted,
+    ...(entry.pendingReservation === true ? { pendingReservation: true } : {}),
+    ...(entry.sessionCarried === true ? { sessionCarried: true } : {}),
     updatedAt: new Date().toISOString(),
     ...(entry.coordinatorId === undefined ? {} : { coordinatorId: entry.coordinatorId }),
     ...(entry.title === undefined ? {} : { title: entry.title }),
