@@ -1,9 +1,11 @@
 /**
- * The summary blank bit means "conversation not started" (no turn has run),
- * not "log empty": standalone plugin events — command lifecycle records,
- * plan/mode, permission knob events, session titles — never flip it, so running /plan or /goal on a
- * fresh session keeps it list-hidden and reusable, while the first accepted
- * prompt's turn/start clears it. The host/session-added frame shares the
+ * The summary blank bit means "provisional conversation not started" (no turn has run
+ * and no explicit user title has named it), not "log empty": standalone plugin events —
+ * command lifecycle records, plan/mode, permission knob events and automatic or fallback
+ * session titles — never flip it, so running /plan or /goal on a fresh session keeps it
+ * list-hidden and reusable. An explicit user rename pins the Session as a named
+ * conversation and clears the provisional blank state. The first accepted prompt's
+ * turn/start clears it for every other case. The host/session-added frame shares the
  * same predicate function (covered by the workspace spec's frame assertion).
  * A resumed Session computes its own list metadata (blankness and last-prompt
  * recency) when it is published, independent of which other projections were
@@ -82,6 +84,17 @@ describe('summary blank = conversation not started', () => {
     expect(await listBlank(remote, session.id)).toBe(true)
     appendStandalone(session)
     expect(await listBlank(remote, session.id)).toBe(true)
+  })
+
+  it('an explicit user title ends the provisional blank state', async () => {
+    const { ctx, remote, attach } = await harness()
+    const session = ctx.sessions.create()
+    await attach(session)
+    expect(await listBlank(remote, session.id)).toBe(true)
+    session.append('session/title', {
+      title: 'Superagent Expenditure Coordinator', messageSeqs: [], source: { kind: 'user' },
+    })
+    expect(await listBlank(remote, session.id)).toBe(false)
   })
 
   it('the first turn clears blank', async () => {

@@ -48,7 +48,8 @@ export function applySessionListMetadata(
   state: SessionListMetadata,
   event: SessionEvent,
 ): SessionListMetadata {
-  const blank = state.blank && event.type !== 'turn/start'
+  const explicitlyNamed = event.type === 'session/title' && event.data.source.kind === 'user'
+  const blank = state.blank && event.type !== 'turn/start' && !explicitlyNamed
   const lastPromptAt = event.type === 'user/message' && event.data.source.kind === 'user'
     ? event.time
     : state.lastPromptAt
