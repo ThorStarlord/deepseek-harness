@@ -1,0 +1,45 @@
+# Persistent supervision pack — verification record
+
+Date: 2026-12-15.
+
+## Pack checks
+
+The Python suite passed with 13 tests:
+
+```text
+python -m unittest discover -s tests
+Ran 13 tests in 4.619s
+OK
+```
+
+`python -m py_compile report_intake.py tests/test_report_intake.py` also passed. The tests cover exact reads through three independent CLI invocations, relative roots, path escape and absolute-path rejection, changed-report detection for `read` and `check`, byte bounds, malformed pins, binding validation, draft handoff fields, read-only behavior, summary sanitization and the native input bound.
+
+The example catalog's only report (`fixtures/sample-review.md`, 661 bytes) was read exactly with SHA-256 `50f83fb674a795bc9f41257a21c528062054bc419a2a8cf08322e78f4910e9af`. The `handoff` command exited successfully and produced a draft only; it did not write the catalog, binding, fixture, or any Activity state.
+
+## Actual owner-approved OhMyGame reports
+
+A local catalog outside this checkout pinned the retained reports at:
+
+- `OHMYGAME-PLAYTEST-LAST-PROGRESS.md`: 9,553 bytes, SHA-256 `50ea3912ce73c4ab46d426c599b9de1167d2d1ff757a7f6f998e78d6ba157e61`, revision `8704c6acba83`.
+- `OHMYGAME-PLAYTEST-MOMENTS.md`: 10,004 bytes, SHA-256 `924624889caeefd24f9f98b24d4b4e0486eadcc2664cf787abce005c2b8570c4`, revision `d8f8c56511ce`.
+
+`report_intake.py check` reported both as unchanged. The two generated handoff payloads were accepted by the native `createActivityHandoffDetailsSchema` in the candidate worktree. This validates their field structure and bounds; it does not establish independent verification or owner acceptance.
+
+## Native Activity use
+
+The candidate home `H:\GithubRepositories\worktrees\adi-v1-20261212\gen5\superagent-home-20261215` was used as the isolated Activity writer. The SDK profile was driven from the candidate source checkout over stdio. Only native `/activity` commands were sent, so the control Session did not need a model turn.
+
+- Created Activity `0361c3bd-ef0d-4792-a538-f01e36825459` (`OhMyGame experiential narrative supervision`).
+- Recorded external handoff `bb55e4bb-2f74-41fd-a8b7-5a81fbdb3709` for the last-progress report.
+- Recorded external handoff `f9eedd63-0f94-49b4-a09a-2145abd4d458` for the named-moments report.
+- Linked the control Session `session-ohmygame-experiential-supervision` and the `omg-baseline-accept` Workspace to the Activity.
+
+The `/activity open` result kept both records as user-supplied external reports, with the source reference, digest, artifact path, revision and recording Session. It explicitly stated that they were not imported native execution and had not been independently verified or accepted.
+
+The optional Skill overlay composed successfully with `--profile web --dump-config`; the composition contained `persistent-supervision-skills` and the `persistent-supervision` filesystem provider. This proves configuration composition, not a live model's use of the Skill.
+
+## Limits of this record
+
+The pack's intake adapter is read-only and does not call DSH, so the `/activity handoff add` command remains a manual or supervised step. The native handoff records do not create responsibilities, grant authority, or count as verification. The standalone tests use a keyless model environment; no paid Agent or target Session was dispatched here. The optional Skill mount was verified at configuration composition, not through a live model invocation.
+
+A prebuilt candidate CLI (`apps/cli/lib/bin.js`) misclassified an `/activity` probe as an ordinary prompt in this environment; the source launch recognized and executed the registered command correctly. Rebuild or run from source before relying on that built artifact for this pack. The probe wrote only a session header and no provider usage event.
