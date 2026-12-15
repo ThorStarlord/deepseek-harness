@@ -4,14 +4,14 @@
     {
       "id": "example",
       "label": "Example development program",
-      "root": ".",
+      "root": "fixtures",
       "source": "owner-approved example report",
       "maxBytes": 262144,
       "reports": [
         {
           "id": "sample-review",
           "title": "Sample historical review",
-          "path": "fixtures/sample-review.md",
+          "path": "sample-review.md",
           "revision": "000000000000",
           "sha256": "50f83fb674a795bc9f41257a21c528062054bc419a2a8cf08322e78f4910e9af",
           "bytes": 661,

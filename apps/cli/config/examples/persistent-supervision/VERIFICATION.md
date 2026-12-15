@@ -4,17 +4,23 @@ Date: 2026-12-15.
 
 ## Pack checks
 
-The Python suite passed with 13 tests:
+The Python suite passed with 14 tests:
 
 ```text
 python -m unittest discover -s tests
-Ran 13 tests in 4.619s
+Ran 14 tests in 5.686s
 OK
 ```
 
-`python -m py_compile report_intake.py tests/test_report_intake.py` also passed. The tests cover exact reads through three independent CLI invocations, relative roots, path escape and absolute-path rejection, changed-report detection for `read` and `check`, byte bounds, malformed pins, binding validation, draft handoff fields, read-only behavior, summary sanitization and the native input bound.
+`python -m py_compile report_intake.py tests/test_report_intake.py` also passed. The tests cover exact reads through three independent CLI invocations, relative roots, path escape and absolute-path rejection, changed-report detection for `read` and `check`, byte bounds, malformed pins, binding validation, draft handoff fields, read-only behavior, summary sanitization including lone surrogates, pre-open path rechecking and the native input bound.
 
 The example catalog's only report (`fixtures/sample-review.md`, 661 bytes) was read exactly with SHA-256 `50f83fb674a795bc9f41257a21c528062054bc419a2a8cf08322e78f4910e9af`. The `handoff` command exited successfully and produced a draft only; it did not write the catalog, binding, fixture, or any Activity state.
+
+## ECC-guided specialist review and corrections
+
+A read-only ECC-guided specialist subagent read `apps/cli/config/examples/ecc-engineering/skills/ecc-security-review/SKILL.md` and reviewed this packet and the native handoff schema. This was an ECC-guided specialist contribution, not a DSH runtime Skill-provider load. It reported two low defects and acceptable limitations.
+
+The two defects were corrected: `read_report` now re-resolves the approved relative path immediately before opening and rejects a changed location; `_safe_line` removes lone surrogate characters so approval input cannot cause an uncaught UTF-8 crash. The example catalog now places its approved root under `fixtures/`, outside the catalog's location, and the README states that the catalog must be owner-controlled and outside every approved root. The tests include the path-recheck and surrogate cases. The review's remaining notes (catalog trust anchor, chat-command versus shell interface, and unbounded approval JSON) are documented limitations of the example, not authorization or verification claims.
 
 ## Actual owner-approved OhMyGame reports
 

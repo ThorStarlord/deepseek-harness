@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 PACK = Path(__file__).resolve().parents[1]
@@ -140,6 +141,18 @@ class ReportIntakeTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn(f"exceeds the approved {approved_bytes}-byte limit", result.stderr.decode())
 
+    def test_read_rechecks_approved_path_before_open(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            catalog, _ = write_catalog(root)
+            approved = intake.load_catalog(catalog).reports["prog/review"]
+            other = root / "other.md"
+            other.write_bytes(b"other content\n")
+            forged = replace(approved, path=other.resolve())
+            with self.assertRaises(intake.IntakeError) as caught:
+                intake.read_report(forged)
+            self.assertIn("path no longer matches the approved location", str(caught.exception))
+
     def test_handoff_draft_is_native_payload_and_read_only(self) -> None:
         before = {
             "catalog": EXAMPLE_CATALOG.read_bytes(),
@@ -196,10 +209,12 @@ class ReportIntakeTests(unittest.TestCase):
     def test_summary_is_sanitized_and_command_is_bounded(self) -> None:
         catalog = intake.load_catalog(EXAMPLE_CATALOG)
         report = catalog.reports["example/sample-review"]
-        summary = "line one\nline two\t\u2028" + ("word " * 2_000)
+        summary = "line one\nline two\t\u2028\ud800" + ("word " * 2_000)
         details = intake.handoff_details(report, summary)
         self.assertNotIn("\n", details["summary"])
         self.assertNotIn("\t", details["summary"])
+        self.assertNotIn("\ud800", details["summary"])
+        self.assertTrue(details["summary"].encode("utf-8"))
         self.assertLessEqual(len(details["summary"]), 4_000)
         command = intake.draft_handoff("33333333-3333-4333-8333-333333333333", details)
         self.assertLessEqual(len(command.encode("utf-8")), intake.MAX_HANDOFF_BYTES)

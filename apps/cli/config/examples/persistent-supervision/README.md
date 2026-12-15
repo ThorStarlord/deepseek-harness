@@ -28,7 +28,7 @@ python (Join-Path $pack "report_intake.py") check --catalog (Join-Path $pack "pr
 
 `read` writes the exact approved report bytes to stdout and a verification line to stderr. Add `--json` for metadata and text in one JSON value. A report that no longer matches its pin makes `read`, `check`, and `handoff` fail; `check` also reports the current digest and byte count. The adapter never changes the catalog or report. A person who accepts a correction must update the pin explicitly.
 
-To bind a local program, copy the catalog shape to a location outside the pack and replace the example root, report path, revision, digest, and byte count. The approved root can be absolute or relative to the catalog file. Do not point a root at an unreviewed or mutable external directory, and do not remove pins to make a read succeed.
+To bind a local program, copy the catalog shape to a location outside the pack and replace the example root, report path, revision, digest, and byte count. Keep the catalog outside every approved program root and writable only by the owner: a producer that can rewrite the catalog can replace its pins or roots and defeat the approval boundary. The approved root can be absolute or relative to the catalog file. Do not point a root at an unreviewed or mutable external directory, and do not remove pins to make a read succeed. Before each read, the adapter re-resolves the approved relative path and checks that it still resolves to the approved location inside the root; this narrows a swap between catalog load and read, though an operating system without component-level no-follow opens cannot eliminate that race.
 
 ## Draft handoff
 

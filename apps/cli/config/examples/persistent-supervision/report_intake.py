@@ -51,6 +51,7 @@ class Report:
     program_id: str
     report_id: str
     title: str
+    root: Path
     path: Path
     relative_path: str
     revision: str
@@ -85,7 +86,7 @@ def _safe_line(value: Any, limit: int, field: str, *, required: bool = True) -> 
     cleaned = []
     for character in value:
         category = unicodedata.category(character)
-        if category in {"Cc", "Cf", "Zl", "Zp"} or character.isspace():
+        if category in {"Cc", "Cf", "Cs", "Zl", "Zp"} or character.isspace():
             cleaned.append(" ")
         else:
             cleaned.append(character)
@@ -193,6 +194,7 @@ def load_catalog(catalog_path: Path) -> Catalog:
                 program_id=program_id,
                 report_id=report_id,
                 title=title,
+                root=root,
                 path=resolved,
                 relative_path=str(relative_path).replace("\\", "/"),
                 revision=revision,
@@ -207,8 +209,16 @@ def load_catalog(catalog_path: Path) -> Catalog:
 
 def read_report(report: Report) -> bytes:
     """Read one approved report within its byte bound and verify its pin."""
+    root = report.root.resolve()
+    current = (root / report.relative_path).resolve()
     try:
-        with report.path.open("rb") as handle:
+        current.relative_to(root)
+    except ValueError:
+        _fail(f"Report {report.selector} path escapes the approved program root")
+    if current != report.path:
+        _fail(f"Report {report.selector} path no longer matches the approved location")
+    try:
+        with current.open("rb") as handle:
             data = handle.read(report.max_bytes + 1)
     except OSError as error:
         _fail(f"Could not read report {report.selector}: {error}")
