@@ -59,7 +59,7 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 
 **监督范围。** 一次批准只在单个目标（objective）内为每个目标授权一条提示，最多四个目标。它不是对后续责任的持续授权：再增加一项责任，或提出后续目标，都需要各自的授权，本路径不会续展此前的批准。所投递的提示在意图上是只读的，因此需要改变仓库状态的责任属于经过身份验证的责任路径——由所有者确认那份确切提案，目标在自身的权限预设下工作。任一路径都不会把另一路径的授权转化为更宽泛的授权范围。
 
-**常设授权（候选）。** 人类可使用 `/activity mandate issue <JSON>` 为一个 Activity 和一个监督 Session 记录一项有界授权。授权选择 1–4 个已关联的 Workspace 和目标 Session，仅允许 `read-only` 与 `analysis` 责任，声明累计提供方 token 配额与到期时间，并把本地所有者记录为主体。签发只记录权限：它不派发工作，也不创建责任。系统不会自动签发授权。提供 `mandateId` 时，`pursue_activity_objective` 要求每个目标显式选择授权中已列出的 Session、目标 Workspace 已被选中，并要求显式 `hardTokenEnvelope`；路由在接纳前从累计配额中预留该信封。它拒绝自动回退、创建新 Session、implementation、目标现有信封、已耗尽或未知用量的授权，以及所选 Workspace 和 Session 之外的目标。路由在责任范围中记录授权标识，并且只跳过所有者授权所替代的逐次派发批准；省略 `mandateId` 仍保留一次性路径。撤销与到期阻止新预留；已有预留仍可结算。该账目属于估算性约束：在途提供方请求的结算可高于其预留并减少可用量；已结算用量未知时，在所有者撤销授权并签发新的有界授权前，不得再进行预留。机制假定每个存储根只有一个独占所有权的 Host；它没有跨进程锁，不能让多个 Host 共享同一 Activity 与支出存储。这些表会持久化预留与结算，但孤立的预留没有对账命令。带路径范围的 implementation 权限与执行不属于本候选。
+**常设授权（候选）。** 人类必须从被命名的监督 Session 本身使用 `/activity mandate issue <JSON>`，为一个 Activity 和该 Session 记录一项有界授权。授权选择 1–4 个已关联的 Workspace 和目标 Session，仅允许 `read-only` 与 `analysis` 责任，声明累计提供方 token 配额与到期时间，并把本地所有者记录为主体；其他 Session 不能签发。签发只记录权限：它不派发工作，也不创建责任。系统不会自动签发授权。提供 `mandateId` 时，`pursue_activity_objective` 要求每个目标显式选择授权中已列出的 Session、目标 Workspace 已被选中，并要求显式 `hardTokenEnvelope`；路由在接纳前从累计配额中预留该信封。它拒绝自动回退、创建新 Session、implementation、目标现有信封、已耗尽或未知用量的授权，以及所选 Workspace 和 Session 之外的目标。路由在责任范围中记录授权标识，并且只跳过所有者授权所替代的逐次派发批准；省略 `mandateId` 仍保留一次性路径。撤销与到期阻止新预留；已有预留仍可结算。该账目属于估算性约束：在途提供方请求的结算可高于其预留并减少可用量；已结算用量未知时，在所有者撤销授权并签发新的有界授权前，不得再进行预留。当 app-boot 的 home-path 服务存在时，插件会在 DSH home 中获取一个独占所有者的 Host 锁，第二个 Host 将无法加载该插件；受支持的生产安排是每个 DSH home 只有一个独占所有权的 Host。没有该服务的测试嵌入不获取该锁。这些表会持久化预留与结算，但孤立的预留没有对账命令。带路径范围的 implementation 权限与执行不属于本候选。
 
 **协调者资格。** 当某个 Session 自身事件历史中存在某条未报告责任的确切派发提示，或其活动 Agent 收件箱中待处理该提示时，它不能启动新的目标（objective）；拒绝信息会列出确切的 Activity 与责任标识。持久的派发结算本身并不等于委派状态：若结算为 `accepted`，但对应的用户消息从未持久化或执行，则属于已确认的“无委派”，不会阻止后续协调；若尝试没有结算，但确切提示确实到达，则属于已确认的“活动委派”，会阻止协调。若确切的请求标识已在队列中等待，即使其用户消息尚未进入事件历史，也按待处理委派处理。若该 Session 无法确定事件历史或活动队列，则委派状态为未决，必须在 Coordinate Activity 中对账后才能协调。记录报告后资格恢复；后续责任仍需各自的授权。派发提示会列出确切标识并指向 `report_activity_responsibility_status`；对账、收集与验证仍由所有者或协调者执行，资格规则本身不增加任何授权。
 
@@ -102,7 +102,7 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 | `/activity unlink <activity-id> session <session-id>` | 删除 DSH Session 引用，保留 Session 日志。 |
 | `/activity artifact add <activity-id> <delegation-id> <workspace-id> <JSON>` | 为该 Activity 的委派记录输出指针，并要求所选 Workspace 已关联到同一 Activity。JSON 字段为 `label`、`location` 和可选的 `revision`；缺少修订版时显示为未知。 |
 | `/activity handoff add <activity-id> <JSON>` | 为现有 Activity 记录用户提供的外部交接。JSON 字段为 `source`、可选的 `summary`、可选的 `sourceReference`，以及可选的 `artifacts`（含 `label`、`location` 和可选的 `revision`）。至少需要摘要、来源引用或一个产物引用。 |
-| `/activity mandate issue <JSON>` | 为现有 Activity 和监督 Session 记录一项有界常设授权。JSON 字段为 `activityId`、`supervisorSessionId`、`workspaceIds`、`targetSessionIds`、`allowedChangeKinds`（`read-only`、`analysis`）、`allocationTokens`、`expiresAt` 和可选的 `label`。所有所选上下文必须已关联。签发只记录权限，不派发工作。 |
+| `/activity mandate issue <JSON>` | 为现有 Activity 和监督 Session 记录一项有界常设授权。JSON 字段为 `activityId`、`supervisorSessionId`、`workspaceIds`、`targetSessionIds`、`allowedChangeKinds`（`read-only`、`analysis`）、`allocationTokens`、`expiresAt` 和可选的 `label`。发出命令的 Session 必须是该监督 Session，且所有所选上下文必须已关联。签发只记录权限，不派发工作。 |
 | `/activity mandate list` | 列出已保存授权的活动状态，以及累计预留、已结算与配额数量。 |
 | `/activity mandate status <mandate-id>` | 显示授权的所选上下文、允许的责任类型、累计账目与最新预留。 |
 | `/activity mandate revoke <mandate-id>` | 阻止该授权下的新预留；已有预留仍可归属并结算。 |
@@ -189,7 +189,7 @@ Web 和 SDK profile 会通过命令注册表、工具注册表、持久化 Activ
 Activity 范围说明描述请求的工作；它们不会更改提供方权限。`spawn` 由 DSH 运行时策略控制；`codex` 由 Codex 原生配置和指定权限模式控制；`claude-code` 遵循 Claude Code 原生配置和权限处理。
 
 - Web composer 与 SDK session.run() 是受支持的交互界面；没有独立 Activity 浏览器或原生 Desktop 命令。SDK profile 必须加载 Home Activity 插件。
-- 常设授权是仅用于只读与分析责任的候选机制。每个存储根要求一个独占所有权的 Host；多 Host、孤立预留与未知已结算用量的对账，以及带路径范围的 implementation 权限均不受支持。主体从人类 `/activity` 命令通道记录；命令面不会独立验证所有者身份。
+- 常设授权是仅用于只读与分析责任的候选机制。在 app-boot 下，每个 DSH home 会获取一个独占所有者的 Host 锁；多 Host、孤立预留与未知已结算用量的对账，以及带路径范围的 implementation 权限均不受支持。命令必须从被命名的监督 Session 发出；主体从该人类 `/activity` 命令通道记录，命令面不会独立验证所有者身份。
 - 创建输入为 JSON 文本，且此命令不支持编辑或删除 Activity。`/activity continue` 会记录一项新的明确请求；选择描述性范围语句无法在语义上证明下一步符合该语句，也不会限制提供方权限。Codex 和 Claude Code 执行仍为一次性操作，Activity 无法恢复、检查或回滚它们。Session 目录只显示摘要元数据，不检查子级对话或证明提供方已准入。
 - 评估要求两个已注册 Workspace 和接收 Agent 的 DSH Skill registry 中可用的两个 Sensemaking Skills。记录器会将仓库 id、`HEAD` 修订、工作树状态和观察时间绑定到来源 Session 中匹配的成功协调器工具结果，但不会独立检查来源内容、引用或发现。来源不可用、存在未提交变更、观察期间变化或稳定性未知时，简报必须标为不完整。已保存简报由 Agent 撰写，不是独立验证或用户接受；重新打开 Activity 不会重新检查仓库修订，因此当前适用性可能不确定。评估会安装与排队指令及其认领轮次绑定的请求级工具守卫。直到简报保存或取消、该认领轮次结束、已获准的协调器调用返回且已开始的保存落定之前，它会阻止无关的模型工具调用。未认领指令会在取消、过期、命令卸载、Agent 释放或重启/孤立清理时移除，因此不会在没有守卫的情况下执行。守卫不会更改已配置的权限；经批准的仓库分析会为每个选定 Workspace 启动一个只读 DSH 子级 Session。
 - 战略重议要求两个 Sensemaking Skills 均可加载，但只使用已保存简报证据。其决定是 agent 撰写的建议记录，不是所有者决策、独立验证或用户接受；来源新鲜度仍未知。工具守卫会在重议期间阻止当前仓库读取和执行。持久化或已渲染交互测试不能证明实时战略有效性。

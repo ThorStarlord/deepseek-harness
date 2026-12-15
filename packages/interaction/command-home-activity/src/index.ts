@@ -267,7 +267,11 @@ function parseCommand(rawInput: string): ActivityCommand {
 /** Register `/activity` against the durable Activity service. */
 export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
   const strategicDeliberation = createActivityStrategicDeliberationController(ctx)
-  const mandateStore = new StandingMandateStore(ctx)
+  const dshHomePath = ctx.get('dshHomePath')
+  const exclusiveOwnerLockPath = typeof dshHomePath === 'function'
+    ? dshHomePath('standing-mandate-host.lock')
+    : undefined
+  const mandateStore = new StandingMandateStore(ctx, exclusiveOwnerLockPath === undefined ? {} : { exclusiveOwnerLockPath })
   ctx.effect(() => () => mandateStore.close(), 'Activity standing-mandate store close')
   ctx.effect(() => strategicDeliberation.register(), 'Activity Strategic Deliberation recorder')
   ctx.effect(() => ctx.commands.register({

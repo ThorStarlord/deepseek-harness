@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -93,7 +94,9 @@ afterEach(async () => {
 
 async function harness(options: { skillsAvailable?: boolean } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-home-activity-command-')); roots.push(root)
+  const dshHome = join(root, 'dsh-home')
   const ctx = new Context(); contexts.push(ctx)
+  ctx.provide('dshHomePath', ((...segments: string[]) => join(dshHome, ...segments)) as never)
   await ctx.plugin(Storage)
   await ctx.plugin(StorageJson, { root: join(root, 'storage') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
@@ -207,6 +210,7 @@ async function harness(options: { skillsAvailable?: boolean } = {}) {
     session: primary.session,
     secondaryAgent: secondary.agent,
     secondarySession: secondary.session,
+    dshHome,
     workspaces,
     persistedSessions,
     sessionHistoryReads,
@@ -4009,6 +4013,7 @@ it('validates review commands and reports safe selection, read, and write failur
 
 it('issues, inspects, and revokes a bounded owner standing mandate over linked Activity members', async () => {
   const test = await harness()
+  expect(existsSync(join(test.dshHome, 'standing-mandate-host.lock'))).toBe(true)
   const activity = await test.ctx.homeActivities.create({
     name: 'Bounded supervision Activity',
     objective: 'Exercise a bounded standing mandate.',
@@ -4058,4 +4063,7 @@ it('issues, inspects, and revokes a bounded owner standing mandate over linked A
   })}`)
   expect(outside.kind).toBe('error')
   expect(outside.text).toContain('cannot also be a target')
+  const wrongSession = await run(test, ` mandate issue ${details}`, test.secondaryAgent)
+  expect(wrongSession.kind).toBe('error')
+  expect(wrongSession.text).toContain('must be issued from the supervising Session')
 })

@@ -1,3 +1,6 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { StandingMandateError, StandingMandateStore, type StandingMandateRecord, type StandingMandateReservationRecord } from '../src/standing-mandate.ts'
 
@@ -137,5 +140,24 @@ describe('StandingMandateStore', () => {
     expect((await test.store.linkReservation(reservation.id, 'responsibility-a'))?.responsibilityId).toBe('responsibility-a')
     expect((await test.store.linkReservation(reservation.id, 'responsibility-a'))?.responsibilityId).toBe('responsibility-a')
     await expect(test.store.linkReservation(reservation.id, 'responsibility-b')).rejects.toMatchObject({ code: 'invalid-input' })
+  })
+
+  it('enforces one exclusive-owner Host lock and recovers a stale owner lock', async () => {
+    const test = harness()
+    const root = mkdtempSync(join(tmpdir(), 'dsh-standing-mandate-lock-'))
+    const lockPath = join(root, 'standing-mandate-host.lock')
+    const first = new StandingMandateStore(test.ctx as never, { exclusiveOwnerLockPath: lockPath })
+    try {
+      expect(() => new StandingMandateStore(test.ctx as never, { exclusiveOwnerLockPath: lockPath })).toThrow(/Another DSH Host/)
+      await first.close()
+      expect(() => readFileSync(lockPath, 'utf8')).toThrow()
+      writeFileSync(lockPath, JSON.stringify({ pid: 4_000_000, token: 'stale' }), 'utf8')
+      const recovered = new StandingMandateStore(test.ctx as never, { exclusiveOwnerLockPath: lockPath })
+      expect((JSON.parse(readFileSync(lockPath, 'utf8')) as { pid: number }).pid).toBe(process.pid)
+      await recovered.close()
+    } finally {
+      await first.close()
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
