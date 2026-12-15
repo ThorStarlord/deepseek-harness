@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use this package to require a decision before a sensitive tool action proceeds. The `ask` policy sends each request to the deployment's human or machine answerers; `never` rejects it without prompting. Missing or failed answerers return `unavailable`, so the action fails closed, and an interactive approval applies only to that request. A deployment may also configure `delegatedTools`: those tools receive a standing `delegated-autonomy` grant before the answerer chain, recorded in the audit pair, and the session `never` policy still rejects them. Every request and outcome is recorded in the requesting session's audit log. The model sees the resulting tool outcome and current policy, but not the human permission UI or audit events.
+Use this package to require a decision before a sensitive tool action proceeds. The `ask` policy sends each request to the deployment's human or machine answerers; `never` rejects it without prompting. Missing or failed answerers return `unavailable`, so the action fails closed, and an interactive approval applies only to that request. A deployment may configure `delegatedTools` for a standing `delegated-autonomy` grant before the answerer chain, recorded in the audit pair, while the session `never` policy still rejects them. Every request and outcome is recorded in the requesting session's audit log.
 
 ## Table of Contents
 

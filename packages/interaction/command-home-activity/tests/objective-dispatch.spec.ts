@@ -22,6 +22,7 @@ import { classifyDetectedPaths, classifyPathDelta, describeTargetBaseline, gover
 import { registerDefaultExpenditureGovernance } from '../src/index.ts'
 import { ExpenditureEnvelope } from '../src/expenditure-envelope.ts'
 import { ExpenditureEnvelopeStore } from '../src/expenditure-store.ts'
+import { StandingMandateStore } from '../src/standing-mandate.ts'
 
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
 const PURSUE = 'pursue_activity_objective'
@@ -323,8 +324,10 @@ async function harness(options: {
   const api = createAgent(apiWorkspace.path)
   apiWorkspace.sessionIds.push(api.session.id)
 
+  const standingMandates = new StandingMandateStore(ctx)
   ctx.effect(() => registerActivityObjectiveTools(ctx, {
     ...(options.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: options.defaultHardTokenEnvelope }),
+    standingMandates,
   }), 'objective-dispatch test registration')
 
   const activity = await ctx.homeActivities.create({
@@ -336,6 +339,7 @@ async function harness(options: {
   return {
     ctx,
     activity,
+    standingMandates,
     root,
     coordinator,
     secondaryCoordinator,
@@ -505,6 +509,133 @@ function reportedFacts(test: Harness): number {
 function event(type: string, seq: number, data: object): SessionEvent {
   return { type, seq, data, time: 0 } as SessionEvent
 }
+
+it('dispatches through an active standing mandate without one-shot approval and reserves its cumulative allocation', async () => {
+  const test = await harness()
+  const mandate = await test.standingMandates.create({
+    activityId: String(test.activity.id),
+    label: 'Bounded objective mandate',
+    supervisorSessionId: String(test.coordinator.session.id),
+    workspaceIds: [test.consumerWorkspace.id],
+    targetSessionIds: [String(test.consumer.session.id)],
+    allowedChangeKinds: ['read-only'],
+    allocationTokens: 50_000,
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+  })
+  const result = await invoke(test, PURSUE, {
+    ...pursueArgs(test, 'Survey the consumer module', [
+      target(test.consumerWorkspace, 'Survey the consumer module', {
+        sessionId: String(test.consumer.session.id),
+        hardTokenEnvelope: 20_000,
+      }),
+    ]),
+    mandateId: mandate.id,
+  })
+
+  expect(result).toContain('Objective authorization (standing-mandate)')
+  expect(result).toContain(`Standing mandate: ${mandate.id}`)
+  expect(result).not.toContain('Coordination was not authorized')
+  expect(test.approvalRequests).toEqual([])
+  expect(test.prompts).toHaveLength(1)
+  expect(test.prompts[0]?.text).toContain(`Standing mandate: ${mandate.id}`)
+  const summary = await test.standingMandates.get(mandate.id)
+  expect(summary?.reservedTokens).toBe(20_000)
+  expect(summary?.availableTokens).toBe(30_000)
+  expect(summary?.reservations[0]?.responsibilityId).toBeDefined()
+  const call = test.coordinator.session.append('tool/call', {
+    turn: 1, step: 1, callId: ToolCallId(`mandate-${randomUUID()}`), name: PURSUE, arguments: '{}',
+  })
+  test.coordinator.session.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId: call.data.callId, content: [{ type: 'text', text: result }], isError: false }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
+  const sent = receiptOf(result).targets[0]
+  if (sent === undefined) throw new Error('No target admitted')
+  await invoke(test, COLLECT, { sessionIds: [sent.sessionId] })
+  const settled = await test.standingMandates.get(mandate.id)
+  expect(settled?.reservedTokens).toBe(0)
+  expect(settled?.availableTokens).toBe(50_000)
+})
+
+it('requires an explicit target Session under a standing mandate and refuses automatic substitution', async () => {
+  const test = await harness()
+  const mandate = await test.standingMandates.create({
+    activityId: String(test.activity.id),
+    label: 'Explicit-session mandate',
+    supervisorSessionId: String(test.coordinator.session.id),
+    workspaceIds: [test.consumerWorkspace.id],
+    targetSessionIds: [String(test.consumer.session.id)],
+    allowedChangeKinds: ['read-only'],
+    allocationTokens: 50_000,
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+  })
+  await expect(invoke(test, PURSUE, {
+    ...pursueArgs(test, 'Survey the consumer module', [
+      target(test.consumerWorkspace, 'Survey the consumer module', { hardTokenEnvelope: 20_000 }),
+    ]),
+    mandateId: mandate.id,
+  })).rejects.toThrow(/must explicitly select its Session/)
+  expect(test.approvalRequests).toEqual([])
+  expect(test.prompts).toEqual([])
+  expect((await test.standingMandates.get(mandate.id))?.reservedTokens).toBe(0)
+})
+
+it('refuses to overwrite a target envelope still open under a standing mandate', async () => {
+  const test = await harness()
+  const mandate = await test.standingMandates.create({
+    activityId: String(test.activity.id),
+    label: 'Open-target mandate',
+    supervisorSessionId: String(test.coordinator.session.id),
+    workspaceIds: [test.consumerWorkspace.id],
+    targetSessionIds: [String(test.consumer.session.id)],
+    allowedChangeKinds: ['read-only'],
+    allocationTokens: 80_000,
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+  })
+  const args = {
+    ...pursueArgs(test, 'Survey the consumer module', [
+      target(test.consumerWorkspace, 'Survey the consumer module', {
+        sessionId: String(test.consumer.session.id),
+        hardTokenEnvelope: 20_000,
+      }),
+    ]),
+    mandateId: mandate.id,
+  }
+  const first = await invoke(test, PURSUE, args)
+  expect(first).toContain('Objective authorization (standing-mandate)')
+  const second = await invoke(test, PURSUE, {
+    ...args,
+    objective: 'Survey the consumer module again',
+  })
+  expect(second).toContain('already has an open or durable expenditure envelope')
+  expect(test.prompts).toHaveLength(1)
+  expect((await test.standingMandates.get(mandate.id))?.reservedTokens).toBe(20_000)
+})
+
+it('refuses an inactive standing mandate before any approval or target prompt', async () => {
+  const test = await harness()
+  const mandate = await test.standingMandates.create({
+    activityId: String(test.activity.id),
+    label: 'Revoked objective mandate',
+    supervisorSessionId: String(test.coordinator.session.id),
+    workspaceIds: [test.consumerWorkspace.id],
+    targetSessionIds: [String(test.consumer.session.id)],
+    allowedChangeKinds: ['read-only'],
+    allocationTokens: 50_000,
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+  })
+  await test.standingMandates.revoke(mandate.id)
+  await expect(invoke(test, PURSUE, {
+    ...pursueArgs(test, 'Survey the consumer module', [
+      target(test.consumerWorkspace, 'Survey the consumer module', {
+        sessionId: String(test.consumer.session.id),
+        hardTokenEnvelope: 20_000,
+      }),
+    ]),
+    mandateId: mandate.id,
+  })).rejects.toThrow(/revoked, expired, or has unknown/)
+  expect(test.approvalRequests).toEqual([])
+  expect(test.prompts).toEqual([])
+})
 
 it('refuses the whole objective when the one-shot approval is not allowed-once', async () => {
   const test = await harness()
@@ -1220,9 +1351,9 @@ it('treats a trailing-slash allowed path as that directory', () => {
     protectedChanged: [],
   })
   expect(classifyDetectedPaths(
-    { allowedPaths: ['docs/one.md'], protectedPaths: [] },
-    ['docs/one.md', 'docs/one.md/nested.md'],
-  ).outside).toEqual(['docs/one.md/nested.md'])
+    { allowedPaths: ['src/one.md'], protectedPaths: [] },
+    ['src/one.md', 'src/one.md/nested.md'],
+  ).outside).toEqual(['src/one.md/nested.md'])
 })
 
 it('renders bounded baseline comparisons without stored hashes', () => {
@@ -2267,7 +2398,7 @@ it('restores a pending reservation as blocked and admits no provider call', asyn
   expect(invocations).toBe(0)
 })
 
-it('keeps durable session-carried provenance ahead of a process default', async () => {
+it('keeps durable session-carried authorization source ahead of a process default', async () => {
   const test = await harness()
   const sessionId = randomUUID()
   const record = {

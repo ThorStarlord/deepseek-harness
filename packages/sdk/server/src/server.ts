@@ -10,7 +10,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { resolve } from 'node:path'
 import { QueryActivity } from './query-activity.ts'
 import { SdkUserQuestionBridge } from './user-questions.ts'
-import { queryCommand } from './query-input.ts'
+import { queryCommand, queryUnavailableAdminCommand } from './query-input.ts'
 import { queryCommandImages, queryContent } from './query-content.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
@@ -323,6 +323,8 @@ export class HarnessSdkJsonRpcServer {
           }
         }
       }
+      const unavailableAdmin = queryUnavailableAdminCommand(text.text)
+      if (unavailableAdmin !== undefined) throw new Error(unavailableAdmin)
     }
     const receipt = await this.prompt({
       sessionId: params.sessionId,

@@ -83,6 +83,18 @@ describe('SDK command dispatch', () => {
       .toEqual(['command/run', 'command/done'])
   })
 
+  it('rejects an unavailable Home Activity administrative command without prompting the model', async () => {
+    const h = await setup()
+    await h.initialize()
+    const sessionId = SessionId('unavailable-activity-command')
+    await expect(h.server.handleRequest('session/query', {
+      sessionId,
+      contentBlocks: [{ type: 'text', text: '/activity list' }],
+    })).rejects.toThrow('/activity command is not registered')
+    expect(h.ctx.agents.get(sessionId)?.session.snapshotEvents().filter(event => event.type === 'user/message'))
+      .toEqual([])
+  })
+
   it.each([' ', '\t\n', '\u3000'])('accepts leading whitespace through the query wire endpoint: %j', async (prefix) => {
     const h = await setup()
     await h.initialize()
