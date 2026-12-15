@@ -1,0 +1,125 @@
+artifact_id: sensemaking_session_receipt
+schema_version: 1
+session_ref: 2026-12-15-persistent-supervision
+state: final
+created_at: "2026-12-15T15:00:00Z"
+updated_at: "2026-12-15T15:40:00Z"
+target_repository: ThorStarlord/deepseek-harness
+source_identity:
+  start_ref: 9540a20a40e7bab7b29fe2e9dc80a4948f2921d8
+  end_ref: cc76413f280772a289739efb5cc99d821208cf64
+  worktree_clean_at_end: true
+skill_identity:
+  load_mode: manual_explicit_load
+  sensemaking_source_ref: null
+goal:
+  statement: Develop persistent developmental supervision by reconstructing the opt-in report-intake pack, exercising native Activity report continuity, and supervising two bounded OhMyGame experiential-narrative improvements.
+  source: owner_message
+  source_ref: null
+delegation:
+  granted: [read, local_write, run_local_commands, commit]
+  withheld: [push, open_pr, merge, release, deploy, external_publication, knowledge_edit]
+continuity:
+  resumes: null
+  campaign_ref: null
+  resolves_questions: []
+responsibilities:
+  - id: R-1
+    responsibility: Reconstruct the owner-supplied supervision pack
+    capability: ordinary_coding
+    status: completed
+    reason: Issue #97 described but did not contain the local patch; the owner chose reconstruction. Added the opt-in adapter, Skill, overlay, catalog and binding examples, tests and verification record.
+    artifact_refs: ["apps/cli/config/examples/persistent-supervision/report_intake.py", "apps/cli/config/examples/persistent-supervision/skills/persistent-developmental-supervision/SKILL.md", "apps/cli/config/examples/persistent-supervision/VERIFICATION.md"]
+    validation:
+      - command: python -m unittest discover -s apps/cli/config/examples/persistent-supervision/tests
+        result: PASS
+  - id: R-2
+    responsibility: Qualify intake and native Activity continuity
+    capability: ordinary_coding
+    status: completed
+    reason: Verified the 9,553- and 10,004-byte OhMyGame reports, created Activity 0361c3bd-ef0d-4792-a538-f01e36825459, recorded two source-attributed handoffs and linked the Session and Workspace.
+    artifact_refs: ["apps/cli/config/examples/persistent-supervision/VERIFICATION.md", "packages/home/activity/src/handoff-spec.ts"]
+    validation:
+      - command: report_intake.py check --catalog persistent-supervision-catalog.json
+        result: PASS
+      - command: native /activity create, handoff add, link, open via source SDK
+        result: PASS
+  - id: R-3
+    responsibility: Originate and realize OhMyGame baseline acceptance
+    capability: using-sensemaking
+    status: completed
+    reason: The retained named-moments report lacked acceptance and comparison. Added a per-Scene accepted baseline, same-graph equality comparison, tests and documentation in OhMyGame commit 32f19df8e8a0.
+    artifact_refs: []
+    validation:
+      - command: bun run test -- test/playable-playtest-moments.test.ts test/playable-playtest-moments-dialog.test.tsx
+        result: PASS
+  - id: R-4
+    responsibility: Originate baseline-aware Agent handoff
+    capability: using-sensemaking
+    status: completed
+    reason: The second cycle added the accepted baseline and current Playtest State and route to the queued AI context with an explicit match or difference, without sending the prompt.
+    artifact_refs: []
+    validation:
+      - command: bun run typecheck; bun run lint; bun run build
+        result: PASS
+  - id: R-5
+    responsibility: Obtain specialist review and corrections
+    capability: ordinary_coding
+    status: completed
+    reason: ECC-guided and consequential reviews found intake path/surrogate defects and a false baseline difference from route timestamps; these were fixed with tests. Resource-governance found standing grants unready; Hermes comparison keeps native authority.
+    artifact_refs: ["apps/cli/config/examples/persistent-supervision/VERIFICATION.md"]
+    validation:
+      - command: python -m unittest discover (14 tests)
+        result: PASS
+findings:
+  - id: F-1
+    statement: The exact owner pack was not available; reconstruction matches the issue's functional requirements but cannot claim byte parity with the original pack.
+    epistemic_status: OBSERVED
+    evidence_refs: ["apps/cli/config/examples/persistent-supervision/VERIFICATION.md"]
+    disposition: resolved
+  - id: F-2
+    statement: Native Activity handoffs preserve user-supplied origin and source digest; they do not import execution or establish verification or acceptance.
+    epistemic_status: OBSERVED
+    evidence_refs: ["packages/home/activity/src/handoff-spec.ts", "apps/cli/config/examples/persistent-supervision/VERIFICATION.md"]
+    disposition: no_action
+  - id: F-3
+    statement: The DSH candidate has no standing-grant mechanism; per-dispatch owner confirmation and cumulative multi-Host expenditure guarantees remain open.
+    epistemic_status: OBSERVED
+    evidence_refs: ["packages/interaction/command-home-activity/README.md", "packages/home/activity/src/responsibility-types.ts"]
+    disposition: open
+  - id: F-4
+    statement: The six-skill ECC pack is wired and fixture-tested, but no live runtime Skill load was demonstrated; the ECC specialist contribution was a guided subagent review.
+    epistemic_status: OBSERVED
+    evidence_refs: ["apps/cli/config/examples/ecc-engineering/engineering.patch.yml"]
+    disposition: open
+  - id: F-5
+    statement: Hermes profile memory and session recall remain a candidate federation, not a selected dependency; DSH Activity retains source and responsibility ownership.
+    epistemic_status: DERIVED
+    evidence_refs: ["apps/cli/config/examples/persistent-supervision/SETUP.txt"]
+    disposition: open
+  - id: F-6
+    statement: Baseline acceptance is local and equality-only; route and ending coverage and project-wide moment persistence remain absent.
+    epistemic_status: OBSERVED
+    evidence_refs: ["apps/cli/config/examples/persistent-supervision/skills/persistent-developmental-supervision/SKILL.md"]
+    disposition: open
+open_questions:
+  - id: Q-1
+    question: Should the owner confirm one bounded target-session responsibility through the native Activity route to validate true cross-session supervision?
+    source: owner_intent
+    blocking: false
+    options:
+      - option: Confirm one bounded target responsibility
+        consequence: Exercises the native owner-confirmation, dispatch, report and reconciliation path with a real receiving agent.
+      - option: Keep local supervision for now
+        consequence: The pack and local cycles remain available without target dispatch or expenditure.
+    durable_ref: null
+stop:
+  disposition: GOAL_SATISFIED
+  reason: Reconstructed and qualified the pack, recorded native Activity handoffs, and completed two local supervisory product cycles; target dispatch and standing grants remain explicit protected follow-ups.
+next:
+  warranted_responsibility: Obtain an owner-confirmed bounded target responsibility through the native route, then evaluate Hermes federation only if it reduces owner report transfers while preserving Activity authority.
+  blocked_on: []
+persistence: committed
+claim_ceiling: Reconstructed opt-in pack, native Activity handoffs, two local OhMyGame cycles, and specialist reviews; no target dispatch, standing grant, Hermes install, canonical merge, or stable-Host change.
+action_authorized_by_receipt: false
+immutable: true
