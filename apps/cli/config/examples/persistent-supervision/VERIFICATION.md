@@ -4,15 +4,15 @@ Date: 2026-12-15.
 
 ## Pack checks
 
-The Python suite passed with 14 tests:
+The Python suite passed with 15 tests:
 
 ```text
 python -m unittest discover -s tests
-Ran 14 tests in 5.686s
+Ran 15 tests in 4.966s
 OK
 ```
 
-`python -m py_compile report_intake.py tests/test_report_intake.py` also passed. The tests cover exact reads through three independent CLI invocations, relative roots, path escape and absolute-path rejection, changed-report detection for `read` and `check`, byte bounds, malformed pins, binding validation, draft handoff fields, read-only behavior, summary sanitization including lone surrogates, pre-open path rechecking and the native input bound.
+`python -m py_compile report_intake.py tests/test_report_intake.py` also passed. The tests cover exact reads through three independent CLI invocations, relative roots, path escape and absolute-path rejection, changed-report detection for `read` and `check`, byte bounds, malformed pins, duplicate and missing catalog entries, binding validation, draft handoff fields, read-only behavior, summary sanitization including lone surrogates, pre-open path rechecking and the native input bound.
 
 The example catalog's only report (`fixtures/sample-review.md`, 661 bytes) was read exactly with SHA-256 `50f83fb674a795bc9f41257a21c528062054bc419a2a8cf08322e78f4910e9af`. The `handoff` command exited successfully and produced a draft only; it did not write the catalog, binding, fixture, or any Activity state.
 

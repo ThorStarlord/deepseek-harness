@@ -196,7 +196,7 @@ def load_catalog(catalog_path: Path) -> Catalog:
                 title=title,
                 root=root,
                 path=resolved,
-                relative_path=str(relative_path).replace("\\", "/"),
+                relative_path=str(relative_path),
                 revision=revision,
                 sha256=sha256,
                 bytes=size,

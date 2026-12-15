@@ -220,6 +220,23 @@ class ReportIntakeTests(unittest.TestCase):
         self.assertLessEqual(len(command.encode("utf-8")), intake.MAX_HANDOFF_BYTES)
         self.assertLessEqual(len(details["summary"]), 4_000)
 
+    def test_duplicate_identifiers_and_missing_reports_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            catalog, _ = write_catalog(root)
+            payload = json.loads(catalog.read_text(encoding="utf-8"))
+            payload["programs"][0]["reports"].append(dict(payload["programs"][0]["reports"][0]))
+            catalog.write_text(json.dumps(payload), encoding="utf-8")
+            with self.assertRaises(intake.IntakeError) as duplicate:
+                intake.load_catalog(catalog)
+            self.assertIn("duplicate report id", str(duplicate.exception))
+
+            catalog, report = write_catalog(root)
+            report.unlink()
+            with self.assertRaises(intake.IntakeError) as missing:
+                intake.load_catalog(catalog)
+            self.assertIn("report file not found", str(missing.exception))
+
     def test_missing_or_invalid_pin_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
