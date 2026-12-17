@@ -44,7 +44,7 @@ function start(
     exit: code => void exits.push(code),
     ready: { onReady: (listener) => { listener(); return () => {} } },
   })
-  apply(ctx, config)
+  apply(ctx, { requireHardTokenEnvelope: false, ...config })
   return { ctx, exits, out: () => out, stdin }
 }
 
