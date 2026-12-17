@@ -35,10 +35,15 @@ export async function executeActivityMandateCommand(
   if (revoke?.[1] !== undefined) return await revokeMandate(store, revoke[1])
   const issue = /^mandate\s+issue\s+([\s\S]+)$/u.exec(input)
   if (issue?.[1] === undefined) return { kind: 'error', text: USAGE }
-  return await issueMandate(ctx, issue[1], store)
+  return await issueMandate(ctx, issue[1], store, invocation)
 }
 
-async function issueMandate(ctx: Context, raw: string, store: StandingMandateStore): Promise<CommandResult> {
+async function issueMandate(
+  ctx: Context,
+  raw: string,
+  store: StandingMandateStore,
+  invocation: CommandInvocation,
+): Promise<CommandResult> {
   let parsedJson: unknown
   try {
     parsedJson = JSON.parse(raw)
@@ -50,6 +55,9 @@ async function issueMandate(ctx: Context, raw: string, store: StandingMandateSto
     return { kind: 'error', text: `Mandate details are invalid: ${parsed.error.issues.map(issue => issue.message).join('; ')}. ${USAGE}` }
   }
   const input = parsed.data
+  if (String(invocation.agent.session.id) !== input.supervisorSessionId) {
+    return { kind: 'error', text: 'A standing mandate must be issued from the supervising Session it names. Switch to that Session for the owner command; a different Session cannot grant another Session mandate authority.' }
+  }
   if (input.targetSessionIds.includes(input.supervisorSessionId)) {
     return { kind: 'error', text: 'The supervising Session cannot also be a target Session.' }
   }

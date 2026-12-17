@@ -8,6 +8,8 @@
  * prompt is admitted and settled from that target Session's provider usage.
  */
 import { randomUUID } from 'node:crypto'
+import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { z } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineDomain, domainTable, type KvTable } from '@deepseek-ai/dsh-storage-domain'
@@ -64,6 +66,7 @@ export type StandingMandateErrorCode =
   | 'oversubscribed'
   | 'duplicate-active'
   | 'invalid-input'
+  | 'ownership'
   | 'storage'
 
 /** Expected standing-mandate refusal. */
@@ -169,11 +172,89 @@ function validateMandate(record: StandingMandateRecord): StandingMandateRecord {
   return parsed.data
 }
 
+function processAlive(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error: unknown) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/** One exclusive-owner Host lock, held for the lifetime of the mandate store. */
+interface ExclusiveOwnerLock {
+  release(): void
+}
+
+function acquireExclusiveOwnerLock(path: string): ExclusiveOwnerLock {
+  mkdirSync(dirname(path), { recursive: true })
+  const token = randomUUID()
+  const payload = JSON.stringify({ pid: process.pid, token, acquiredAt: new Date().toISOString() })
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const descriptor = openSync(path, 'wx')
+      try {
+        writeFileSync(descriptor, payload, 'utf8')
+      } finally {
+        closeSync(descriptor)
+      }
+      return {
+        release(): void {
+          try {
+            if (readFileSync(path, 'utf8') === payload) unlinkSync(path)
+          } catch (error: unknown) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+              throw new StandingMandateError('ownership', `The standing-mandate Host lock could not be released: ${error instanceof Error ? error.message : 'unknown failure'}.`)
+            }
+          }
+        },
+      }
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+        throw new StandingMandateError('ownership', `The standing-mandate Host lock could not be established: ${error instanceof Error ? error.message : 'unknown failure'}.`)
+      }
+      let holderPid: number | undefined
+      try {
+        const holder = JSON.parse(readFileSync(path, 'utf8')) as { pid?: unknown }
+        if (typeof holder.pid === 'number') holderPid = holder.pid
+      } catch {
+        // An unreadable lock is never silently replaced: a live Host may have
+        // been interrupted between creating and writing the ownership record.
+        throw new StandingMandateError('ownership', `The standing-mandate Host lock at ${path} is unreadable. If no other Host is running, remove that file and retry.`)
+      }
+      if (holderPid === undefined) {
+        throw new StandingMandateError('ownership', `The standing-mandate Host lock at ${path} has no valid owner pid. If no other Host is running, remove that file and retry.`)
+      }
+      if (processAlive(holderPid)) {
+        throw new StandingMandateError('ownership', `Another DSH Host (pid ${holderPid}) owns this standing-mandate home; only one exclusive-owner Host may issue or dispatch mandates for it.`)
+      }
+      if (attempt === 0) {
+        try {
+          unlinkSync(path)
+        } catch (unlinkError: unknown) {
+          if ((unlinkError as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw new StandingMandateError('ownership', `The stale standing-mandate Host lock at ${path} could not be removed: ${unlinkError instanceof Error ? unlinkError.message : 'unknown failure'}.`)
+          }
+        }
+        continue
+      }
+      throw new StandingMandateError('ownership', `The standing-mandate Host lock at ${path} was reacquired by another Host.`)
+    }
+  }
+  throw new StandingMandateError('ownership', `The standing-mandate Host lock at ${path} could not be established.`)
+}
+
 /** Read/write access to the mandate and reservation tables, serialized per store instance. */
 export class StandingMandateStore {
   private operationTail: Promise<void> = Promise.resolve()
+  private ownerLock: ExclusiveOwnerLock | undefined
 
-  constructor(private readonly ctx: Context) {}
+  constructor(private readonly ctx: Context, options: { exclusiveOwnerLockPath?: string } = {}) {
+    if (options.exclusiveOwnerLockPath !== undefined) {
+      this.ownerLock = acquireExclusiveOwnerLock(options.exclusiveOwnerLockPath)
+    }
+  }
 
   private async withTables<T>(
     operation: (
@@ -378,6 +459,9 @@ export class StandingMandateStore {
   /** Wait for queued operations before the Host releases this store. */
   async close(): Promise<void> {
     await this.operationTail
+    const lock = this.ownerLock
+    this.ownerLock = undefined
+    lock?.release()
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {
