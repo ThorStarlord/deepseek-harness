@@ -12,9 +12,11 @@ Superagent 协调与首个 ECC 工程集成包使有界开发工作的组织与�
 
 将 DSH 发展为具有三项互补目标的个人软件开发环境：有效的开发能动性、累积开发学习，以及开发手段的递归改进。扩展[个人 agentic 开发环境](2026-12-09-personal-agentic-development-environment.zh.md)、[ECC 与 ECC2 集成计划](2026-12-09-ecc-ecc2-capability-integration.zh.md)及[模块化编码环境路线图](2026-11-10-modular-coding-environment-roadmap.zh.md)。所有者认可这一方向；具体实现、权限、集成及提升决策仍各自独立。这不是新的 Superagent v1 完成条件。
 
+[发展伙伴关系重构](2026-12-16-developmental-partnership-reconception.zh.md)依据 Generation 5 接收证据协调本计划。其修正后的已知协调者支出为跨四个 Session 的 1,587,395 tokens，其比较发现是负面的：整合监督尚未在可比工作上确立比普通直接编码 agent 更低成本或更好成果。因此项目 F 与持久理解项目仍由实际接收证据治理，而不是由机制可用性治理。
+
 ### 当前起点
 
-在所检查的 2026-12-12 仓库状态中，[PR #85](https://github.com/ThorStarlord/deepseek-harness/pull/85) 位于 878dda3d61，[PR #84](https://github.com/ThorStarlord/deepseek-harness/pull/84) 位于 40a018b243，[PR #87](https://github.com/ThorStarlord/deepseek-harness/pull/87) 位于 78d14d58f8，均为开放的草稿候选。其报告描述了有界 Superagent 协调、六个可选 ECC 派生 Skill、受限评审及含连续性修正的组合使用。这些是候选层面的报告成果，不代表规范集成、稳定 Host 采用或比较收益的证明。整合并验证组合候选；保留需所有者协助的恢复及收集限制、来源归属问题和受保护评审义务。保留[递归实际使用提案](https://github.com/ThorStarlord/deepseek-harness/pull/81)及[基于成果的里程碑](https://github.com/ThorStarlord/deepseek-harness/pull/74)。
+在所检查的 2026-12-12 仓库状态中，[PR #85](https://github.com/ThorStarlord/deepseek-harness/pull/85)、[PR #84](https://github.com/ThorStarlord/deepseek-harness/pull/84) 和 [PR #87](https://github.com/ThorStarlord/deepseek-harness/pull/87) 均为开放的草稿候选。其报告描述了有界 Superagent 协调、六个可选 ECC 派生 Skill、受限评审及含连续性修正的组合使用。这些是候选层面的报告成果，不代表规范集成、稳定 Host 采用或比较收益的证明。整合并验证组合候选；保留需所有者协助的恢复及收集限制、来源标识问题和受保护评审义务。保留[递归实际使用提案](https://github.com/ThorStarlord/deepseek-harness/pull/81)及[基于成果的里程碑](https://github.com/ThorStarlord/deepseek-harness/pull/74)。
 
 ### 不同的开发职责
 
@@ -50,7 +52,7 @@ Superagent 协调与首个 ECC 工程集成包使有界开发工作的组织与�
 
 Superagent 组织开发职责。Sensemaking 提供智力理解、探索和判断；ECC 提供工程专业能力。原生 DSH 的 Session、Workspace、Activity 职责、仓库证据及权限权属保留执行与问责。利用现有记录捕获具有后果的经验。候选记忆支持回忆，智力专家判断含义和适用性，SkillOpt 可提出暂存式 Skill 变更，Harness² 可比较候选配置。接纳有用变更前协调实际成果与不利影响。改进后的能力支持未来工作。
 
-这些是可选的协作职责，而非强制阶段或第二套编排系统。区分规范 Sensemaking 来源、当前仓库指令、经评审知识及可变上下文记忆。历史记录、检索文本、专家建议和拟议改进均不授予权限。任何学习过程均不得隐式扩大文件系统访问、放宽评审或授权策略、访问凭据、安装 hook、修改受保护配置、发布、合并或提升在线 Host。提供检查、纠正、拒绝、来源归属与回滚；保留项目及主体界限。
+这些是可选的协作职责，而非强制阶段或第二套编排系统。区分规范 Sensemaking 来源、当前仓库指令、经评审知识及可变上下文记忆。历史记录、检索文本、专家建议和拟议改进均不授予权限。任何学习过程均不得隐式扩大文件系统访问、放宽评审或授权策略、访问凭据、安装 hook、修改受保护配置、发布、合并或提升在线 Host。提供检查、纠正、拒绝、来源标识与回滚；保留项目及主体界限。
 
 ### 后续计划
 
@@ -109,4 +111,4 @@ Superagent 组织开发职责。Sensemaking 提供智力理解、探索和判断
 
 ## Risks
 
-重叠控制器与无界优化可能挤占有效工作。持久记忆可能保留陈旧主张、私人数据或注入指令；外部重放可能披露片段或产生费用。学得指令可能过拟合狭窄基准、降低能力或与当前权限冲突。隔离试验、精确来源归属、适度评估、有界数据访问、负面证据、显式接纳和回滚可缓解风险。现有机制足以达成成果时推迟额外基础设施；保留外部系统持续独立的可能性。
+重叠控制器与无界优化可能挤占有效工作。持久记忆可能保留陈旧主张、私人数据或注入指令；外部重放可能披露片段或产生费用。学得指令可能过拟合狭窄基准、降低能力或与当前权限冲突。隔离试验、精确来源标识、适度评估、有界数据访问、负面证据、显式接纳和回滚可缓解风险。现有机制足以达成成果时推迟额外基础设施；保留外部系统持续独立的可能性。

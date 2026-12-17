@@ -12,6 +12,8 @@ The [modular coding environment roadmap](2026-11-10-modular-coding-environment-r
 
 Develop a personal agentic development environment specialized in software development. The owner directs product purposes, priorities and consequential decisions; agents increasingly undertake intellectual, engineering and operational responsibilities within explicit authority. The Activity workspace remains inspectable and directly operable, while Superagent relieves the owner of routine coordination. General-purpose personal agency outside software development is not selected.
 
+The [developmental partnership reconception](2026-12-16-developmental-partnership-reconception.md) revises this proposal from the Generation 5 evidence. The governing product is a personal developmental partner; persistent supervision is its immediate realization; coordination is a constituent. This note retains the product direction and owner-experience outline; the reconception owns the eight-problem retrospective, architectural alternatives A/B/C, persistent-understanding recovery and comparative economy findings.
+
 ### Owner experience
 
 The owner requests a coordinated change across two repositories. Superagent recovers the objective and relevant constraints, identifies dependencies, selects appropriate specialists and methods, formulates bounded responsibilities, delegates through existing coordination mechanisms, collects attributable results and distinguishes self-reports from verified effects. It arranges warranted review and correction and proposes or performs the next authorized action. The owner can inspect responsibility, branch, evidence and pending decision without relaying reports. This is a target journey, not a statement of shipped behavior.

@@ -62,6 +62,8 @@ The [personal agentic development environment](../.agents/notes/proposed/feature
 
 The [adaptive developmental intelligence program](../.agents/notes/proposed/feature/2026-12-12-adaptive-developmental-intelligence.md) proposes selective integration of Sensemaking, Hermes Agent, Mnemosyne, SkillOpt and Harness² alongside ECC and Superagent. It distinguishes developmental knowledge, experiential learning, Skill evolution, harness experiments and adaptive supervision. These are optional successor capabilities, not an installation guide, current runtime contract or authorization to alter live state.
 
+The [developmental partnership reconception](../.agents/notes/proposed/feature/2026-12-16-developmental-partnership-reconception.md) reconciles those proposals with Generation 5 evidence. It defines personal developmental partnership, persistent supervision and coordination as product, realization and constituent capability, and records the retrospective problems, architectural alternatives and negative comparative economy finding. It remains a proposal and does not open Generation 6 or change protected authority.
+
 ## Dev Note
 
 Open questions: which of A/B/C is appropriate after real use, whether a shared Skill directory is supported identically by the installed native host versions, which execution facts can be promoted into durable semantic evidence, and whether any future consolidation earns the cost of migrating existing Dark Factory state. The roadmap records these decisions without selecting an integration.

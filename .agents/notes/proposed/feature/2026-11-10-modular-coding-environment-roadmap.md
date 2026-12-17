@@ -134,6 +134,8 @@ The owner also endorsed the [adaptive developmental intelligence program](2026-1
 
 The owner also endorsed the [heterogeneous execution environment orchestration proposal](2026-12-12-heterogeneous-execution-environment-orchestration.md), Program H of adaptive developmental intelligence. It distinguishes temporary cloud workspaces, persistent remote Hosts and local specialized execution, and adds independent feasibility pilots for Godot headless verification, Ren'Py CLI and Superagent cloud operation. Environment-aware placement, artifact transfer, hybrid evidence and continuity are successor opportunities, not current guarantees or new v1 prerequisites. Prefer existing execution providers and explicit external authority boundaries.
 
+The owner-endorsed [developmental partnership reconception](2026-12-16-developmental-partnership-reconception.md) reconciles these proposals with Generation 5 evidence. It makes personal developmental partnership the product identity, persistent supervision its immediate realization and coordination a constituent, and records the eight developmental problems, alternatives A/B/C, source-linked understanding recovery and the negative comparative economy finding. Generation 5 remains the candidate baseline; this reconception does not open Generation 6 or replace the existing roadmap families.
+
 ## Alternatives considered
 
 **Import one framework as the product architecture.** Rejected because the candidate repositories have different runtimes, permissions, persistence, maturity, and licensing. DSH already supplies useful execution infrastructure, and adopting a complete framework would couple unrelated product decisions.

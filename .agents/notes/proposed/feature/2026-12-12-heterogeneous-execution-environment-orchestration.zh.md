@@ -12,6 +12,8 @@ Status: proposed
 
 将环境感知的软件开发作为[自适应开发智力计划](2026-12-12-adaptive-developmental-intelligence.zh.md)的计划 H。扩展[个人 agentic 开发环境](2026-12-09-personal-agentic-development-environment.zh.md)、[模块化编码环境路线图](2026-11-10-modular-coding-environment-roadmap.zh.md)和[ECC/ECC2 互操作计划](2026-12-09-ecc-ecc2-capability-integration.zh.md)。所有者认可此方向的探索和有界实现；这不是新的 Superagent v1 完成条件、云兼容性证明，也不是配置服务、披露凭据、安装软件、修改权限或提升稳定 Host 的授权。
 
+[发展伙伴关系重构](2026-12-16-developmental-partnership-reconception.zh.md)把以 Hermes 为中心的监督作为架构方案 B 评估，但未选择它。隔离的 Hermes 记忆、回忆与 Skill 发现是候选联邦的证据，而不是执行权限的证据。在单独授权的实验表明联邦确实值得之前，DSH 仍是执行、授权与支出所有者。
+
 Superagent 最终应在选择目标 agent、模型及 Skill 的同时，选择适当且获授权的执行环境。持久协调者可保留目标，独立执行环境返回有归属的成果。现有提供者足够时优先采用日常直接工作；不要求每项任务经过环境调度器或外部 agent。
 
 ### 执行安排与权属

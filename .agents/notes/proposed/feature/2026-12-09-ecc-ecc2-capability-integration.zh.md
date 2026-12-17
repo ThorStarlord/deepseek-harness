@@ -12,6 +12,8 @@ Status: proposed
 
 发展四个相关计划：工程能力集成、智能开发运营、开发智力与学习、异构 agent 互操作。优先直接复用与 DSH 原生组合；适配具体缺口，并针对真正独立的运行时评估可选联邦式集成。不整体引入 ECC，也不将这些计划作为 Superagent v1 条件。
 
+[发展伙伴关系重构](2026-12-16-developmental-partnership-reconception.zh.md)保留 ECC 作为持续监督的可选工程贡献者。保留的证据是确定性 ECC Loader 组合与 ECC 引导的专家审查；它不是实时 ECC 模型审查，也不是目标责任上的运行时 Skill 贡献。[持续监督包](../../../../apps/cli/config/examples/persistent-supervision/SETUP.txt)现在校验紧凑的来源关联发展简报，但 ECC 工程实践仍只是建议而非权限。
+
 ### 来源与现有基础
 
 采用 MIT 许可证的 ECC fork 快照[4adeee6732a12d1540f49a4d50a38ce8c97f9a53](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/README.md)在同一仓库中包含规范 Skill 库、专家定义、hook 与 Rust ECC2 alpha。其[DSH 集成指南](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/docs/DEEPSEEK-HARNESS-GUIDE.md)、[配置 Skill](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/deepseek-harness-setup/SKILL.md)、[hook 生成器](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/scripts/dsh/generate-hooks-config.js)和[生成器测试](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/tests/scripts/dsh-generate-hooks-config.test.js)提供起点。指南针对较早的已验证 DSH 版本；文件存在及测试源码不能证明此 fork 或 Windows 上的行为。
@@ -57,7 +59,7 @@ ECC2 的[alpha 文档](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d15
 
 ### 计划 C — 开发智力与学习
 
-将 ECC 的[Memory Vault](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/docs/design/ecc-memory-vault.md)、[持续学习](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/continuous-learning-v2/SKILL.md)及[评估框架](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/eval-harness/SKILL.md)与 Sensemaking 一同评估。Session 事件是执行证据；可移植记忆是上下文数据，受治理的仓库知识在其范围内保持权威。保留来源、范围、保留期限、访问、替代与纠正机制。检查进程身份及根目录约束后，从选择启用的项目范围 MCP 访问开始；不写入用户范围，也不自动提升不受信任的指令。
+将 ECC 的[Memory Vault](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/docs/design/ecc-memory-vault.md)、[持续学习](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/continuous-learning-v2/SKILL.md)及[评估框架](https://github.com/ThorStarlord/ECC/blob/4adeee6732a12d1540f49a4d50a38ce8c97f9a53/skills/eval-harness/SKILL.md)与 Sensemaking 一同评估。Session 事件是执行证据；可移植记忆是上下文数据，受治理的仓库知识在其范围内保持权威。保留来源标识、范围、保留期限、访问、替代与纠正机制。检查进程身份及根目录约束后，从选择启用的项目范围 MCP 访问开始；不写入用户范围，也不自动提升不受信任的指令。
 
 区分观察、假设、暂定经验、经佐证知识和受治理的行为变更。ECC2 有界评估器比较已记录的测量及注册表晋升；它不执行候选 agent 或自动部署其配置。未来评估须将证据绑定到实际配置与执行，允许纠正或回滚，并保留负面结果。置信分数本身不改变策略。
 

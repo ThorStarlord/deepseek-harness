@@ -1,20 +1,20 @@
 # Persistent supervision pack — verification record
 
-Date: 2026-12-15.
+Date: 2026-12-16.
 
 ## Pack checks
 
-The Python suite passed with 15 tests:
+The Python suite passed with 18 tests:
 
 ```text
 python -m unittest discover -s tests
-Ran 15 tests in 4.966s
+Ran 18 tests in 8.417s
 OK
 ```
 
-`python -m py_compile report_intake.py tests/test_report_intake.py` also passed. The tests cover exact reads through three independent CLI invocations, relative roots, path escape and absolute-path rejection, changed-report detection for `read` and `check`, byte bounds, malformed pins, duplicate and missing catalog entries, binding validation, draft handoff fields, read-only behavior, summary sanitization including lone surrogates, pre-open path rechecking and the native input bound.
+`python -m py_compile report_intake.py tests/test_report_intake.py` also passed. The tests cover exact reads through three independent CLI invocations, relative roots, path escape and absolute-path rejection, changed-report detection for `read`, `check`, `handoff`, and `brief`, byte bounds, malformed pins, duplicate and missing catalog entries, binding validation, draft handoff fields, read-only behavior, summary sanitization including lone surrogates, pre-open path rechecking, the native input bound, brief source validation, stale source rejection, required source references, and the brief byte bound.
 
-The example catalog's only report (`fixtures/sample-review.md`, 661 bytes) was read exactly with SHA-256 `50f83fb674a795bc9f41257a21c528062054bc419a2a8cf08322e78f4910e9af`. The `handoff` command exited successfully and produced a draft only; it did not write the catalog, binding, fixture, or any Activity state.
+The example review (`fixtures/sample-review.md`, 661 bytes) was read exactly with SHA-256 `50f83fb674a795bc9f41257a21c528062054bc419a2a8cf08322e78f4910e9af`. The example developmental brief (`fixtures/sample-developmental-brief.md`, 1,954 bytes, SHA-256 `8bab03d55f99f29ce6a44282eb07c818dca3bca6d683fe1df628209b160ed371`) was validated against that approved source. The `handoff` command exited successfully and produced a draft only; it did not write the catalog, binding, fixture, or any Activity state.
 
 ## ECC-guided specialist review and corrections
 
@@ -30,6 +30,8 @@ A local catalog outside this checkout pinned the retained reports at:
 - `OHMYGAME-PLAYTEST-MOMENTS.md`: 10,004 bytes, SHA-256 `924624889caeefd24f9f98b24d4b4e0486eadcc2664cf787abce005c2b8570c4`, revision `d8f8c56511ce`.
 
 `report_intake.py check` reported both as unchanged. The two generated handoff payloads were accepted by the native `createActivityHandoffDetailsSchema` in the candidate worktree. This validates their field structure and bounds; it does not establish independent verification or owner acceptance.
+
+A compact developmental brief at `OHMYGAME-DEVELOPMENTAL-BRIEF.md` was written from those reports and validated with `report_intake.py brief --catalog ... --brief ...`. The command exited 0 and reported both sources unchanged at their approved revisions. The brief preserves the two accomplishments, the rationale, the unresolved route-coverage and local-only limits, the later baseline work that the older reports do not contain, the possible successor work, and the authority limits. Its verification establishes source identity and currentness only; it does not establish that the brief's judgments are correct or accepted.
 
 ## Native Activity use
 

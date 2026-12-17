@@ -12,6 +12,7 @@ This default-off pack reconstructs the first reversible increment described in D
 | `supervision.patch.yml` | Optional DSH filesystem-provider overlay for the Skill. |
 | `skills/persistent-developmental-supervision/SKILL.md` | Portable supervision practice for recovering reports, selecting responsibilities, and preserving native authority. |
 | `fixtures/sample-review.md` | Small historical report fixture used by the tests. |
+| `fixtures/sample-developmental-brief.md` | Compact source-linked recovery aid used by the tests. |
 | `tests/test_report_intake.py` | Standalone Python tests. |
 | `VERIFICATION.md` | Commands and observed results from this construction. |
 
@@ -26,7 +27,7 @@ python (Join-Path $pack "report_intake.py") read --catalog (Join-Path $pack "pro
 python (Join-Path $pack "report_intake.py") check --catalog (Join-Path $pack "program-catalog.example.json")
 ```
 
-`read` writes the exact approved report bytes to stdout and a verification line to stderr. Add `--json` for metadata and text in one JSON value. A report that no longer matches its pin makes `read`, `check`, and `handoff` fail; `check` reports the current digest and byte count for a changed report within the byte bound, while an oversized report is rejected before hashing and reports only its current byte count. The adapter never changes the catalog or report. A person who accepts a correction must update the pin explicitly.
+`read` writes the exact approved report bytes to stdout and a verification line to stderr. Add `--json` for metadata and text in one JSON value. A report that no longer matches its pin makes `read`, `check`, `handoff`, and `brief` fail; `check` reports the current digest and byte count for a changed report within the byte bound, while an oversized report is rejected before hashing and reports only its current byte count. The adapter never changes the catalog or report. A person who accepts a correction must update the pin explicitly.
 
 To bind a local program, copy the catalog shape to a location outside the pack and replace the example root, report path, revision, digest, and byte count. Keep the catalog outside every approved program root and writable only by the owner: a producer that can rewrite the catalog can replace its pins or roots and defeat the approval boundary. The approved root can be absolute or relative to the catalog file. Do not point a root at an unreviewed or mutable external directory, and do not remove pins to make a read succeed. Before each read, the adapter re-resolves the approved relative path and checks that it still resolves to the approved location inside the root; this narrows a swap between catalog load and read, though an operating system without component-level no-follow opens cannot eliminate that race.
 
@@ -41,6 +42,20 @@ python (Join-Path $pack "report_intake.py") handoff `
 ```
 
 The generated JSON uses only the native handoff fields (`source`, `summary`, `sourceReference`, `artifacts`). It is bounded to the native command's 16,384-byte input and stays a draft. Recording it is a separate, explicit owner/supervisor action in an existing Activity. The record stores source attribution; it does not import a transcript, verify the report, accept a responsibility, or start work.
+
+## Developmental brief
+
+A developmental brief is a compact recovery aid a supervisor writes from approved reports. It preserves accomplishments, explanations, unresolved contradictions, possibilities and authority limits, and it cites each supporting report with its approved source reference. It is not a new authority or a replacement for the reports.
+
+```powershell
+python (Join-Path $pack "report_intake.py") brief `
+  --catalog (Join-Path $pack "program-catalog.example.json") `
+  --report example/sample-brief
+```
+
+`brief` accepts either an approved catalog report or a local file with `--brief`. It verifies that every cited source reference names a catalog report whose revision and SHA-256 still match, and that the current report bytes still match their pin. It fails when a brief cites no source, cites an unapproved report, or cites a changed pin. The command is read-only and does not decide whether the brief's judgments are correct, accepted or current.
+
+A supervisor can recover the brief first and then read the exact original report only when a decision depends on its detail. That keeps the compact judgments available without reconstructing the entire Session or report history. When a source changes, the brief fails until the owner approves a new pin and the supervisor reconciles the changed evidence.
 
 ## Optional Skill overlay
 
@@ -62,4 +77,4 @@ Run the standalone suite with:
 python -m unittest discover -s $pack/tests -v
 ```
 
-The adapter has no network, credential, shell, or write operation. It does not create or update Activities, accept owner decisions, enforce a resource envelope, or read reports outside the supplied catalog. The Skill does not authorize dispatch, merge, publication, installation, or paid execution. The pack is an opt-in example, not a new control plane or a default profile.
+The adapter has no network, credential, shell, or write operation. It does not create or update Activities, accept owner decisions, verify a brief's judgments, enforce a resource envelope, or read reports outside the supplied catalog. The Skill does not authorize dispatch, merge, publication, installation, or paid execution. The pack is an opt-in example, not a new control plane or a default profile.

@@ -134,6 +134,8 @@ Status: proposed
 
 所有者同时认可[异构执行环境编排提案](2026-12-12-heterogeneous-execution-environment-orchestration.zh.md)，即自适应开发智力计划 H。它区分临时云工作区、持久远程 Host 与本地专门执行，并增加 Godot 无头验证、Ren'Py CLI 和 Superagent 云运行的独立可行性试点。环境感知放置、产物传输、混合证据及连续性属于后续机会，而非当前保证或新的 v1 前提。优先现有执行提供者及显式外部权限界限。
 
+所有者认可的[发展伙伴关系重构](2026-12-16-developmental-partnership-reconception.zh.md)依据 Generation 5 证据协调这些提案。它把个人发展伙伴关系确立为产品身份、持续监督为其当前实现、协调为组成能力，并记录八个发展问题、A/B/C 方案、来源关联理解恢复及负面的比较经济发现。Generation 5 仍是候选基线；该重构不启动 Generation 6，也不替代现有路线图能力分类。
+
 ## Alternatives considered
 
 **将一个框架整体作为产品架构。** 不采用，因为候选仓库的运行时、权限、持久化、成熟度和许可证各不相同。DSH 已有可复用的执行基础；整体采用会把无关的产品决策耦合起来。

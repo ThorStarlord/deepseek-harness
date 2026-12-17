@@ -12,6 +12,8 @@ A development responsibility can require a different execution environment from 
 
 Develop environment-aware software development as Program H of the [adaptive developmental intelligence program](2026-12-12-adaptive-developmental-intelligence.md). Extend the [personal agentic development environment](2026-12-09-personal-agentic-development-environment.md), [modular coding environment roadmap](2026-11-10-modular-coding-environment-roadmap.md) and [ECC/ECC2 interoperability program](2026-12-09-ecc-ecc2-capability-integration.md). The owner endorses exploration and bounded realization of this direction; it is not a new Superagent v1 completion condition, proof of cloud compatibility or authorization to provision services, disclose credentials, install software, change permissions or promote the stable Host.
 
+The [developmental partnership reconception](2026-12-16-developmental-partnership-reconception.md) evaluates Hermes-centered supervision as architecture alternative B and does not select it. Isolated Hermes memory, recall and Skill discovery are evidence for a candidate federation, not for execution authority. DSH remains the execution, authorization and expenditure owner until a separately authorized experiment demonstrates a benefit that warrants federation.
+
 Superagent should eventually choose a suitable authorized execution environment as well as a target agent, model and Skill. A persistent coordinator can retain an objective while independent execution environments contribute attributed results. Prefer ordinary direct work and the existing providers when adequate; do not require an environment scheduler or external agent for every task.
 
 ### Execution arrangements and ownership

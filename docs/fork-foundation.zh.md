@@ -62,6 +62,8 @@ Sensemaking Skill 应保持一个规范来源。DSH 可以使用共享 `.agents/
 
 [自适应开发智力计划](../.agents/notes/proposed/feature/2026-12-12-adaptive-developmental-intelligence.zh.md)提出在 ECC 和 Superagent 之外选择性集成 Sensemaking、Hermes Agent、Mnemosyne、SkillOpt 和 Harness²。该计划区分开发知识、经验学习、Skill 演进、harness 实验与自适应监督。这些属于可选的后续能力，而非安装指南、当前运行时契约或修改在线状态的授权。
 
+[发展伙伴关系重构](../.agents/notes/proposed/feature/2026-12-16-developmental-partnership-reconception.zh.md)依据 Generation 5 证据协调这些提案。它把个人发展伙伴关系、持续监督与协调分别定义为产品、实现与组成能力，并记录回顾问题、架构方案及负面的比较经济发现。它仍是提案，不启动 Generation 6，也不改变受保护权限。
+
 ## Dev Note
 
 待解问题：真实使用后 A/B/C 哪种关系适合、已安装的原生 host 版本能否以相同方式使用共享 Skill 目录、哪些执行事实能够成为持久语义证据，以及未来任何整合是否值得迁移现有 Dark Factory 状态。路线图记录了这些决策，但没有选定集成关系。
