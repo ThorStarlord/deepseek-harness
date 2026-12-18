@@ -1,22 +1,31 @@
-# Superagent developmental memory example
+# Superagent developmental memory and Home preset example
 
-This opt-in pack gives a Superagent/Home surface a small Step 0 developmental
-brief: two owner-controlled Markdown files, `MEMORY.md` and `USER.md`, loaded
-as a stable, non-authoritative prompt section. It is not a default profile row
-and it does not add authorization, owner acceptance, Activity recall or search.
+This opt-in pack now contains two overlays. The memory-only overlay gives an
+existing profile a small Step 0 developmental brief from two owner-controlled
+Markdown files, `MEMORY.md` and `USER.md`. The Superagent/Home overlay
+registers an explicit, non-default agent preset that mounts that memory brief,
+an isolated session-query index, the strict same-workspace session tools, and
+an explicit Activity-scoped recall tool.
+
+Neither overlay changes a shipped standard preset, makes memory authoritative,
+or grants owner authorization. The preset is selected explicitly; it is not the
+Web default.
 
 ## Files
 
 | Path | Role |
 | --- | --- |
 | `memory-files.mjs` | Local Cordis plugin that reads and freezes the memory snapshot. |
-| `superagent-memory.patch.yml` | Opt-in profile overlay that mounts the plugin. |
+| `activity-recall.mjs` | Local tool for recall across an Activity's explicitly linked Workspace roots. |
+| `superagent-memory.patch.yml` | Opt-in profile overlay that mounts only the memory plugin. |
+| `superagent-home.patch.yml` | Opt-in profile overlay that registers the `superagent-home` agent preset. |
 | `templates/MEMORY.md` | Example agent-note entries; replace before use. |
 | `templates/USER.md` | Example user-profile entries; replace before use. |
-| `tests/memory-files.test.mjs` | Standalone Node tests for rendering, scanning, capping and freezing. |
+| `tests/memory-files.test.mjs` | Standalone Node tests for rendering, scanning, quotas and Session freezing. |
+| `tests/activity-recall.test.mjs` | Standalone Node tests for explicit Activity scope and fail-closed behavior. |
 | `VERIFICATION.md` | Commands and observed results from this construction. |
 
-## Use
+## Memory-only use
 
 The default store is:
 
@@ -25,8 +34,9 @@ $DSH_HOME/memories/MEMORY.md
 $DSH_HOME/memories/USER.md
 ```
 
-Create the directory and files, then load the overlay with the normal profile
-launcher. The overlay resolves the local plugin relative to the patch file.
+Create the directory and files, then load the memory overlay with the normal
+profile launcher. The overlay resolves its local plugin relative to the patch
+file.
 
 ```powershell
 $env:DSH_HOME = "C:\path\to\isolated-dsh-home"
@@ -36,18 +46,55 @@ Copy-Item .\templates\USER.md "$env:DSH_HOME\memories\USER.md"
 dsh --profile web --patch .\superagent-memory.patch.yml
 ```
 
-The plugin accepts optional `directory` and `maxChars` configuration. The
-default is 4,000 characters; `maxChars` must be an integer from 1 to 16,000.
-`directory` must be absolute. The shipped overlay leaves the default store
-and 4,000-character cap in place.
+The plugin accepts `directory`, `maxChars` and `memoryShare`. The default
+`maxChars` is 4,000 and must be an integer from 1 to 16,000. `directory` must be
+absolute. `memoryShare` reserves the MEMORY.md share of the content budget when
+both files exist; it defaults to 0.65 and must be a finite number from 0.1 to
+0.9. The shipped overlay leaves the default store and cap in place and states
+the default share explicitly.
 
-## Store format
+## Superagent/Home preset use
+
+Load the preset overlay instead of the memory-only overlay. Both overlays mount
+the memory plugin, so loading them together would mount it twice.
+
+```powershell
+dsh --profile web --patch .\superagent-home.patch.yml
+```
+
+Then select the `Superagent Home` preset in the Web UI. The preset copies the
+shipped standard tool roster and adds these rows:
+
+- `superagent-memory`: one frozen memory snapshot per Session.
+- `session-query-sqlite`: a preset-local SQLite FTSS index with
+  `openAt: first-search` at `$DSH_HOME/storages/session-query-superagent.sqlite`.
+- `tool-session-query`: the strict same-workspace session tools.
+- `activity-recall`: the `activity_session_search` tool.
+
+The query index and `tool-session-query` sit in a `cordis:group` with
+`isolate.sessionQuery: true`. The host `session-query-sqlite` row therefore
+remains `openAt: never`, and sessions under other presets receive neither the
+index nor the session-query tools. The separate `activity_session_search` tool
+requires an explicit `activity_id`, requires the caller Session to be linked to
+that Activity, resolves every linked Workspace to its exact cwd root, and fails
+closed on any unresolved root. It never widens `session_search`'s normal
+same-workspace behavior.
+
+The preset's local plugin names are absolute file URLs. Agent-preset child
+plugin names resolve against the profile directory, not the example patch file,
+so a relative `./memory-files.mjs` does not load. The shipped candidate preset
+points at the current worktree pack; if the checkout moves, update the two file
+URLs before launch. A packaged deployment should package the plugins or copy
+them into the profile directory rather than relying on a checkout path.
+
+## Store format and memory behavior
 
 Each file is Markdown. A line containing only `§` separates entries. The plugin
-injects the entries under the file labels `MEMORY.md (agent notes)` and
-`USER.md (user profile)`. Only one snapshot is read per Agent: the first prompt
-assembly for that Agent freezes it; a later file change affects new Agents, not
-the running one. This keeps the system prompt and its cache stable.
+injects the entries under the labels `MEMORY.md (agent notes)` and `USER.md
+(user profile)`. Only one snapshot is read per Session: the first prompt
+assembly for that Session freezes it; a later file change affects new Sessions,
+not the running one. Agent recreation for the same Session does not re-read the
+files. This keeps the system prompt and its cache stable.
 
 The rendered text always opens with a non-authoritative notice. It is retained
 context, never owner authorization, owner acceptance, current source truth or
@@ -56,18 +103,22 @@ original source. The plugin does not read reports, Sessions, Activities or the
 filesystem outside these two files.
 
 Entries containing control characters or a small set of instruction-override
-patterns are omitted. The scan is a heuristic guard against prompt injection,
-not a security boundary and not proof that the remaining text is true. A file
-larger than the configured character budget is read only up to a bounded byte
-prefix, and the rendered section is truncated with an explicit marker.
+patterns are omitted. The rendered text reports the number of omitted entries,
+and the plugin logs a warning for the Session. The scan is a heuristic guard
+against prompt injection, not a security boundary and not proof that the
+remaining text is true. A file larger than a bounded byte prefix is read only up
+to that prefix, both files receive reserved content quotas, and an over-cap
+rendered section is truncated with an explicit marker.
 
 The plugin adds no tools and does not write either file. Owner-controlled
-editing is intentional in this first increment; a write/curation lifecycle is
-a separate decision.
+editing is intentional in this first increment; a write/curation lifecycle is a
+separate decision.
 
 ## Boundaries
 
-This pack is an example for the future Superagent/Home preset. It does not
-enable `tool-session-query`, does not widen any Session's workspace, does not
-add Activity-scoped recall, and does not change the shipped standard preset.
-It does not make memory authoritative or turn it into an owner decision.
+This pack is an example for the future Superagent/Home surface. It does not
+enable `tool-session-query` in any shipped preset, does not change the shipped
+standard presets, and does not add Activity-scoped recall to any other preset.
+It does not make memory authoritative or turn it into an owner decision. It
+does not create missing root Sessions for unlinked Workspaces, and it does not
+start a paid model run on its own.

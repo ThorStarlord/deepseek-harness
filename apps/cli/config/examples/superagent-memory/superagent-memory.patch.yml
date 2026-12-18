@@ -7,3 +7,4 @@
       name: ./memory-files.mjs
       config:
         maxChars: 4000
+        memoryShare: 0.65
