@@ -16,7 +16,7 @@ Each package entry labels its data with three identifiers: `inject` lists the se
 
 - `inject`: `agents` · `llm` · `sessionPersistence` · `sessions`
 - `refs`: `Stream` (`@agentclientprotocol/sdk`)
-- `source`: [`packages/acp/acp/src/index.ts:74`](../packages/acp/acp/src/index.ts)
+- `source`: [`packages/acp/acp/src/index.ts:115`](../packages/acp/acp/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the provider/model selection used for each ACP-created agent. */
@@ -32,6 +32,25 @@ export interface AcpConfig {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-acp -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-acp-app -->
+<a id="deepseek-aidsh-acp-app"></a>
+
+## `@deepseek-ai/dsh-acp-app`
+
+- `inject`: `cmdlineArgs` · `storageDomain` · `sessions`
+- `source`: [`packages/bundle/acp-app/src/index.ts:21`](../packages/bundle/acp-app/src/index.ts)
+
+```ts config-catalog
+/** Optional ACP-only composition defaults for provider expenditure. */
+export interface Config {
+  /** Composition-wide estimated-hard envelope for ACP Sessions with no explicit envelope. */
+  defaultHardTokenEnvelope?: number
+  /** Fail closed when a Session has no authorized expenditure envelope. */
+  requireHardTokenEnvelope: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-acp-app -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-action-cards -->
 <a id="deepseek-aidsh-action-cards"></a>
@@ -766,6 +785,25 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-command-code-review -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-command-home-activity -->
+<a id="deepseek-aidsh-command-home-activity"></a>
+
+## `@deepseek-ai/dsh-command-home-activity`
+
+- `inject`: `commands` · `tools` · `agents` · `homeActivities` · `homeActivityStrategicEpisodes` · `homeActivityStrategicDeliberations` · `homeActivityDelegations` · `subagents` · `homeActivityAssociations` · `homeActivityArtifacts` · `homeActivityHandoffs` · `homeActivityReviews` · `homeActivityAnnotations` · `homeActivityResponsibilities` · `workspaceRegistry` · `sessionPersistence` · `sessionController` · `storageDomain` · `sessions` · `approval`
+- `source`: [`packages/interaction/command-home-activity/src/index.ts:69`](../packages/interaction/command-home-activity/src/index.ts)
+
+```ts config-catalog
+/** Optional composition defaults for governed provider admission. */
+export interface Config {
+  /** Composition-wide estimated-hard envelope for a Session with no explicit envelope. */
+  defaultHardTokenEnvelope?: number
+  /** Share of a governing coordinator's envelope limit reserved for its own collection and closure. */
+  coordinatorReserveRatio: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-command-home-activity -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-compaction-basic -->
 <a id="deepseek-aidsh-compaction-basic"></a>
@@ -4650,7 +4688,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-user-approval`
 
 - `inject`: `sessionProjections`
-- `source`: [`packages/interaction/user-approval/src/index.ts:152`](../packages/interaction/user-approval/src/index.ts)
+- `source`: [`packages/interaction/user-approval/src/index.ts:153`](../packages/interaction/user-approval/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. All optional — `static Config` supplies the defaults. */
@@ -4942,7 +4980,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 <!-- BEGIN GENERATED config-catalog:no-config -->
 | `package` | `inject` | `source` |
 | --- | --- | --- |
-| `@deepseek-ai/dsh-acp-app` | `cmdlineArgs` | [`packages/bundle/acp-app/src/index.ts`](../packages/bundle/acp-app/src/index.ts) |
 | `@deepseek-ai/dsh-agent` | `sessionProjections` | [`packages/core/agent/src/index.ts`](../packages/core/agent/src/index.ts) |
 | `@deepseek-ai/dsh-api-account-controller` | `deepseekAccount` · `agents` | [`packages/api/account-controller/src/index.ts`](../packages/api/account-controller/src/index.ts) |
 | `@deepseek-ai/dsh-api-remote-access` | — | [`packages/api/remote-access/src/index.ts`](../packages/api/remote-access/src/index.ts) |
@@ -5012,7 +5049,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-command-compact` | `commands` · `compaction` | [`packages/compaction/command-compact/src/index.ts`](../packages/compaction/command-compact/src/index.ts) |
 | `@deepseek-ai/dsh-command-feedback` | `commands` | [`packages/feedback/command-feedback/src/index.ts`](../packages/feedback/command-feedback/src/index.ts) |
 | `@deepseek-ai/dsh-command-goal` | `commands` · `goals` | [`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts) |
-| `@deepseek-ai/dsh-command-home-activity` | `commands` · `tools` · `agents` · `homeActivities` · `homeActivityStrategicEpisodes` · `homeActivityStrategicDeliberations` · `homeActivityDelegations` · `subagents` · `homeActivityAssociations` · `homeActivityArtifacts` · `homeActivityHandoffs` · `homeActivityReviews` · `homeActivityAnnotations` · `homeActivityResponsibilities` · `workspaceRegistry` · `sessionPersistence` · `sessionController` · `approval` | [`packages/interaction/command-home-activity/src/index.ts`](../packages/interaction/command-home-activity/src/index.ts) |
 | `@deepseek-ai/dsh-commands` | — | [`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts) |
 | `@deepseek-ai/dsh-compaction-image-offload` | `agents` · `sessions` | [`packages/compaction/compaction-image-offload/src/index.ts`](../packages/compaction/compaction-image-offload/src/index.ts) |
 | `@deepseek-ai/dsh-computer-use` | — | [`packages/computer-use/computer-use/src/index.ts`](../packages/computer-use/computer-use/src/index.ts) |
