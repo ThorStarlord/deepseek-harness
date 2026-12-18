@@ -75,7 +75,7 @@ export interface Config {
 export const Config = z.object({
   defaultHardTokenEnvelope: z.number().int().min(1).max(2_000_000).optional(),
   coordinatorReserveRatio: z.number().min(0).max(0.9).default(0.2),
-})
+}).default({ coordinatorReserveRatio: 0.2 })
 export const inject = [
   'commands',
   'tools',
@@ -272,7 +272,7 @@ function parseCommand(rawInput: string): ActivityCommand {
 }
 
 /** Register `/activity` against the durable Activity service. */
-export function apply(ctx: Context, config: Config): void {
+export function apply(ctx: Context, config: Config = { coordinatorReserveRatio: 0.2 }): void {
   const strategicDeliberation = createActivityStrategicDeliberationController(ctx)
   const dshHomePath = ctx.get('dshHomePath')
   const exclusiveOwnerLockPath = typeof dshHomePath === 'function'

@@ -20,7 +20,13 @@ const issueSchema = z.object({
   label: z.string().trim().min(1).max(120).optional(),
 }).strict()
 
-/** Execute `/activity mandate ...` or leave another Activity verb to its owner. */
+/**
+ * Execute `/activity mandate ...` or leave another Activity verb to its owner.
+ * @param ctx - command context used for owner authority and command responses.
+ * @param invocation - raw command input and caller identity.
+ * @param store - durable standing-mandate store.
+ * @returns the command result, or undefined when another verb owns the input.
+ */
 export async function executeActivityMandateCommand(
   ctx: Context,
   invocation: CommandInvocation,

@@ -2889,7 +2889,12 @@ export async function* governedExpenditureStream(
   }
 }
 
-/** Persist the current authorization and settled state of one envelope. */
+/**
+ * Persist the current authorization and settled state of one envelope.
+ * @param store - durable envelope store receiving the record.
+ * @param sessionId - Session whose envelope is being saved.
+ * @param entry - current authorization and settled state.
+ */
 export async function persistEnvelope(store: ExpenditureEnvelopeStore, sessionId: string, entry: EnvelopeEntry): Promise<void> {
   await store.put({
     sessionId,

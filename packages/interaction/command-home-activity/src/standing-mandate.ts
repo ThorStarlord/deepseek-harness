@@ -270,7 +270,12 @@ export class StandingMandateStore {
     }
   }
 
-  /** Issue one new owner-authorized mandate after checking for an active mandate on this Activity. */
+  /**
+   * Issue one new owner-authorized mandate after checking for an active mandate on this Activity.
+   * @param input - owner-issued mandate fields.
+   * @param now - clock used for issue and expiry checks.
+   * @returns the persisted mandate record.
+   */
   async create(input: CreateStandingMandateInput, now = new Date()): Promise<StandingMandateRecord> {
     const issuedAt = isoNow(now)
     const record = validateMandate({
@@ -289,7 +294,12 @@ export class StandingMandateStore {
     }))
   }
 
-  /** Read one mandate by exact identity. */
+  /**
+   * Read one mandate by exact identity.
+   * @param id - mandate identity.
+   * @param now - clock used for expiry checks.
+   * @returns the mandate summary, or undefined when absent.
+   */
   async get(id: string, now = new Date()): Promise<StandingMandateSummary | undefined> {
     return await this.enqueue(() => this.withTables((mandates, reservations) => {
       const mandate = mandates.get(id)
@@ -298,7 +308,11 @@ export class StandingMandateStore {
     }))
   }
 
-  /** List every mandate with its current cumulative allocation summary. */
+  /**
+   * List every mandate with its current cumulative allocation summary.
+   * @param now - clock used for expiry checks.
+   * @returns mandate summaries in newest-issued-first order.
+   */
   async list(now = new Date()): Promise<readonly StandingMandateSummary[]> {
     return await this.enqueue(() => this.withTables((mandates, reservations) => {
       const result: StandingMandateSummary[] = []
@@ -307,7 +321,12 @@ export class StandingMandateStore {
     }))
   }
 
-  /** Revoke a mandate prospectively; existing reservations still settle. */
+  /**
+   * Revoke a mandate prospectively; existing reservations still settle.
+   * @param id - mandate identity.
+   * @param now - clock recorded as the revocation time.
+   * @returns the revoked mandate record.
+   */
   async revoke(id: string, now = new Date()): Promise<StandingMandateRecord> {
     return await this.enqueue(async () => await this.withTables(async (mandates) => {
       const mandate = mandates.get(id)
@@ -319,7 +338,12 @@ export class StandingMandateStore {
     }))
   }
 
-  /** Reserve cumulative allocation before a target prompt is admitted. */
+  /**
+   * Reserve cumulative allocation before a target prompt is admitted.
+   * @param input - mandate, target, optional responsibility, and token amount.
+   * @param now - clock used for expiry checks and reservation time.
+   * @returns the persisted reservation record.
+   */
   async reserve(input: {
     mandateId: string
     targetSessionId: string
@@ -364,7 +388,12 @@ export class StandingMandateStore {
     }))
   }
 
-  /** Link an existing reservation to the durable responsibility it authorized. */
+  /**
+   * Link an existing reservation to the durable responsibility it authorized.
+   * @param id - reservation identity.
+   * @param responsibilityId - durable responsibility identity.
+   * @returns the linked reservation, or undefined when the reservation is absent.
+   */
   async linkReservation(id: string, responsibilityId: string): Promise<StandingMandateReservationRecord | undefined> {
     if (typeof responsibilityId !== 'string' || responsibilityId.trim().length === 0) {
       throw new StandingMandateError('invalid-input', 'Reservation responsibility id must be non-empty.')
@@ -384,6 +413,10 @@ export class StandingMandateStore {
   /**
    * Settle a reserved amount from the target Session's observed usage. Idempotent.
    * A failure to persist this row leaves the reservation outstanding and fail-closed.
+   * @param id - reservation identity.
+   * @param input - observed consumed tokens and usage-unknown flag.
+   * @param now - clock recorded as the settlement time.
+   * @returns the settled reservation, or undefined when the reservation is absent.
    */
   async settleReservation(
     id: string,
