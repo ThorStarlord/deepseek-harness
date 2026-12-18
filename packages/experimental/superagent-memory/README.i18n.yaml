@@ -1,0 +1,55 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/superagent-memory/README.md
+/:
+  en: 98370fd525ef601b
+  zh: f97a686cf88da5e2
+/deepseek-ai-dsh-superagent-memory:
+  en: 02289357570a45db
+  zh: 0879353be45e6cd9
+/deepseek-ai-dsh-superagent-memory/summary:
+  en: 8ce7f201b0be9cf7
+  zh: cbf5fa1f62c9c62e
+/deepseek-ai-dsh-superagent-memory/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 30e10d09244f175f
+/deepseek-ai-dsh-superagent-memory/use-this-package:
+  en: 649ab94dd026559e
+  zh: 82538d1c8b85ae1f
+/deepseek-ai-dsh-superagent-memory/use-this-package/when-to-choose-it:
+  en: dc359509217628c1
+  zh: 1f4519251fd91936
+/deepseek-ai-dsh-superagent-memory/use-this-package/minimal-configuration:
+  en: 0f7aa8162b17f381
+  zh: 452cc80194b7aaa8
+/deepseek-ai-dsh-superagent-memory/understand-the-implementation:
+  en: b6e608560a8375e0
+  zh: e7f9ab3cc2cef0b0
+/deepseek-ai-dsh-superagent-memory/further-exploration:
+  en: 5f3e90a91ea3323f
+  zh: b413eb708e2a61d1
+/deepseek-ai-dsh-superagent-memory/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-superagent-memory/model-experience/developmental-memory-section:
+  en: c47fa004e80c0d3f
+  zh: 15ffcee2f6fcaca3
+/deepseek-ai-dsh-superagent-memory/model-experience/developmental-memory-section/what-the-model-sees:
+  en: b81a8d6e3ffcc8b6
+  zh: d56667f9582bcb96
+/deepseek-ai-dsh-superagent-memory/model-experience/developmental-memory-section/what-the-model-sees/non-authoritative-memory-notice:
+  en: fee07bb2de8a72fc
+  zh: 2e71682408fd886e
+/deepseek-ai-dsh-superagent-memory/model-experience/developmental-memory-section/token-effect:
+  en: 8ec25ed9881883c2
+  zh: 30bece814fc979a0
+/deepseek-ai-dsh-superagent-memory/model-experience/developmental-memory-section/kv-cache-effect:
+  en: a09de03f3b6919c3
+  zh: b5c5f9990c83846c
+/deepseek-ai-dsh-superagent-memory/known-limitations-and-deferred-work:
+  en: 908c80c2d87d9fb2
+  zh: 58bb4a52902962a6
+/deepseek-ai-dsh-superagent-memory/known-limitations-and-deferred-work/dev-note:
+  en: 11282dcb2b0b3530
+  zh: 9910b55bca12879a

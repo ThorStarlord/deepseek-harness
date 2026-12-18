@@ -39,6 +39,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-ralph` | `ralph` | `ctx.tools`, `ctx.workflowEngine`, `ctx.subagents`, `ctx.systemPrompt`, `a calling Agent (exec.agent parents every fresh round)` | `tool/call`, `tool/result`, `workflow and child session events during execution` | - | A fixed foreground workflow starts one fresh structured child per round; the model selects only the immutable objective and an optional round cap. |
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.workingDirectory`, `ctx.tools`, `ctx.agents`, `ctx.skills` | `tool/call`, `tool/result`, `user/message replacement catalogs via agent.inject()` | - | - |
 | `@deepseek-ai/dsh-tool-session-query` | `session_event_read`, `session_event_search`, `session_event_trace`, `session_search`, `session_trace` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `ctx.agents`, `a calling Agent for workspace authority` | `tool/call`, `tool/result` | - | The five read-only tools hide provider cursors and authorize every result from the immutable calling agent session. The package is opt-in; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies. |
+| `@deepseek-ai/dsh-tool-activity-recall` | `activity_session_search` | `ctx.tools`, `ctx.sessionQuery`, `Home Activity and Workspace services for execution` | `tool/call`, `tool/result` | - | The opt-in recall tool requires an explicit Activity id, a caller Session linked to that Activity, and every linked Workspace root. The Superagent Home optional bundle adds it beside the general session-query tools. |
 | `@deepseek-ai/dsh-experimental-tool-subagent-oar` | `subagent_oar` | `ctx.tools`, `ctx.subagents` | `tool/call`, `tool/result`, `parent subagent catalog and completion notices` | - | The subagent_oar tool selects among configured aliases for external providers. This catalog shows Codex and Claude Code aliases; each deployment chooses its providers. Native model and permission settings belong to the selected provider configuration. |
 | `@deepseek-ai/dsh-tool-subagent` | `list_subagent_models`, `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt`, `ctx.sessionProjections`, `ctx.llm for model discovery and selected-route validation` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent`, `subagent_fork` | The load-time `toolName` selects the delegation name (default `subagent`); `modelSelection` adds optional route fields. `modelDiscovery` defaults off and registers shared discovery on one instance per scope. Web and Desktop presets enable spawn discovery and route fields and leave `subagent_fork` route fields disabled. The Host settings service records authorization for each new top-level Session; child Sessions inherit it. Without a recorded policy, discovery and explicit selection permit only the current parent route. Every delegation returns the child's name promptly; local children accept follow-ups, while external backends report their single execution automatically. |
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message`, `wait_agent` | `ctx.tools`, `ctx.subagents`, `ctx.agents` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The shared control tools discover and contact agents in the subagent tree, interrupt owned descendants, and wait for input in the caller’s inbox. Provider-bound `tool-subagent` instances supply delegation tools. |
@@ -1988,6 +1989,38 @@ Read the authorized session lineage around one session, including complete visib
 Source: [`packages/experimental/tool-session-query/src/index.ts`](../packages/experimental/tool-session-query/src/index.ts)
 
 The five read-only tools hide provider cursors and authorize every result from the immutable calling agent session. The package is opt-in; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies.
+
+<a id="deepseek-aidsh-tool-activity-recall"></a>
+
+## `@deepseek-ai/dsh-tool-activity-recall`
+
+### `activity_session_search`
+
+Search prior sessions across the exact Workspace roots explicitly linked to one saved Activity. Requires an activity_id and a caller Session linked to that Activity; every linked Workspace must resolve. Use session_search for ordinary same-workspace recall.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "activity_id": {
+      "type": "string",
+      "description": "Saved Activity whose linked Workspaces define the recall roots. The caller must be linked to it."
+    },
+    "query": {
+      "type": "string",
+      "description": "Literal full-text query over prior session history in the Activity roots."
+    }
+  },
+  "required": [
+    "activity_id",
+    "query"
+  ]
+}
+```
+
+Source: [`packages/experimental/tool-activity-recall/src/index.ts`](../packages/experimental/tool-activity-recall/src/index.ts)
+
+The opt-in recall tool requires an explicit Activity id, a caller Session linked to that Activity, and every linked Workspace root. The Superagent Home optional bundle adds it beside the general session-query tools.
 
 <a id="deepseek-aidsh-experimental-tool-subagent-oar"></a>
 

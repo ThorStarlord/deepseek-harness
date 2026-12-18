@@ -71,6 +71,7 @@ import Lsp from '@deepseek-ai/dsh-lsp'
 import * as ToolLsp from '@deepseek-ai/dsh-tool-lsp'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import * as ToolSessionQuery from '@deepseek-ai/dsh-tool-session-query'
+import * as ToolActivityRecall from '@deepseek-ai/dsh-tool-activity-recall'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import BrowserUseRegistry from '@deepseek-ai/dsh-browser-use'
 import * as StagehandBrowserTools from '@deepseek-ai/dsh-experimental-browser-use-stagehand-native'
@@ -558,6 +559,21 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'The five read-only tools hide provider cursors and authorize every result from the immutable calling agent session. The package is opt-in; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-activity-recall',
+    dir: 'tool-activity-recall',
+    source: 'packages/experimental/tool-activity-recall/src/index.ts',
+    requires: ['ctx.tools', 'ctx.sessionQuery', 'Home Activity and Workspace services for execution'],
+    writes: ['tool/call', 'tool/result'],
+    async mount(ctx) {
+      await ctx.plugin(SessionStore)
+      await ctx.plugin(AgentRegistry)
+      await ctx.plugin(SqliteSessionQueryEngine, { path: ':memory:' })
+      await ctx.plugin(ToolActivityRecall)
+    },
+    note:
+      'The opt-in recall tool requires an explicit Activity id, a caller Session linked to that Activity, and every linked Workspace root. The Superagent Home optional bundle adds it beside the general session-query tools.',
   },
   {
     pkg: '@deepseek-ai/dsh-experimental-tool-subagent-oar',

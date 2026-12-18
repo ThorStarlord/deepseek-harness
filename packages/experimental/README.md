@@ -45,6 +45,9 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`personalized-recommendations`](personalized-recommendations/README.md) | Default-disabled bundle of personalized pages, plugin recommendations and their action cards | — |
 | [`tool-session-query`](tool-session-query/README.md) | Workspace-authorized model session search, trace, and event reads | — |
 | [`session-search`](session-search/README.md) | Optional experimental global session search tools | — |
+| [`superagent-memory`](superagent-memory/README.md) | Frozen, bounded, non-authoritative developmental memory prompt section | — |
+| [`tool-activity-recall`](tool-activity-recall/README.md) | Explicit Activity-scoped prior-session recall tool | — |
+| [`superagent-home`](superagent-home/README.md) | Optional Superagent Home preset with memory and Activity-scoped recall | — |
 | [`ralph-bundle`](ralph-bundle/README.md) | Optional repeated delegation with an isolated workflow engine | — |
 | [`terminal-bundle`](terminal-bundle/README.md) | Optional global persistent terminal tools | — |
 | [`badge-skill-bundle`](badge-skill-bundle/README.md) | Optional powered-by-dsh badge skill | — |

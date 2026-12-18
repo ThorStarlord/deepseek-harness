@@ -1,0 +1,64 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/tool-activity-recall/README.md
+/:
+  en: 76342babd9498533
+  zh: 3281020a6bd6d803
+/deepseek-ai-dsh-tool-activity-recall:
+  en: 3a74d37f8b263d96
+  zh: f03b34f321849727
+/deepseek-ai-dsh-tool-activity-recall/summary:
+  en: 93b95e0d20b37394
+  zh: c5c8465ac377dcdf
+/deepseek-ai-dsh-tool-activity-recall/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 30e10d09244f175f
+/deepseek-ai-dsh-tool-activity-recall/use-this-package:
+  en: dc91eac22b6316a1
+  zh: 313475ad57117390
+/deepseek-ai-dsh-tool-activity-recall/use-this-package/when-to-choose-it:
+  en: 63fe9b7dff146398
+  zh: 327266cc547e8424
+/deepseek-ai-dsh-tool-activity-recall/use-this-package/minimal-configuration:
+  en: 34551f0df89c7ef8
+  zh: ca9bbf3c47136355
+/deepseek-ai-dsh-tool-activity-recall/understand-the-implementation:
+  en: ac84b6ab7277a8d7
+  zh: 23af25496a825805
+/deepseek-ai-dsh-tool-activity-recall/further-exploration:
+  en: c0ae3ed209824c08
+  zh: ffc6e88e3aad7bb2
+/deepseek-ai-dsh-tool-activity-recall/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-activity-recall/model-experience/tool-schema:
+  en: e4c7376d4f29dbd5
+  zh: 6b7a9eaf69c9ea53
+/deepseek-ai-dsh-tool-activity-recall/model-experience/tool-schema/what-the-model-sees:
+  en: 7ffc26427e78defd
+  zh: e1ac3b3e4366ef47
+/deepseek-ai-dsh-tool-activity-recall/model-experience/tool-schema/token-effect:
+  en: fe5b01265b76d4eb
+  zh: 72be570dba181583
+/deepseek-ai-dsh-tool-activity-recall/model-experience/tool-schema/kv-cache-effect:
+  en: 94a09c4d21604494
+  zh: 18a4bbadedb25ce2
+/deepseek-ai-dsh-tool-activity-recall/model-experience/tool-results:
+  en: beaabb79f229692a
+  zh: 8573891441963be4
+/deepseek-ai-dsh-tool-activity-recall/model-experience/tool-results/what-the-model-sees:
+  en: be415781743032b4
+  zh: c7eb04c4a2a77bf0
+/deepseek-ai-dsh-tool-activity-recall/model-experience/tool-results/token-effect:
+  en: 4382a75336b55da2
+  zh: 74b26110375f7483
+/deepseek-ai-dsh-tool-activity-recall/model-experience/tool-results/kv-cache-effect:
+  en: 9dbeb5d10d26d110
+  zh: 118985703ff6cd97
+/deepseek-ai-dsh-tool-activity-recall/known-limitations-and-deferred-work:
+  en: 6fa75d51d33fb493
+  zh: c6b7988e096e7dc2
+/deepseek-ai-dsh-tool-activity-recall/known-limitations-and-deferred-work/dev-note:
+  en: e4121a24b3f3d046
+  zh: cecf0176d8e27070

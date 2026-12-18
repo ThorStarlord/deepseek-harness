@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/superagent-home/README.md
+/:
+  en: 38220a4713d4ee79
+  zh: e31ce2f3457659ca
+/deepseek-ai-dsh-superagent-home:
+  en: 5132f9fa9392ac61
+  zh: 07f9f8d94e2c5e88
+/deepseek-ai-dsh-superagent-home/summary:
+  en: a4d0c371494e52ff
+  zh: 92d907d51fb37c0c
+/deepseek-ai-dsh-superagent-home/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 30e10d09244f175f
+/deepseek-ai-dsh-superagent-home/use-this-package:
+  en: 5623a870762ac537
+  zh: da462789befd1fb6
+/deepseek-ai-dsh-superagent-home/understand-the-implementation:
+  en: 52de7490bbde57bb
+  zh: 370ddfcf94c94b8b
+/deepseek-ai-dsh-superagent-home/further-exploration:
+  en: a2124a0c1fe32f73
+  zh: d40d56b65cbe4ebe
+/deepseek-ai-dsh-superagent-home/model-experience:
+  en: 6ac4ed027a2133a9
+  zh: 020bc9404c360c86
+/deepseek-ai-dsh-superagent-home/model-experience/kv-cache-effect:
+  en: 78b5fdc6fd1254a5
+  zh: fda4fb92770da61d
+/deepseek-ai-dsh-superagent-home/known-limitations-and-deferred-work:
+  en: 3f4469fd23da10c4
+  zh: 9d630ce161bd0413
+/deepseek-ai-dsh-superagent-home/known-limitations-and-deferred-work/dev-note:
+  en: 3b13530d43092f61
+  zh: 0e9a76a5e7dfcd7a

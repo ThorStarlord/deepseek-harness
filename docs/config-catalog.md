@@ -3900,6 +3900,27 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent-spawn-in-process -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-superagent-memory -->
+<a id="deepseek-aidsh-superagent-memory"></a>
+
+## `@deepseek-ai/dsh-superagent-memory`
+
+- `inject`: `systemPrompt`
+- `source`: [`packages/experimental/superagent-memory/src/index.ts:49`](../packages/experimental/superagent-memory/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned memory-file and quota settings. */
+export interface Config {
+  /** Absolute directory holding MEMORY.md and USER.md. Defaults to `$DSH_HOME/memories`. */
+  directory?: string
+  /** Total rendered character cap. Defaults to 4000 and accepts 1..16000. */
+  maxChars?: number
+  /** MEMORY.md content share when both files exist. Defaults to 0.65 and accepts 0.1..0.9. */
+  memoryShare?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-superagent-memory -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-system-prompt -->
 <a id="deepseek-aidsh-system-prompt"></a>
 
@@ -4043,6 +4064,23 @@ export interface Config {
 export type TokenMeterConfig = Record<string, never>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-token-meter -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-activity-recall -->
+<a id="deepseek-aidsh-tool-activity-recall"></a>
+
+## `@deepseek-ai/dsh-tool-activity-recall`
+
+- `inject`: `tools` · `sessionQuery`
+- `source`: [`packages/experimental/tool-activity-recall/src/index.ts:31`](../packages/experimental/tool-activity-recall/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned result bounds for one Activity-scoped recall call. */
+export interface Config {
+  /** Maximum matching Sessions returned by one call. Defaults to 20 and accepts 1..100. */
+  maxResults?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-activity-recall -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-agent-team -->
 <a id="deepseek-aidsh-tool-agent-team"></a>
@@ -5197,6 +5235,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-session-telemetry` | — | [`packages/session/session-telemetry/src/index.ts`](../packages/session/session-telemetry/src/index.ts) |
 | `@deepseek-ai/dsh-session-title-llm` | — | [`packages/session/session-title-llm/src/index.ts`](../packages/session/session-title-llm/src/index.ts) |
 | `@deepseek-ai/dsh-ssh-helper-runtime` | — | [`packages/ssh/ssh-helper-runtime/src/index.ts`](../packages/ssh/ssh-helper-runtime/src/index.ts) |
+| `@deepseek-ai/dsh-superagent-home` | — | [`packages/experimental/superagent-home/src/index.ts`](../packages/experimental/superagent-home/src/index.ts) |
 | `@deepseek-ai/dsh-timeout` | — | [`packages/util/timeout/src/index.ts`](../packages/util/timeout/src/index.ts) |
 | `@deepseek-ai/dsh-tool-testkit` | — | [`packages/test-support/tool-testkit/src/index.ts`](../packages/test-support/tool-testkit/src/index.ts) |
 | `@deepseek-ai/dsh-typert-generator` | — | [`packages/typert/generator/src/index.ts`](../packages/typert/generator/src/index.ts) |
