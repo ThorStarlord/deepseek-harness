@@ -86,7 +86,12 @@ describe('activity recall', () => {
     const { tool, calls } = context(services())
     const text = await tool.execute({ activity_id: 'activity-1', query: 'needle' }, exec)
     expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({ sessionFilters: [{ kind: 'cwd', values: ['/repo/a', '/repo/b'] }], limit: 10 })
+    expect(calls[0]).toMatchObject({
+      query: 'needle',
+      queryMode: 'terms',
+      sessionFilters: [{ kind: 'cwd', values: ['/repo/a', '/repo/b'] }],
+      limit: 10,
+    })
     expect(text).toContain('Activity-scoped session recall')
     expect(text).toContain('/repo/a')
     expect(text).toContain('/repo/b')
@@ -176,6 +181,12 @@ describe('activity recall', () => {
     expect(text.match(/\/repo\/a/g)).toHaveLength(1)
   })
 
+  it('exposes exact phrase matching as an explicit option', async () => {
+    const { tool, calls } = context(services())
+    await tool.execute({ activity_id: 'activity-1', query: 'Playtest baseline', exact_phrase: true }, exec)
+    expect(calls[0]).toMatchObject({ queryMode: 'phrase', query: 'Playtest baseline' })
+  })
+
   it('renders a text result and the generic search card', () => {
     const { tool } = context(services())
     expect(tool.output.render({ activity_id: 'activity-1', query: 'needle' }, 'result text'))
@@ -189,11 +200,13 @@ describe('activity recall', () => {
   })
 
   it('validates result bounds and uses the default of 20', async () => {
-    expect(() => apply({
-      get: () => undefined,
-      sessionQuery: {},
-      tools: { register: () => () => {} },
-    } as never, { maxResults: 0 })).toThrow(/maxResults/)
+    expect(() => {
+      apply({
+        get: () => undefined,
+        sessionQuery: {},
+        tools: { register: () => () => {} },
+      } as never, { maxResults: 0 })
+    }).toThrow(/maxResults/)
     const { tool, calls } = context(services({ config: {} }))
     await tool.execute({ activity_id: 'activity-1', query: 'needle' }, exec)
     expect(calls[0]).toMatchObject({ limit: 20 })

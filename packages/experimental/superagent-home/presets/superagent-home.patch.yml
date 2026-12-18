@@ -7,7 +7,7 @@
       config:
         id: superagent-home
         name: Superagent Home
-        description: Developmental supervision with non-authoritative memory and Activity-scoped recall.
+        description: Developmental supervision with non-authoritative memory, owner-approved proposals, and Activity-scoped recall.
         order: 20
         plugins:
           - id: persona
@@ -137,6 +137,7 @@
             config:
               maxChars: 4000
               memoryShare: 0.65
+              proposals: true
           - id: superagent-recall
             name: cordis:group
             group: true

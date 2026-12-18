@@ -150,7 +150,7 @@ interface SessionEventSearchDocument extends SessionEventRecord {
 
 ## Full-text search pages
 
-The combined `ctx.sessionQuery` seam has two full-text scopes. `searchSessions()` groups the corpus by strongest matching event; `searchEvents()` searches one session. Requests bind an opaque cursor to the normalized query, metadata filters, and limit. The event text scan is intentionally absent from provider metadata filters.
+The combined `ctx.sessionQuery` seam has two full-text scopes. `searchSessions()` groups the corpus by strongest matching event; `searchEvents()` searches one session. `queryMode` selects literal phrase matching by default or every-term matching in one event. Requests bind an opaque cursor to the normalized query, metadata filters, and limit. The event text scan is intentionally absent from provider metadata filters.
 
 ```ts type-equiv
 /** Provider-owned opaque continuation token returned by session search. */
@@ -158,10 +158,22 @@ type SessionSearchCursor = Branded<'SessionSearchCursor'>
 ```
 
 ```ts type-equiv
+/**
+ * How a search query is matched. `phrase` requires the normalized query as one
+ * adjacent FTS5 phrase; `terms` requires every whitespace-separated term in one
+ * event. Both modes treat the query as data and are combined with metadata
+ * filters, including Workspace `cwd` authorization.
+ */
+type SessionQueryMode = 'phrase' | 'terms'
+```
+
+```ts type-equiv
 /** Cross-session full-text search request. */
 interface SessionSearchRequest {
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Phrase matching (default) or every-term matching; both are data-safe. */
+  queryMode?: SessionQueryMode
   /** Logical-session predicates applied before event ranking. */
   sessionFilters?: readonly SessionResultFilter[]
   /** Event predicates applied before event ranking. */
@@ -180,6 +192,8 @@ interface SessionEventSearchRequest {
   sessionId: SessionId
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Phrase matching (default) or every-term matching; both are data-safe. */
+  queryMode?: SessionQueryMode
   /** Event predicates applied before ranking. */
   filters?: readonly SessionEventMetadataFilter[]
   /** Maximum events in this page. */

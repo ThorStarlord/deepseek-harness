@@ -3236,7 +3236,7 @@ export interface Config {
 
 - `inject`: `sessions`
 - `refs`: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts)
-- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:92`](../packages/session-query/session-query-sqlite/src/index.ts)
+- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:93`](../packages/session-query/session-query-sqlite/src/index.ts)
 
 ```ts config-catalog
 /** Combined session-query configuration backed by SQLite full-text search. */
@@ -3909,14 +3909,24 @@ export interface Config {
 - `source`: [`packages/experimental/superagent-memory/src/index.ts:49`](../packages/experimental/superagent-memory/src/index.ts)
 
 ```ts config-catalog
-/** Deployment-owned memory-file and quota settings. */
+/** Deployment-owned memory-file, quota, cap, and proposal-tool settings. */
 export interface Config {
-  /** Absolute directory holding MEMORY.md and USER.md. Defaults to `$DSH_HOME/memories`. */
+  /** Absolute directory holding accepted memory and its internal audit files. Defaults to `$DSH_HOME/memories`. */
   directory?: string
   /** Total rendered character cap. Defaults to 4000 and accepts 1..16000. */
   maxChars?: number
-  /** MEMORY.md content share when both files exist. Defaults to 0.65 and accepts 0.1..0.9. */
+  /** Combined global and Activity MEMORY share of rendered content. Defaults to 0.65 and accepts 0.1..0.9. */
   memoryShare?: number
+  /** Maximum characters in one accepted entry. Defaults to 1200 and accepts 64..8000. */
+  maxEntryChars?: number
+  /** Maximum characters in one accepted memory file. Defaults to 8000, accepts 512..32000, and must exceed maxEntryChars. */
+  maxFileChars?: number
+  /** Maximum characters across all accepted memory files. Defaults to 16000, accepts 512..64000, and must be at least maxFileChars. */
+  maxTotalChars?: number
+  /** Maximum unresolved proposals retained by the store. Defaults to 64 and accepts 1..256. */
+  maxPendingProposals?: number
+  /** Enable the owner-approved memory proposal tool. Defaults to false; the Superagent Home optional bundle enables it. */
+  proposals?: boolean
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-superagent-memory -->

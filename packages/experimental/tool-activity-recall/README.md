@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Give the model one explicit Activity-scoped recall tool. The tool accepts a saved Activity id and requires the calling Session to be linked to that Activity; every linked Workspace must resolve to an exact `cwd` root. It never falls back to the caller's own workspace or silently widens an ordinary session search. Results are bounded, current-caller-excluded prior Sessions in those roots.
+Give the model one explicit Activity-scoped recall tool. The tool accepts a saved Activity id and requires the calling Session to be linked to that Activity; every linked Workspace must resolve to an exact `cwd` root. By default every whitespace-separated query term must occur in one matching event; `exact_phrase` requires the terms as one adjacent phrase. It never falls back to the caller's own workspace or silently widens an ordinary session search. Results are bounded, current-caller-excluded prior Sessions in those roots.
 
 ## Table of Contents
 
@@ -56,7 +56,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md) is the ex
 
 The caller identity comes from the tool execution's Agent Session. The plugin reads `homeActivityAssociations` and `workspaceRegistry` optionally through `ctx.get`; a missing service, unknown Activity, unlinked caller, empty Workspace list, or unresolved Workspace refuses the whole call before any search. Resolved roots are de-duplicated and passed as exact `cwd` filters to the session-query service. The caller's Session is removed from the returned hits even when it matches the query.
 
-The registration uses `defineTool`, so the runtime validates the required string arguments. Empty values are rejected by the tool body. The result is one text report with the roots and at most `maxResults` Session summaries.
+The registration uses `defineTool`, so the runtime validates the required string arguments. Empty values are rejected by the tool body. The tool passes the session-query `terms` mode by default and `phrase` mode only when `exact_phrase` is true. The result is one text report with the roots and at most `maxResults` Session summaries.
 
 </details>
 
@@ -79,7 +79,7 @@ The registration uses `defineTool`, so the runtime validates the required string
 
 #### What the model sees
 
-The model sees the generated [`activity_session_search` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-activity-recall). It has required `activity_id` and `query` strings; there is no target-root, extra-Session, or fallback parameter. The tool description names the caller-link requirement and directs ordinary same-workspace recall to `session_search`.
+The model sees the generated [`activity_session_search` schema](../../../docs/tool-catalog.md#deepseek-aidsh-tool-activity-recall). It has required `activity_id` and `query` strings and an optional `exact_phrase` boolean; there is no target-root, extra-Session, or fallback parameter. The tool description names the caller-link requirement, the every-term default, and the direct path for ordinary same-workspace recall.
 
 #### Token effect
 
@@ -109,7 +109,7 @@ Append-only result text follows the reusable request prefix and does not invalid
 
 - **Explicit scope only** — an unlinked caller, unknown Activity, absent service, or unresolved linked Workspace refuses the call; there is no caller-workspace fallback.
 - **Exact path identity** — Workspace authority uses exact `cwd` strings; symlink-equivalent roots do not share scope.
-- **Bounded search only** — the tool returns matching Sessions, not event reads or lineage traces, and exposes no cursor; refine the query to continue.
+- **Bounded search only** — the tool returns matching Sessions, not event reads or lineage traces, and exposes no cursor; refine the query to continue. Default terms must occur in one matching event; use `exact_phrase` for adjacent matching.
 - **Experimental composition** — the tool ships in an optional experimental bundle and is not part of the default Web preset roster.
 
 -----

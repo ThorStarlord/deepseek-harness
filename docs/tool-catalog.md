@@ -40,6 +40,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.workingDirectory`, `ctx.tools`, `ctx.agents`, `ctx.skills` | `tool/call`, `tool/result`, `user/message replacement catalogs via agent.inject()` | - | - |
 | `@deepseek-ai/dsh-tool-session-query` | `session_event_read`, `session_event_search`, `session_event_trace`, `session_search`, `session_trace` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `ctx.agents`, `a calling Agent for workspace authority` | `tool/call`, `tool/result` | - | The five read-only tools hide provider cursors and authorize every result from the immutable calling agent session. The package is opt-in; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies. |
 | `@deepseek-ai/dsh-tool-activity-recall` | `activity_session_search` | `ctx.tools`, `ctx.sessionQuery`, `Home Activity and Workspace services for execution` | `tool/call`, `tool/result` | - | The opt-in recall tool requires an explicit Activity id, a caller Session linked to that Activity, and every linked Workspace root. The Superagent Home optional bundle adds it beside the general session-query tools. |
+| `@deepseek-ai/dsh-superagent-memory` | `memory_propose` | `ctx.tools`, `ctx.approval for owner acceptance`, `Home Activity services for Activity scope` | `tool/call`, `tool/result`, `accepted memory files`, `memory-proposals.jsonl`, `memory-state.json`, `memory-archive.jsonl` | - | The proposal tool is disabled by default. The Superagent Home optional bundle is the only shipped preset that enables it; every proposal still requires the owner approval seam before accepted memory changes. |
 | `@deepseek-ai/dsh-experimental-tool-subagent-oar` | `subagent_oar` | `ctx.tools`, `ctx.subagents` | `tool/call`, `tool/result`, `parent subagent catalog and completion notices` | - | The subagent_oar tool selects among configured aliases for external providers. This catalog shows Codex and Claude Code aliases; each deployment chooses its providers. Native model and permission settings belong to the selected provider configuration. |
 | `@deepseek-ai/dsh-tool-subagent` | `list_subagent_models`, `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt`, `ctx.sessionProjections`, `ctx.llm for model discovery and selected-route validation` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent`, `subagent_fork` | The load-time `toolName` selects the delegation name (default `subagent`); `modelSelection` adds optional route fields. `modelDiscovery` defaults off and registers shared discovery on one instance per scope. Web and Desktop presets enable spawn discovery and route fields and leave `subagent_fork` route fields disabled. The Host settings service records authorization for each new top-level Session; child Sessions inherit it. Without a recorded policy, discovery and explicit selection permit only the current parent route. Every delegation returns the child's name promptly; local children accept follow-ups, while external backends report their single execution automatically. |
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message`, `wait_agent` | `ctx.tools`, `ctx.subagents`, `ctx.agents` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The shared control tools discover and contact agents in the subagent tree, interrupt owned descendants, and wait for input in the caller’s inbox. Provider-bound `tool-subagent` instances supply delegation tools. |
@@ -1996,7 +1997,7 @@ The five read-only tools hide provider cursors and authorize every result from t
 
 ### `activity_session_search`
 
-Search prior sessions across the exact Workspace roots explicitly linked to one saved Activity. Requires an activity_id and a caller Session linked to that Activity; every linked Workspace must resolve. Use session_search for ordinary same-workspace recall.
+Search prior sessions across the exact Workspace roots explicitly linked to one saved Activity. Requires an activity_id and a caller Session linked to that Activity; every linked Workspace must resolve. By default every whitespace-separated query term must occur in a matching event; set exact_phrase to require the terms as one adjacent phrase. Use session_search for ordinary same-workspace recall.
 
 ```json
 {
@@ -2008,7 +2009,11 @@ Search prior sessions across the exact Workspace roots explicitly linked to one 
     },
     "query": {
       "type": "string",
-      "description": "Literal full-text query over prior session history in the Activity roots."
+      "description": "Full-text query over prior session history in the Activity roots. Default matching requires every whitespace-separated term in one event."
+    },
+    "exact_phrase": {
+      "type": "boolean",
+      "description": "Require the query as one adjacent phrase instead of requiring every term in a matching event."
     }
   },
   "required": [
@@ -2021,6 +2026,85 @@ Search prior sessions across the exact Workspace roots explicitly linked to one 
 Source: [`packages/experimental/tool-activity-recall/src/index.ts`](../packages/experimental/tool-activity-recall/src/index.ts)
 
 The opt-in recall tool requires an explicit Activity id, a caller Session linked to that Activity, and every linked Workspace root. The Superagent Home optional bundle adds it beside the general session-query tools.
+
+<a id="deepseek-aidsh-superagent-memory"></a>
+
+## `@deepseek-ai/dsh-superagent-memory`
+
+### `memory_propose`
+
+Propose a change to developmental memory. Supports add, patch, and supersede for global MEMORY.md, global USER.md, or one Activity MEMORY.md. The tool stages a durable proposal and asks the owner for approval through the approval seam; accepted memory changes only when the owner allows that exact proposal. The current Session snapshot remains frozen. Use entry ids shown in memory labels; patch requires old_text, and supersede requires entry_id. Activity scope requires activity_id and a caller-linked saved Activity.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "target": {
+      "type": "string",
+      "description": "Accepted file family: MEMORY.md or USER.md.",
+      "enum": [
+        "memory",
+        "user"
+      ]
+    },
+    "scope": {
+      "type": "string",
+      "description": "Global memory or one caller-linked Activity MEMORY.md.",
+      "enum": [
+        "global",
+        "activity"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "description": "Add an entry, patch an existing entry, or supersede an entry with a new one.",
+      "enum": [
+        "add",
+        "patch",
+        "supersede"
+      ]
+    },
+    "content": {
+      "type": "string",
+      "description": "New entry text for add or supersede, or the replacement span for patch."
+    },
+    "rationale": {
+      "type": "string",
+      "description": "Short reason the owner should accept this memory change."
+    },
+    "activity_id": {
+      "type": "string",
+      "description": "Saved Activity id; required for Activity scope and forbidden for global scope."
+    },
+    "entry_id": {
+      "type": "string",
+      "description": "Stable entry id from the memory prompt; required for patch and supersede."
+    },
+    "old_text": {
+      "type": "string",
+      "description": "Exact text to replace inside the target entry; required for patch."
+    },
+    "evidence": {
+      "type": "array",
+      "description": "Up to eight source references supporting the proposal.",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "target",
+    "scope",
+    "action",
+    "content",
+    "rationale"
+  ]
+}
+```
+
+Source: [`packages/experimental/superagent-memory/src/tool.ts`](../packages/experimental/superagent-memory/src/tool.ts)
+
+The proposal tool is disabled by default. The Superagent Home optional bundle is the only shipped preset that enables it; every proposal still requires the owner approval seam before accepted memory changes.
 
 <a id="deepseek-aidsh-experimental-tool-subagent-oar"></a>
 

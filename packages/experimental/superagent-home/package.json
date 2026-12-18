@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-superagent-home",
-  "description": "Optional Superagent Home preset with non-authoritative developmental memory and Activity-scoped session recall",
+  "description": "Optional Superagent Home preset with non-authoritative developmental memory, owner-approved memory proposals, and Activity-scoped session recall",
   "version": "0.2.2-rc.1",
   "icon": "./icon.svg",
   "publishConfig": {

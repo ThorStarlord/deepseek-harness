@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-为模型提供一个显式的 Activity 范围历史会话召回工具。工具接受已保存的 Activity 标识，并要求调用 Session 与该 Activity 关联；每个关联 Workspace 都必须解析为精确的 `cwd` 根目录。它绝不回退到调用者自己的工作区，也不会静默扩大普通会话搜索的范围。结果限定为这些根目录中、排除当前调用者后的历史 Session。
+为模型提供一个显式的 Activity 范围历史会话召回工具。工具接受已保存的 Activity 标识，并要求调用 Session 与该 Activity 关联；每个关联 Workspace 都必须解析为精确的 `cwd` 根目录。默认情况下，查询中每个以空白分隔的词都必须出现在同一个匹配事件中；`exact_phrase` 要求这些词作为一个相邻短语出现。它绝不回退到调用者自己的工作区，也不会静默扩大普通会话搜索的范围。结果限定为这些根目录中、排除当前调用者后的历史 Session。
 
 ## 目录
 
@@ -18,7 +18,7 @@ kind: "package-reference"
 - [进一步探索](#further-exploration)
 - [模型体验](#model-experience)
 - [已知限制与延期工作](#known-limitations-and-deferred-work)
-- [开发者备注](#dev-note)
+- [开发备注](#dev-note)
 
 -----
 
@@ -56,7 +56,7 @@ kind: "package-reference"
 
 调用者身份来自工具执行所用 Agent 的 Session。插件通过 `ctx.get` 可选读取 `homeActivityAssociations` 与 `workspaceRegistry`；服务缺失、Activity 未知、调用者未关联、Workspace 列表为空或 Workspace 无法解析，都会在任何搜索前拒绝整个调用。解析出的根目录会去重，并作为精确 `cwd` 过滤器传给会话查询服务。即使调用者自己的 Session 匹配查询，也会从返回命中中移除。
 
-注册使用 `defineTool`，因此运行时会校验必需的字符串参数。空值由工具主体拒绝。结果是一份文本报告，列出根目录以及最多 `maxResults` 条 Session 摘要。
+注册使用 `defineTool`，因此运行时会校验必需的字符串参数。空值由工具主体拒绝。工具默认传递会话查询的 `terms` 模式，并仅在 `exact_phrase` 为 true 时传递 `phrase` 模式。结果是一份文本报告，列出根目录以及最多 `maxResults` 条 Session 摘要。
 
 </details>
 
@@ -79,7 +79,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-模型看到生成的 [`activity_session_search` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-activity-recall)。它包含必需的 `activity_id` 与 `query` 字符串；没有目标根目录、额外 Session 或回退参数。工具说明指出调用者关联要求，并把普通同工作区召回指向 `session_search`。
+模型看到生成的 [`activity_session_search` schema](../../../docs/tool-catalog.zh.md#deepseek-aidsh-tool-activity-recall)。它包含必需的 `activity_id` 与 `query` 字符串，以及可选的 `exact_phrase` 布尔值；没有目标根目录、额外 Session 或回退参数。工具说明指出调用者关联要求、默认的每个词都须匹配模式，以及普通同工作区召回的直达路径。
 
 #### 令牌影响
 
@@ -109,13 +109,13 @@ kind: "package-reference"
 
 - **仅显式范围** — 未关联的调用者、未知 Activity、缺失服务或无法解析的关联 Workspace 都会拒绝调用；没有调用者工作区回退。
 - **精确路径身份** — Workspace 权限使用精确 `cwd` 字符串；符号链接等价根目录不共享范围。
-- **仅限有界搜索** — 工具返回匹配 Session，不提供事件读取或谱系追踪，也不暴露游标；细化查询以继续。
+- **仅限有界搜索** — 工具返回匹配 Session，不提供事件读取或谱系追踪，也不暴露游标；细化查询以继续。默认词项必须出现在同一个匹配事件中；相邻匹配使用 `exact_phrase`。
 - **实验性组合** — 工具随可选实验性 bundle 发布，不属于默认 Web 预设名册。
 
 -----
 
 <a id="dev-note"></a>
-### 开发者备注
+### 开发备注
 
 <details>
 <summary>维护者上下文 — 点击展开</summary>

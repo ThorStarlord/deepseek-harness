@@ -72,6 +72,7 @@ import * as ToolLsp from '@deepseek-ai/dsh-tool-lsp'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import * as ToolSessionQuery from '@deepseek-ai/dsh-tool-session-query'
 import * as ToolActivityRecall from '@deepseek-ai/dsh-tool-activity-recall'
+import * as SuperagentMemory from '@deepseek-ai/dsh-superagent-memory'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import BrowserUseRegistry from '@deepseek-ai/dsh-browser-use'
 import * as StagehandBrowserTools from '@deepseek-ai/dsh-experimental-browser-use-stagehand-native'
@@ -574,6 +575,21 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'The opt-in recall tool requires an explicit Activity id, a caller Session linked to that Activity, and every linked Workspace root. The Superagent Home optional bundle adds it beside the general session-query tools.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-superagent-memory',
+    dir: 'superagent-memory',
+    source: { memory_propose: 'packages/experimental/superagent-memory/src/tool.ts' },
+    requires: ['ctx.tools', 'ctx.approval for owner acceptance', 'Home Activity services for Activity scope'],
+    writes: ['tool/call', 'tool/result', 'accepted memory files', 'memory-proposals.jsonl', 'memory-state.json', 'memory-archive.jsonl'],
+    async mount(ctx) {
+      await ctx.plugin(SuperagentMemory, {
+        directory: resolve(root, '.tmp', 'tool-catalog-memory'),
+        proposals: true,
+      })
+    },
+    note:
+      'The proposal tool is disabled by default. The Superagent Home optional bundle is the only shipped preset that enables it; every proposal still requires the owner approval seam before accepted memory changes.',
   },
   {
     pkg: '@deepseek-ai/dsh-experimental-tool-subagent-oar',

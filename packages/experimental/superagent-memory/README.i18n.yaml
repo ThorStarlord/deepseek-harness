@@ -3,32 +3,32 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/superagent-memory/README.md
 /:
-  en: 98370fd525ef601b
-  zh: f97a686cf88da5e2
+  en: f5b274ccad880dd2
+  zh: 4c8d3a7d0f023ce6
 /deepseek-ai-dsh-superagent-memory:
   en: 02289357570a45db
   zh: 0879353be45e6cd9
 /deepseek-ai-dsh-superagent-memory/summary:
-  en: 8ce7f201b0be9cf7
-  zh: cbf5fa1f62c9c62e
+  en: 9f682904d13cd3c6
+  zh: 710f4b40502a1eb5
 /deepseek-ai-dsh-superagent-memory/table-of-contents:
   en: d152484eb41ac6b4
-  zh: 30e10d09244f175f
+  zh: 09388d293f9be9cb
 /deepseek-ai-dsh-superagent-memory/use-this-package:
-  en: 649ab94dd026559e
-  zh: 82538d1c8b85ae1f
+  en: 82e287de783930ea
+  zh: ed8127ef617b378e
 /deepseek-ai-dsh-superagent-memory/use-this-package/when-to-choose-it:
-  en: dc359509217628c1
-  zh: 1f4519251fd91936
+  en: 6c4a4408302742da
+  zh: afbdff9f6152cf7b
 /deepseek-ai-dsh-superagent-memory/use-this-package/minimal-configuration:
-  en: 0f7aa8162b17f381
-  zh: 452cc80194b7aaa8
+  en: 8c5407a0184d7329
+  zh: 90c10c9bcbb43506
 /deepseek-ai-dsh-superagent-memory/understand-the-implementation:
-  en: b6e608560a8375e0
-  zh: e7f9ab3cc2cef0b0
+  en: a65bccc56a4c951b
+  zh: 856e8f94f7e16585
 /deepseek-ai-dsh-superagent-memory/further-exploration:
-  en: 5f3e90a91ea3323f
-  zh: b413eb708e2a61d1
+  en: fafd275a57482f02
+  zh: b0a6dcbce8177ab2
 /deepseek-ai-dsh-superagent-memory/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -36,20 +36,44 @@
   en: c47fa004e80c0d3f
   zh: 15ffcee2f6fcaca3
 /deepseek-ai-dsh-superagent-memory/model-experience/developmental-memory-section/what-the-model-sees:
-  en: b81a8d6e3ffcc8b6
-  zh: d56667f9582bcb96
+  en: 6078a41b2a7be5d5
+  zh: e7c050741075dd67
 /deepseek-ai-dsh-superagent-memory/model-experience/developmental-memory-section/what-the-model-sees/non-authoritative-memory-notice:
   en: fee07bb2de8a72fc
   zh: 2e71682408fd886e
 /deepseek-ai-dsh-superagent-memory/model-experience/developmental-memory-section/token-effect:
-  en: 8ec25ed9881883c2
-  zh: 30bece814fc979a0
+  en: 1fe3b9123ccd4f73
+  zh: 8531ac9fd2d16cb4
 /deepseek-ai-dsh-superagent-memory/model-experience/developmental-memory-section/kv-cache-effect:
-  en: a09de03f3b6919c3
-  zh: b5c5f9990c83846c
+  en: 5026dd9b8e33c9b1
+  zh: 1ef3428c12b621f1
+/deepseek-ai-dsh-superagent-memory/model-experience/tool-schema:
+  en: e4c7376d4f29dbd5
+  zh: 6b7a9eaf69c9ea53
+/deepseek-ai-dsh-superagent-memory/model-experience/tool-schema/what-the-model-sees:
+  en: e517f5bbae7669c3
+  zh: b163935690dc123b
+/deepseek-ai-dsh-superagent-memory/model-experience/tool-schema/token-effect:
+  en: 529d4c3d5effbfff
+  zh: b38ee2eb0d0eb5bd
+/deepseek-ai-dsh-superagent-memory/model-experience/tool-schema/kv-cache-effect:
+  en: 4570bc0192351262
+  zh: 65ef8738fef6be70
+/deepseek-ai-dsh-superagent-memory/model-experience/tool-results:
+  en: beaabb79f229692a
+  zh: 8573891441963be4
+/deepseek-ai-dsh-superagent-memory/model-experience/tool-results/what-the-model-sees:
+  en: e1e0bd214ce80512
+  zh: d4182cd43ba41482
+/deepseek-ai-dsh-superagent-memory/model-experience/tool-results/token-effect:
+  en: c0d47a5b881f9b89
+  zh: 7b2b315db397249d
+/deepseek-ai-dsh-superagent-memory/model-experience/tool-results/kv-cache-effect:
+  en: 9dbeb5d10d26d110
+  zh: 53aed2020232949f
 /deepseek-ai-dsh-superagent-memory/known-limitations-and-deferred-work:
-  en: 908c80c2d87d9fb2
-  zh: 58bb4a52902962a6
+  en: 22dee8271a6b5b02
+  zh: 74c87e1b1a6d813d
 /deepseek-ai-dsh-superagent-memory/known-limitations-and-deferred-work/dev-note:
-  en: 11282dcb2b0b3530
-  zh: 9910b55bca12879a
+  en: 46ef7c00f9ba998a
+  zh: df33fa0c1335bb87

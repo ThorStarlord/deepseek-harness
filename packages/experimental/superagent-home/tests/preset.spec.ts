@@ -14,7 +14,10 @@ describe('superagent home preset', () => {
     expect(presets.map(preset => preset.id)).toEqual(['superagent-home'])
     const plugins = entries(presets[0]?.plugins)
     expect(plugins.find(plugin => plugin.id === 'persona')?.name).toBe('@deepseek-ai/dsh-persona')
-    expect(plugins.find(plugin => plugin.id === 'superagent-memory')?.name).toBe('@deepseek-ai/dsh-superagent-memory')
+    expect(plugins.find(plugin => plugin.id === 'superagent-memory')).toMatchObject({
+      name: '@deepseek-ai/dsh-superagent-memory',
+      config: { proposals: true },
+    })
     const recall = plugins.find(plugin => plugin.id === 'superagent-recall')
     expect(recall).toMatchObject({ name: 'cordis:group', group: true, isolate: { sessionQuery: true } })
     expect(entries(recall?.config).map(plugin => plugin.name)).toEqual([

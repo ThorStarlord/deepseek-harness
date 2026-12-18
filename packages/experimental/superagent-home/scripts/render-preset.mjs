@@ -19,6 +19,7 @@ const extraRows = `          - id: superagent-memory
             config:
               maxChars: 4000
               memoryShare: 0.65
+              proposals: true
           - id: superagent-recall
             name: cordis:group
             group: true
@@ -58,7 +59,7 @@ text = text.replace(
   '        id: standard\n        order: 1',
   '        id: superagent-home\n'
     + '        name: Superagent Home\n'
-    + '        description: Developmental supervision with non-authoritative memory and Activity-scoped recall.\n'
+    + '        description: Developmental supervision with non-authoritative memory, owner-approved proposals, and Activity-scoped recall.\n'
     + '        order: 20',
 )
 const output = `${header}${text.trimEnd()}\n${extraRows}`

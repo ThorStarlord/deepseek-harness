@@ -50,7 +50,11 @@ function recallError(message: string, code = 'ACTIVITY_RECALL_UNAUTHORIZED', cau
   return new HarnessError(message, code, cause === undefined ? undefined : { cause })
 }
 
-function validateArgs(args: { activity_id?: unknown; query?: unknown }): { activityId: string; query: string } {
+function validateArgs(args: { activity_id?: unknown; query?: unknown; exact_phrase?: unknown }): {
+  activityId: string
+  query: string
+  exactPhrase: boolean
+} {
   const activityId = args.activity_id
   const query = args.query
   if (typeof activityId !== 'string' || activityId.trim() === '') {
@@ -59,7 +63,7 @@ function validateArgs(args: { activity_id?: unknown; query?: unknown }): { activ
   if (typeof query !== 'string' || query.trim() === '') {
     throw recallError('activity_session_search requires a non-empty query', 'ACTIVITY_RECALL_INVALID_ARGS')
   }
-  return { activityId, query }
+  return { activityId, query, exactPhrase: args.exact_phrase === true }
 }
 
 function resolveRoots(ctx: Context, callerId: SessionId, activityId: string): string[] {
@@ -125,11 +129,11 @@ function formatResult(activityId: string, roots: readonly string[], hits: readon
  */
 async function execute(
   ctx: Context,
-  args: { activity_id: string; query: string },
+  args: { activity_id: string; query: string; exact_phrase?: boolean },
   exec: ToolRunContext,
   maxResults: number,
 ): Promise<string> {
-  const { activityId, query } = validateArgs(args)
+  const { activityId, query, exactPhrase } = validateArgs(args)
   const agent = exec.agent
   if (agent === undefined) {
     throw recallError('activity-scoped recall requires an agent-bound caller', 'ACTIVITY_RECALL_CALLER_UNAVAILABLE')
@@ -138,6 +142,7 @@ async function execute(
   const roots = resolveRoots(ctx, callerId, activityId)
   const page = await ctx.sessionQuery.searchSessions({
     query,
+    queryMode: exactPhrase ? 'phrase' : 'terms',
     sessionFilters: [{ kind: 'cwd', values: roots }],
     limit: maxResults,
   }, { signal: exec.signal })
@@ -156,7 +161,8 @@ export function apply(ctx: Context, config: Config): void {
     name: 'activity_session_search',
     description: 'Search prior sessions across the exact Workspace roots explicitly linked to one saved Activity. '
       + 'Requires an activity_id and a caller Session linked to that Activity; every linked Workspace must resolve. '
-      + 'Use session_search for ordinary same-workspace recall.',
+      + 'By default every whitespace-separated query term must occur in a matching event; set exact_phrase to require '
+      + 'the terms as one adjacent phrase. Use session_search for ordinary same-workspace recall.',
     parameters: {
       activity_id: {
         type: 'string',
@@ -165,8 +171,12 @@ export function apply(ctx: Context, config: Config): void {
       },
       query: {
         type: 'string',
-        description: 'Literal full-text query over prior session history in the Activity roots.',
+        description: 'Full-text query over prior session history in the Activity roots. Default matching requires every whitespace-separated term in one event.',
         required: true,
+      },
+      exact_phrase: {
+        type: 'boolean',
+        description: 'Require the query as one adjacent phrase instead of requiring every term in a matching event.',
       },
     },
     output: {

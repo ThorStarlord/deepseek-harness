@@ -44,6 +44,7 @@
 | `@deepseek-ai/dsh-tool-skill` | `skill` | `ctx.workingDirectory`、`ctx.tools`、`ctx.agents`、`ctx.skills` | `tool/call`、`tool/result`、`user/message replacement catalogs via agent.inject()` | - | - |
 | `@deepseek-ai/dsh-tool-session-query` | `session_event_read`、`session_event_search`、`session_event_trace`、`session_search`、`session_trace` | `ctx.tools`、`ctx.systemPrompt`、`ctx.sessionQuery`、`a calling Agent for workspace authority` | `tool/call`、`tool/result` | - | 这 5 个只读工具会隐藏提供方游标，并根据不可变的调用 agent 会话为每个结果授权。该包需要选择启用；需要强制截止时间或限制行内输出的组合还会挂载通用超时或 spill 策略。 |
 | `@deepseek-ai/dsh-tool-activity-recall` | `activity_session_search` | `ctx.tools`、`ctx.sessionQuery`、`Home Activity and Workspace services for execution` | `tool/call`、`tool/result` | - | 可选的召回工具要求显式提供 Activity id、与该 Activity 关联的调用 Session，以及每个关联 Workspace 根目录。Superagent Home 可选 bundle 会把它与通用会话查询工具一起加入。 |
+| `@deepseek-ai/dsh-superagent-memory` | `memory_propose` | `ctx.tools`、`用于所有者接受的 ctx.approval`、`Activity 范围所需的 Home Activity 服务` | `tool/call`、`tool/result`、`accepted memory files`、`memory-proposals.jsonl`、`memory-state.json`、`memory-archive.jsonl` | - | 提案工具默认关闭。Superagent Home 可选 bundle 是唯一启用它的已发布预设；每个提案在改变已接受记忆前仍须经过所有者审批 seam。 |
 | `@deepseek-ai/dsh-experimental-tool-subagent-oar` | `subagent_oar` | `ctx.tools`, `ctx.subagents` | `tool/call`, `tool/result`, `parent subagent catalog and completion notices` | - | subagent_oar 工具在为外部提供方配置的别名之间选择。本目录展示 Codex 和 Claude Code 别名；每个部署自行选择提供方。原生模型和权限设置由所选提供方的配置决定。 |
 | `@deepseek-ai/dsh-tool-subagent` | `list_subagent_models`、`subagent` | `ctx.tools`、`ctx.subagents`、`ctx.systemPrompt`、`ctx.sessionProjections`、`用于模型发现和所选路由校验的 ctx.llm` | `tool/call`、`tool/result`、`child session events through the chosen provider` | `subagent`、`subagent_fork` | 加载时的 `toolName` 选择委派名称（默认为 `subagent`）；`modelSelection` 增加可选路由字段。`modelDiscovery` 默认关闭，每个作用域由一个实例注册共享发现工具。Web 与 Desktop preset 启用 spawn 发现和路由字段，并为 `subagent_fork` 保持路由字段关闭。Host 设置服务为每个新顶层 Session 记录授权；子 Session 继承该授权。没有已记录策略时，发现和显式选择只允许当前父级路由。每次委派都会立即返回子代理的名称；本地子代理接受后续消息，外部后端自动汇报单次执行结果。 |
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`、`list_agents`、`send_message`、`wait_agent` | `ctx.tools`、`ctx.subagents`、`ctx.agents` | `tool/call`、`tool/result`、`child session events through ctx.subagents` | - | 共享控制工具发现并联系 subagent 树中的 Agent，中断有权控制的后代，并等待调用者收件箱中的输入。绑定提供方的 `tool-subagent` 实例提供委派工具。 |
@@ -2002,7 +2003,7 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 
 ### `activity_session_search`
 
-在唯一已保存 Activity 明确关联的精确 Workspace 根目录中搜索历史会话。要求提供 activity_id，且调用 Session 与该 Activity 关联；每个关联 Workspace 都必须解析。普通同工作区召回请使用 session_search。
+在唯一已保存 Activity 明确关联的精确 Workspace 根目录中搜索历史会话。要求提供 activity_id，且调用 Session 与该 Activity 关联；每个关联 Workspace 都必须解析。默认情况下，每个以空白分隔的查询词都必须出现在一个匹配事件中；设置 exact_phrase 要求这些词作为一个相邻短语出现。普通同工作区召回请使用 session_search。
 
 ```json
 {
@@ -2014,7 +2015,11 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
     },
     "query": {
       "type": "string",
-      "description": "Literal full-text query over prior session history in the Activity roots."
+      "description": "Full-text query over prior session history in the Activity roots. Default matching requires every whitespace-separated term in one event."
+    },
+    "exact_phrase": {
+      "type": "boolean",
+      "description": "Require the query as one adjacent phrase instead of requiring every term in a matching event."
     }
   },
   "required": [
@@ -2027,6 +2032,85 @@ lsp 工具将提供方选择和语言服务器子进程置于 ctx.lsp 之后，�
 来源：[`packages/experimental/tool-activity-recall/src/index.ts`](../packages/experimental/tool-activity-recall/src/index.ts)
 
 可选的召回工具要求显式提供 Activity id、与该 Activity 关联的调用 Session，以及每个关联 Workspace 根目录。Superagent Home 可选 bundle 会把它与通用会话查询工具一起加入。
+
+<a id="deepseek-aidsh-superagent-memory"></a>
+
+## `@deepseek-ai/dsh-superagent-memory`
+
+### `memory_propose`
+
+提议修改发展型记忆。支持对全局 MEMORY.md、全局 USER.md 或一个 Activity MEMORY.md 执行 add、patch 与 supersede。工具暂存持久提案，并通过审批 seam 请求所有者批准；只有所有者批准该确切提案后，已接受记忆才改变。当前 Session 快照保持冻结。使用记忆标签中显示的条目 id；patch 需要 old_text，supersede 需要 entry_id。Activity 范围需要 activity_id 与调用者关联的已保存 Activity。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "target": {
+      "type": "string",
+      "description": "Accepted file family: MEMORY.md or USER.md.",
+      "enum": [
+        "memory",
+        "user"
+      ]
+    },
+    "scope": {
+      "type": "string",
+      "description": "Global memory or one caller-linked Activity MEMORY.md.",
+      "enum": [
+        "global",
+        "activity"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "description": "Add an entry, patch an existing entry, or supersede an entry with a new one.",
+      "enum": [
+        "add",
+        "patch",
+        "supersede"
+      ]
+    },
+    "content": {
+      "type": "string",
+      "description": "New entry text for add or supersede, or the replacement span for patch."
+    },
+    "rationale": {
+      "type": "string",
+      "description": "Short reason the owner should accept this memory change."
+    },
+    "activity_id": {
+      "type": "string",
+      "description": "Saved Activity id; required for Activity scope and forbidden for global scope."
+    },
+    "entry_id": {
+      "type": "string",
+      "description": "Stable entry id from the memory prompt; required for patch and supersede."
+    },
+    "old_text": {
+      "type": "string",
+      "description": "Exact text to replace inside the target entry; required for patch."
+    },
+    "evidence": {
+      "type": "array",
+      "description": "Up to eight source references supporting the proposal.",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "target",
+    "scope",
+    "action",
+    "content",
+    "rationale"
+  ]
+}
+```
+
+来源：[`packages/experimental/superagent-memory/src/tool.ts`](../packages/experimental/superagent-memory/src/tool.ts)
+
+提案工具默认关闭。Superagent Home 可选 bundle 是唯一启用它的已发布预设；每个提案在改变已接受记忆前仍须经过所有者审批 seam。
 
 <a id="deepseek-aidsh-experimental-tool-subagent-oar"></a>
 
