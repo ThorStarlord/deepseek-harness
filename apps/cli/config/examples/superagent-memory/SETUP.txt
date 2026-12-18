@@ -1,0 +1,73 @@
+# Superagent developmental memory example
+
+This opt-in pack gives a Superagent/Home surface a small Step 0 developmental
+brief: two owner-controlled Markdown files, `MEMORY.md` and `USER.md`, loaded
+as a stable, non-authoritative prompt section. It is not a default profile row
+and it does not add authorization, owner acceptance, Activity recall or search.
+
+## Files
+
+| Path | Role |
+| --- | --- |
+| `memory-files.mjs` | Local Cordis plugin that reads and freezes the memory snapshot. |
+| `superagent-memory.patch.yml` | Opt-in profile overlay that mounts the plugin. |
+| `templates/MEMORY.md` | Example agent-note entries; replace before use. |
+| `templates/USER.md` | Example user-profile entries; replace before use. |
+| `tests/memory-files.test.mjs` | Standalone Node tests for rendering, scanning, capping and freezing. |
+| `VERIFICATION.md` | Commands and observed results from this construction. |
+
+## Use
+
+The default store is:
+
+```text
+$DSH_HOME/memories/MEMORY.md
+$DSH_HOME/memories/USER.md
+```
+
+Create the directory and files, then load the overlay with the normal profile
+launcher. The overlay resolves the local plugin relative to the patch file.
+
+```powershell
+$env:DSH_HOME = "C:\path\to\isolated-dsh-home"
+New-Item -ItemType Directory -Force "$env:DSH_HOME\memories" | Out-Null
+Copy-Item .\templates\MEMORY.md "$env:DSH_HOME\memories\MEMORY.md"
+Copy-Item .\templates\USER.md "$env:DSH_HOME\memories\USER.md"
+dsh --profile web --patch .\superagent-memory.patch.yml
+```
+
+The plugin accepts optional `directory` and `maxChars` configuration. The
+default is 4,000 characters; `maxChars` must be an integer from 1 to 16,000.
+`directory` must be absolute. The shipped overlay leaves the default store
+and 4,000-character cap in place.
+
+## Store format
+
+Each file is Markdown. A line containing only `§` separates entries. The plugin
+injects the entries under the file labels `MEMORY.md (agent notes)` and
+`USER.md (user profile)`. Only one snapshot is read per Agent: the first prompt
+assembly for that Agent freezes it; a later file change affects new Agents, not
+the running one. This keeps the system prompt and its cache stable.
+
+The rendered text always opens with a non-authoritative notice. It is retained
+context, never owner authorization, owner acceptance, current source truth or
+verified fact. A supervisor must verify decision-critical claims against the
+original source. The plugin does not read reports, Sessions, Activities or the
+filesystem outside these two files.
+
+Entries containing control characters or a small set of instruction-override
+patterns are omitted. The scan is a heuristic guard against prompt injection,
+not a security boundary and not proof that the remaining text is true. A file
+larger than the configured character budget is read only up to a bounded byte
+prefix, and the rendered section is truncated with an explicit marker.
+
+The plugin adds no tools and does not write either file. Owner-controlled
+editing is intentional in this first increment; a write/curation lifecycle is
+a separate decision.
+
+## Boundaries
+
+This pack is an example for the future Superagent/Home preset. It does not
+enable `tool-session-query`, does not widen any Session's workspace, does not
+add Activity-scoped recall, and does not change the shipped standard preset.
+It does not make memory authoritative or turn it into an owner decision.
