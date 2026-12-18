@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { apply, renderMemorySnapshot } from '../memory-files.mjs'
+import { apply, renderMemorySnapshot } from '../memory.js'
 
 function withStore(entries, action) {
   const directory = mkdtempSync(join(tmpdir(), 'dsh-superagent-memory-'))

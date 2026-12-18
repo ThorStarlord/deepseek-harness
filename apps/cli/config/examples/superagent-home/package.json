@@ -1,0 +1,42 @@
+{
+  "name": "@local/dsh-superagent-home",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Developmental supervision with a non-authoritative memory brief and Activity-scoped session recall.",
+  "type": "module",
+  "main": "./index.js",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./memory": "./memory.js",
+    "./activity-recall": "./activity-recall.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "memory.js",
+    "activity-recall.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "SETUP.txt",
+    "VERIFICATION.md",
+    "templates",
+    "tests",
+    "scripts"
+  ],
+  "scripts": {
+    "preset:render": "node scripts/render-preset.mjs",
+    "preset:check": "node scripts/render-preset.mjs --check",
+    "test": "node scripts/render-preset.mjs --check && node --test tests/memory.test.mjs tests/activity-recall.test.mjs tests/preset.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml",
+      "listedByDefault": false
+    }
+  }
+}

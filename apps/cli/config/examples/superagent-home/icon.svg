@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Superagent Home">
+  <rect width="64" height="64" rx="14" fill="#1f2937"/>
+  <path d="M32 11l6.4 13 14.2 2-10.3 10 2.4 14.1L32 43.6 19.3 50.1l2.4-14.1L11.4 26l14.2-2z" fill="#fbbf24"/>
+  <circle cx="32" cy="31" r="4.5" fill="#1f2937"/>
+</svg>

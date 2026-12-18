@@ -3,20 +3,26 @@
  * The tool requires an explicit saved Activity id. The caller Session must be
  * linked to that Activity, and every Workspace linked to the Activity must
  * resolve to an exact cwd root. Without that explicit scope the tool rejects;
- * it never widens the ordinary same-workspace session-search behavior.
+ * it never widens ordinary same-workspace session-search behavior.
+ *
+ * The plugin is self-contained so the bundle can be installed as a local path
+ * and loaded beside a different DSH installation. It uses no DSH package
+ * imports; the Host supplies the tool, Session-query, Activity and Workspace
+ * services.
  */
-import { defineTool } from '@deepseek-ai/dsh-tools'
-import { HarnessError } from '@deepseek-ai/dsh-llm'
-
 export const name = 'activity-recall'
 
 export const inject = ['tools', 'sessionQuery']
 
 const DEFAULT_MAX_RESULTS = 20
 const MAX_RESULTS_LIMIT = 100
-const TEXT_OUTPUT = {
-  schema: { type: 'string' },
-  render: (_args, value) => [{ type: 'text', text: value }],
+
+class ActivityRecallError extends Error {
+  constructor(message, code, options) {
+    super(message, options)
+    this.name = 'ActivityRecallError'
+    this.code = code
+  }
 }
 
 function resolveOptions(config) {
@@ -27,8 +33,23 @@ function resolveOptions(config) {
   return { maxResults }
 }
 
-function recallError(message, code = 'ACTIVITY_RECALL_UNAUTHORIZED', cause) {
-  return new HarnessError(message, code, cause === undefined ? undefined : { cause })
+function recallError(message, code = 'ACTIVITY_RECALL_UNAUTHORIZED') {
+  return new ActivityRecallError(message, code)
+}
+
+function validateArgs(args) {
+  if (args === null || typeof args !== 'object') {
+    throw recallError('activity_session_search requires an object with activity_id and query', 'ACTIVITY_RECALL_INVALID_ARGS')
+  }
+  const activityId = args.activity_id
+  const query = args.query
+  if (typeof activityId !== 'string' || activityId.trim() === '') {
+    throw recallError('activity_session_search requires a non-empty activity_id', 'ACTIVITY_RECALL_INVALID_ARGS')
+  }
+  if (typeof query !== 'string' || query.trim() === '') {
+    throw recallError('activity_session_search requires a non-empty query', 'ACTIVITY_RECALL_INVALID_ARGS')
+  }
+  return { activityId, query }
 }
 
 function resolveRoots(ctx, callerId, activityId) {
@@ -41,7 +62,11 @@ function resolveRoots(ctx, callerId, activityId) {
   try {
     associations = associationsService.get(activityId)
   } catch (error) {
-    throw recallError('activity-scoped recall requires a saved Activity the caller is linked to', 'ACTIVITY_RECALL_UNAUTHORIZED', error)
+    throw new ActivityRecallError(
+      'activity-scoped recall requires a saved Activity the caller is linked to',
+      'ACTIVITY_RECALL_UNAUTHORIZED',
+      { cause: error },
+    )
   }
   if (!associations.sessionIds.includes(callerId)) {
     throw recallError('the caller Session is not linked to this Activity')
@@ -87,42 +112,65 @@ function formatResult(activityId, roots, hits, capped) {
 }
 
 async function execute(ctx, args, exec, maxResults) {
+  const { activityId, query } = validateArgs(args)
   const agent = exec.agent
   if (agent === undefined) {
     throw recallError('activity-scoped recall requires an agent-bound caller', 'ACTIVITY_RECALL_CALLER_UNAVAILABLE')
   }
   const callerId = agent.session.id
-  const roots = resolveRoots(ctx, callerId, args.activity_id)
+  const roots = resolveRoots(ctx, callerId, activityId)
   const page = await ctx.sessionQuery.searchSessions({
-    query: args.query,
+    query,
     sessionFilters: [{ kind: 'cwd', values: roots }],
     limit: maxResults,
   }, { signal: exec.signal })
   const hits = page.items.filter(hit => hit.header.id !== callerId && roots.includes(hit.header.cwd))
-  return formatResult(args.activity_id, roots, hits, page.nextCursor !== undefined)
+  return formatResult(activityId, roots, hits, page.nextCursor !== undefined)
+}
+
+function presentCall(args) {
+  const activityId = args !== null && typeof args === 'object' && typeof args.activity_id === 'string'
+    ? args.activity_id
+    : undefined
+  const query = args !== null && typeof args === 'object' && typeof args.query === 'string'
+    ? args.query
+    : undefined
+  return {
+    card: 'generic',
+    title: 'Search Activity sessions',
+    kind: 'search',
+    rawInput: activityId === undefined ? undefined : { activity_id: activityId, query },
+  }
 }
 
 /** Register the explicit Activity-scoped recall tool. */
 export function apply(ctx, config = {}) {
   const options = resolveOptions(config)
-  ctx.tools.register(defineTool({
+  ctx.tools.register({
     name: 'activity_session_search',
     description: 'Search prior sessions across the exact Workspace roots explicitly linked to one saved Activity. '
       + 'Requires an activity_id and a caller Session linked to that Activity; every linked Workspace must resolve. '
       + 'Use session_search for ordinary same-workspace recall.',
     parameters: {
-      activity_id: {
-        type: 'string',
-        required: true,
-        description: 'Saved Activity whose linked Workspaces define the recall roots. The caller must be linked to it.',
+      type: 'object',
+      properties: {
+        activity_id: {
+          type: 'string',
+          description: 'Saved Activity whose linked Workspaces define the recall roots. The caller must be linked to it.',
+        },
+        query: {
+          type: 'string',
+          description: 'Literal full-text query over prior session history in the Activity roots.',
+        },
       },
-      query: {
-        type: 'string',
-        required: true,
-        description: 'Literal full-text query over prior session history in the Activity roots.',
-      },
+      required: ['activity_id', 'query'],
+      additionalProperties: false,
     },
-    output: TEXT_OUTPUT,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value) }],
+    },
+    presentCall,
     execute: (args, exec) => execute(ctx, args, exec, options.maxResults),
-  }))
+  })
 }

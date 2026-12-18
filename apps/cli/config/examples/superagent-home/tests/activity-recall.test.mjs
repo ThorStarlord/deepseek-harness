@@ -1,6 +1,6 @@
-import assert from 'node:assert/strict'
+﻿import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply } from '../activity-recall.mjs'
+import { apply } from '../activity-recall.js'
 
 function context({ associations, workspaces, search }) {
   let tool
