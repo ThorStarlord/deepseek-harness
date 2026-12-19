@@ -1,10 +1,11 @@
 /** Desktop text-input recognition for the SDK; command execution stays with the native registry. */
 
 import type { CommandDescriptor } from '@deepseek-ai/dsh-commands/types'
-import { CommandDefinitionId } from '@deepseek-ai/dsh-commands/brand'
+import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import { builtinCommandName, resolveCommand } from '@deepseek-ai/dsh-commands/builtin'
 
-const HOME_ACTIVITY_COMMAND_ID = CommandDefinitionId('@deepseek-ai/dsh-command-home-activity')
+const HOME_ACTIVITY_COMMAND_ID = brandString<CommandDefinitionId>('@deepseek-ai/dsh-command-home-activity')
 
 /**
  * Recognize compact, explicit permission changes, plan, goal, and Home Activity commands by definition identity.

@@ -1,6 +1,7 @@
 /** Recovered advisory responsibility facts and explicit passive reconciliation. */
 
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   ActivityResponsibilityFact,
   ActivityResponsibilityHistory as ResponsibilityHistory,
@@ -28,6 +29,7 @@ export function ActivityResponsibilityHistory({
     reportId: ActivityResponsibilityStatusReport['id'],
   ) => Promise<void>
 }) {
+  const retry = useCallback(() => { void refresh() }, [refresh])
   if (state.historyLoading) return <p className={css.status} role="status">{t('responsibility.history.loading')}</p>
   if (state.failure === 'history') {
     const unavailableShare = state.historyShares.some(item => item.status === 'unavailable')
@@ -36,7 +38,7 @@ export function ActivityResponsibilityHistory({
       <div>
         <p className={css.error} role="alert">{t('responsibility.error.history')}</p>
         {unavailableShare && <p className={css.status} role="status">{t('responsibility.history.share.not-added')}</p>}
-        <Button variant="outline" onClick={() => { void refresh() }}>{t('responsibility.history.retry')}</Button>
+        <Button variant="outline" onClick={retry}>{t('responsibility.history.retry')}</Button>
       </div>
     )
   }
@@ -45,7 +47,7 @@ export function ActivityResponsibilityHistory({
     <section className={css.history} aria-label={t('responsibility.history.heading')}>
       <h3>{t('responsibility.history.heading')}</h3>
       <div className={css.historyList}>
-        {state.histories.map(history => {
+        {state.histories.map((history) => {
           const reports = state.statusReports.filter(report => report.responsibilityId === history.id)
           return (
             <details key={history.id} className={css.historyItem}>
@@ -76,13 +78,7 @@ export function ActivityResponsibilityHistory({
                 <ResponsibilityShareAction history={history} state={state} t={t} addToConversation={addToConversation} />
                 {history.facts.some(fact => fact.kind === 'dispatch-attempted') && (
                   <>
-                    <Button
-                      variant="outline"
-                      disabled={state.reconciling.includes(history.id)}
-                      onClick={() => { void reconcile(history.id) }}
-                    >
-                      {state.reconciling.includes(history.id) ? t('responsibility.reconcile.loading') : t('responsibility.reconcile.button')}
-                    </Button>
+                    <ReconcileAction history={history} state={state} t={t} reconcile={reconcile} />
                     <CompletedReportRelayAction
                       history={history}
                       state={state}
@@ -145,13 +141,14 @@ function StatusReportShareAction({
     reportId: ActivityResponsibilityStatusReport['id'],
   ) => Promise<void>
 }) {
+  const add = useCallback(() => { void addToConversation(report.responsibilityId, report.id) }, [addToConversation, report])
   const share = state.statusReportShares.find(item => item.reportId === report.id)
   const disabled = share !== undefined || state.reconciling.includes(report.responsibilityId)
     || state.historyShares.some(item => item.status === 'sending')
     || state.statusReportShares.some(item => item.status === 'sending')
   return (
     <>
-      <Button variant="outline" disabled={disabled} onClick={() => { void addToConversation(report.responsibilityId, report.id) }}>
+      <Button variant="outline" disabled={disabled} onClick={add}>
         {share?.status === 'sending' ? t('responsibility.history.share.loading') : t('responsibility.history.share.report')}
       </Button>
       {share !== undefined && share.status !== 'sending' && (
@@ -170,6 +167,7 @@ function ResponsibilityShareAction({
   readonly state: ActivityCoordinationState
   readonly addToConversation: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
 }) {
+  const add = useCallback(() => { void addToConversation(history.id) }, [addToConversation, history.id])
   const share = state.historyShares.find(item => item.responsibilityId === history.id)
   const hasCompletedTargetReport = history.facts.some(fact => fact.kind === 'reported')
   const disabled = (share !== undefined && share.status !== 'no-completed-report') || state.reconciling.includes(history.id)
@@ -180,7 +178,7 @@ function ResponsibilityShareAction({
     : t('responsibility.history.share.button')
   return (
     <>
-      <Button variant="outline" disabled={disabled} onClick={() => { void addToConversation(history.id) }}>
+      <Button variant="outline" disabled={disabled} onClick={add}>
         {label}
       </Button>
       {share !== undefined && share.status !== 'sending' && share.status !== 'no-completed-report' && !hasCompletedTargetReport && (
@@ -199,6 +197,7 @@ function CompletedReportRelayAction({
   readonly state: ActivityCoordinationState
   readonly reconcileAndAddCompletedReport: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
 }) {
+  const relay = useCallback(() => { void reconcileAndAddCompletedReport(history.id) }, [reconcileAndAddCompletedReport, history.id])
   if (!history.facts.some(fact => fact.kind === 'dispatch-attempted')) return null
   const share = state.historyShares.find(item => item.responsibilityId === history.id)
   const hasCompletedTargetReport = history.facts.some(fact => fact.kind === 'reported')
@@ -212,7 +211,7 @@ function CompletedReportRelayAction({
       <Button
         variant="outline"
         disabled={disabled}
-        onClick={() => { void reconcileAndAddCompletedReport(history.id) }}
+        onClick={relay}
       >
         {loading ? t('responsibility.reconcileAndShare.loading') : t('responsibility.reconcileAndShare.button')}
       </Button>
@@ -304,4 +303,20 @@ function reconcileLabel(
     case 'no-completed-response': return t('responsibility.reconcile.no-completed-response')
     case 'reported': return t('responsibility.reconcile.reported')
   }
+}
+
+function ReconcileAction({
+  history, state, t, reconcile,
+}: Pick<ActivityCoordinationProps, 't'> & {
+  readonly history: ResponsibilityHistory
+  readonly state: ActivityCoordinationState
+  readonly reconcile: (responsibilityId: ResponsibilityHistory['id']) => Promise<void>
+}) {
+  const run = useCallback(() => { void reconcile(history.id) }, [reconcile, history.id])
+  const reconciling = state.reconciling.includes(history.id)
+  return (
+    <Button variant="outline" disabled={reconciling} onClick={run}>
+      {reconciling ? t('responsibility.reconcile.loading') : t('responsibility.reconcile.button')}
+    </Button>
+  )
 }

@@ -6,7 +6,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { z } from 'zod'
 import { StorageError } from '@deepseek-ai/dsh-storage'
-import { CommandDefinitionId } from '@deepseek-ai/dsh-commands/brand'
+import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import { ActivityError, ActivityId, createActivityRequestSchema } from '@deepseek-ai/dsh-home-activity'
 import {
@@ -69,6 +70,9 @@ export const SESSION_EXPENDITURE_SERVICE = 'defaultSessionExpenditure'
 export const Config = z.object({
   defaultHardTokenEnvelope: z.number().int().min(1).max(2_000_000).optional(),
 }).default({})
+
+/** `/activity` command settings. */
+export type HomeActivityCommandConfig = z.infer<typeof Config>
 export const inject = [
   'commands',
   'tools',
@@ -265,7 +269,7 @@ function parseCommand(rawInput: string): ActivityCommand {
 }
 
 /** Register `/activity` against the durable Activity service. */
-export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
+export function apply(ctx: Context, config: HomeActivityCommandConfig = {}): void {
   const strategicDeliberation = createActivityStrategicDeliberationController(ctx)
   const dshHomePath = ctx.get('dshHomePath')
   const exclusiveOwnerLockPath = typeof dshHomePath === 'function'
@@ -275,7 +279,7 @@ export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
   ctx.effect(() => () => mandateStore.close(), 'Activity standing-mandate store close')
   ctx.effect(() => strategicDeliberation.register(), 'Activity Strategic Deliberation recorder')
   ctx.effect(() => ctx.commands.register({
-    definitionId: CommandDefinitionId('@deepseek-ai/dsh-command-home-activity'),
+    definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-command-home-activity'),
     name: 'activity',
     description: 'Create, list, reopen, associate, explicitly assess, and explicitly reconsider saved Activities; apply one owner-reviewed coordination configuration proposal; record external handoffs, artifact pointers, coordination notes, and outcome reviews; explicitly delegate one DSH-native task or one-shot Codex or Claude Code task, or start a new provider request under the saved objective and a selected in-scope statement; issue, inspect, and revoke owner-authorized bounded standing mandates',
     input: { hint: `create <JSON> | list | open <activity-id> | brief <activity-id> <revision> | consider cancel | consider <activity-id> <brief-revision> <decision-question> | decisions <activity-id> | decision <activity-id> <decision-revision> | assess cancel | assess <activity-id> <workspace-id> <workspace-id> | workspaces | sessions | link/unlink <activity-id> workspace|session <context-id> | ${CONFIGURATION_USAGE} | artifact add <activity-id> <delegation-id> <workspace-id> <JSON> | handoff add <activity-id> <JSON> | annotate <activity-id> <JSON> | review set <activity-id> <delegation-id> <JSON> | mandate issue <JSON> | mandate list | mandate status <mandate-id> | mandate revoke <mandate-id> | delegate <activity-id> spawn|codex|claude-code <task> | continue <activity-id> spawn|codex|claude-code in-scope:<n> <bounded next step>` },

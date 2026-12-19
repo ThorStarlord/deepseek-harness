@@ -24,7 +24,7 @@ import type {
 import type { Activity, ActivityId } from '@deepseek-ai/dsh-home-activity/activity-types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import { ActivityCoordinationSurface, candidatesFor, contextMessage, responsibilityHistoryMessage } from '../src/client/surface.ts'

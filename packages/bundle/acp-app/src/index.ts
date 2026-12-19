@@ -23,6 +23,9 @@ export const Config = z.object({
   requireHardTokenEnvelope: z.boolean().default(false),
 }).default({ requireHardTokenEnvelope: false })
 
+/** ACP app settings. */
+export type AcpAppConfig = z.infer<typeof Config>
+
 /** Service the ACP bridge row waits for before claiming stdio. */
 export const ACP_APP_STARTUP_SERVICE = 'acpAppStartup'
 
@@ -47,7 +50,7 @@ Example:
  * @param ctx - plugin context carrying command-line and exit launcher values.
  * @param config - ACP app settings.
  */
-export function apply(ctx: Context, config: z.infer<typeof Config> = { requireHardTokenEnvelope: false }): void {
+export function apply(ctx: Context, config: AcpAppConfig = { requireHardTokenEnvelope: false }): void {
   registerDefaultExpenditureGovernance(ctx, {
     ...(config.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: config.defaultHardTokenEnvelope }),
     requireHardTokenEnvelope: config.requireHardTokenEnvelope,

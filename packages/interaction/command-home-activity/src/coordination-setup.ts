@@ -12,6 +12,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { registerAgentScopedTool } from './agent-tool-visibility.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { prepareConfiguration } from './configuration-plan.ts'
@@ -28,7 +29,7 @@ const OUTPUT = {
  * @returns The tool-registration disposer.
  */
 export function registerActivityCoordinationSetupTool(ctx: Context): () => void {
-  return ctx.tools.register(defineTool({
+  return registerAgentScopedTool(ctx, defineTool({
     name: TOOL_NAME,
     description: 'Prepare, but never apply, one coordination configuration proposal for explicit project repositories: resolve or note each project Workspace, list the stored root Sessions in it, reuse or note one Activity by exact name, and name the calling Session as coordinator. It writes nothing and requests no approval. It returns the exact reviewed proposal and the single `/activity config apply` line the owner must run; only the owner can apply it, and apply revalidates every identity before writing. It never creates Sessions, never dispatches work, never reads Session content, and never grants resource access.',
     parameters: {
@@ -60,9 +61,7 @@ export function registerActivityCoordinationSetupTool(ctx: Context): () => void 
       })
       return Promise.resolve(prepared.text)
     },
-  }), {
-    when: ({ agent }) => isSetupCandidate(ctx, agent),
-  })
+  }), ({ agent }) => isSetupCandidate(ctx, agent))
 }
 
 /** Availability check: a live root Session that a registered Workspace accounts for. */

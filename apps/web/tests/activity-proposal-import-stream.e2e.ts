@@ -5,15 +5,27 @@ import { LlmAdapter, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SessionCreateValue, SessionPromptValue } from '@deepseek-ai/dsh-api-session-controller/types'
-import { readProposalImport } from '../../../packages/client/ui-activity-coordination/src/client/surface.ts'
 import { launchWebScaffold, readPersistedEvents, webSnapshotMode, type WebScaffold } from './scaffold.ts'
+// The parser lives in Client source, which the Host type program must not include; load it at run time.
+const surfaceModule: string = '../../../packages/client/ui-activity-coordination/src/client/surface.ts'
+/** The parsed import outcome the stream assertions read. */
+type ProposalImport = {
+  readonly status: 'none' | 'imported' | 'rejected'
+  readonly reason?: string
+  readonly draft?: Record<string, unknown>
+  readonly targetHint?: string
+}
+type ProposalSource = { id: string; eventSeq: number; text: string; truncated: boolean }
+const { readProposalImport } = await import(surfaceModule) as {
+  readonly readProposalImport: (source: ProposalSource | null) => ProposalImport
+}
 
 /** Emit one scripted assistant reply per model request through the real transport. */
 class StructuredAdapter extends LlmAdapter {
   readonly requests: GenerateOptions[] = []
   readonly steps: Array<(options: GenerateOptions) => readonly StreamChunk[]> = []
 
-  override retryPolicy(): ReturnType<typeof resolveRetryPolicy> {
+  override providerRetryPolicy(_provider: string): ReturnType<typeof resolveRetryPolicy> {
     return resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'structured proposal import candidate')
   }
 

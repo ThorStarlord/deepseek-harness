@@ -1,7 +1,7 @@
 /** Discoverable entry into the existing Activity coordination panel. */
 
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from './locales.ts'
 
 /** The same root-Session eligibility and action used by the /coordinate command. */

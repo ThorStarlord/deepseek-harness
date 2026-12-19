@@ -10,6 +10,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { registerAgentScopedTool } from './agent-tool-visibility.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -46,7 +47,7 @@ const OUTPUT = {
  * @returns The tool-registration disposer.
  */
 export function registerActivityCoordinationWorkspacesTool(ctx: Context): () => void {
-  return ctx.tools.register(defineTool({
+  return registerAgentScopedTool(ctx, defineTool({
     name: TOOL_NAME,
     description: 'List the project Workspaces this Harness has registered, with the exact absolute root to name and the eligible/loaded/archived root Session counts each holds. Call it before proposing an objective so the owner does not have to type repository paths, and instead of inspecting Harness storage. Read-only: it never starts, resumes, or messages a Session, and reads no Session content. The owner still chooses the coordination scope.',
     parameters: {},
@@ -97,9 +98,7 @@ export function registerActivityCoordinationWorkspacesTool(ctx: Context): () => 
       }
       return render(targets, unreadable, workspaces.length - Math.min(workspaces.length, MAX_WORKSPACES))
     },
-  }), {
-    when: ({ agent }) => isLiveRoot(ctx, agent),
-  })
+  }), ({ agent }) => isLiveRoot(ctx, agent))
 }
 
 /** Decide availability without reading Session content or failing step preparation. */

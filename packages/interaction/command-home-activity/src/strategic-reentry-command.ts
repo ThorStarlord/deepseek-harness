@@ -3,8 +3,9 @@
  */
 
 import { isQueuedStrategicMessage, isRecord, releaseSettledRequest, removeOrphanedInstructions, sweepExpiredRequests } from './strategic-lifecycle.ts'
+import { registerAgentScopedTool } from './agent-tool-visibility.ts'
 import { createHash, randomUUID } from 'node:crypto'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
@@ -110,15 +111,13 @@ export function createActivityStrategicDeliberationController(ctx: Context): Del
     isActive: sessionId => pending.has(sessionId) || preparing.has(sessionId),
     register() {
       const disposeGuard = ctx.tools.guard(guard)
-      const disposeTool = ctx.tools.register(tool, {
-        when: ({ agent }) => {
-          const request = pending.get(String(agent.session.id))
-          return request !== undefined && request.agentId === String(agent.id)
+      const disposeTool = registerAgentScopedTool(ctx, tool, ({ agent }) => {
+        const request = pending.get(String(agent.session.id))
+        return request !== undefined && request.agentId === String(agent.id)
             && request.claimedTurn !== undefined
             && request.expiresAt > Date.now() && !request.cancelled && !request.saved && !request.saveStarted
-        },
       })
-      const disposeEvents = ctx.root.on('session/event', (session, event) => {
+      const disposeEvents = ctx[Context.root].on('session/event', (session, event) => {
         if (event.type !== 'turn/end') return
         const request = pending.get(String(session.id))
         if (request === undefined || request.claimedTurn !== event.data.turn) return

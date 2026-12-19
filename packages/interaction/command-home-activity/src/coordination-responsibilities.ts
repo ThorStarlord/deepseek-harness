@@ -14,6 +14,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { registerAgentScopedTool } from './agent-tool-visibility.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Activity } from '@deepseek-ai/dsh-home-activity'
 import type { HomeActivityAssociations } from '@deepseek-ai/dsh-home-activity/associations'
@@ -49,7 +50,7 @@ type ResponsibilityState =
  * @returns The tool-registration disposer.
  */
 export function registerActivityCoordinationResponsibilitiesTool(ctx: Context): () => void {
-  return ctx.tools.register(defineTool({
+  return registerAgentScopedTool(ctx, defineTool({
     name: TOOL_NAME,
     description: 'List the durable responsibilities this coordinating Session itself recorded for a saved Activity, newest first, with the exact fact history state of each. Use it after an interrupted dispatch to tell an authorized-but-unsent prompt from an uncertain one before deciding anything, and instead of re-dispatching to find out. Read-only: it returns no Session content, no report body, and no other coordinator\'s responsibility, and it never dispatches, records, or changes a responsibility. Collect report text with collect_activity_objective_results.',
     parameters: {
@@ -69,9 +70,7 @@ export function registerActivityCoordinationResponsibilitiesTool(ctx: Context): 
       const own = recorded.filter(history => history.proposal.source.sessionId === agent.session.id)
       return Promise.resolve(render(activity, own, recorded.length - own.length, limit, ctx))
     },
-  }), {
-    when: ({ agent }) => coordinatesSavedActivity(ctx, agent),
-  })
+  }), ({ agent }) => coordinatesSavedActivity(ctx, agent))
 }
 
 /** Decide the tool's availability without reading Session logs or failing step preparation. */

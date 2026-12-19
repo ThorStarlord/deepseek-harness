@@ -12,9 +12,11 @@ import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
-import { LlmAdapter, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, ToolCallId, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { ActivityId } from '@deepseek-ai/dsh-home-activity'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { launchWebScaffold, type WebScaffold } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './support.ts'
 
@@ -23,7 +25,7 @@ import { connectFreshWorkspace, newEnglishPage, saveFailureShot } from './suppor
 class ScriptedAdapter extends LlmAdapter {
   readonly steps: Array<(options: GenerateOptions) => readonly StreamChunk[]> = []
 
-  override retryPolicy(): ReturnType<typeof resolveRetryPolicy> {
+  override providerRetryPolicy(_provider: string): ReturnType<typeof resolveRetryPolicy> {
     return resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'structured proposal browser candidate')
   }
 
@@ -56,7 +58,7 @@ function textChunks(text: string): readonly StreamChunk[] {
 }
 
 function toolChunks(name: string, args: object): readonly StreamChunk[] {
-  const id = 'call_' + randomUUID().replaceAll('-', '')
+  const id = ToolCallId('call_' + randomUUID().replaceAll('-', ''))
   const argumentsJson = JSON.stringify(args)
   return [
     { type: 'block-start', index: 0, blockType: 'tool-call' },
@@ -93,8 +95,8 @@ describe('web e2e: structured responsibility journey through the assembled produ
   let browser: Browser
   let page: Page
   let scratchRoot: string | undefined
-  let activityId: string
-  let coordinator: { workspaceId: string; sessionId: string }
+  let activityId: ActivityId
+  let coordinator: { workspaceId: WorkspaceId; sessionId: SessionId }
   let auteur: { workspaceId: string; id: SessionId; title: string }
   const coordinatorAdapter = new ScriptedAdapter()
   const targetAdapter = new ScriptedAdapter()
@@ -116,17 +118,17 @@ describe('web e2e: structured responsibility journey through the assembled produ
     const coordinatorWorkspace = await ctx.workspaceRegistry.create(scaffold.workspaceCwd, 'Coordinator')
     coordinator = {
       workspaceId: coordinatorWorkspace.id,
-      sessionId: (await invoke<{ sessionId: string }>('session', 'create', { workspaceId: coordinatorWorkspace.id })).sessionId,
+      sessionId: (await invoke<{ sessionId: SessionId }>('session', 'create', { workspaceId: coordinatorWorkspace.id })).sessionId,
     }
     await coordinatorWorkspace.attachSession(coordinator.sessionId as SessionId)
     ctx.llm.registerAdapter(['structured-target'], targetAdapter as never)
     const auteurWorkspace = await ctx.workspaceRegistry.create(auteurPath, 'Auteur')
-    const auteurId = (await invoke<{ sessionId: string }>('session', 'create', { workspaceId: auteurWorkspace.id })).sessionId
+    const auteurId = (await invoke<{ sessionId: SessionId }>('session', 'create', { workspaceId: auteurWorkspace.id })).sessionId
     await invoke('session', 'selectModel', { sessionId: auteurId, provider: 'structured-target', model: 'fixture' })
     await auteurWorkspace.attachSession(auteurId as SessionId)
     auteur = { workspaceId: auteurWorkspace.id, id: auteurId as SessionId, title: 'Auteur' }
     const otherWorkspace = await ctx.workspaceRegistry.create(otherPath, 'Sensemaking Skills')
-    const otherId = (await invoke<{ sessionId: string }>('session', 'create', { workspaceId: otherWorkspace.id })).sessionId
+    const otherId = (await invoke<{ sessionId: SessionId }>('session', 'create', { workspaceId: otherWorkspace.id })).sessionId
     await invoke('session', 'selectModel', { sessionId: otherId, provider: 'structured-target', model: 'fixture' })
     await otherWorkspace.attachSession(otherId as SessionId)
 

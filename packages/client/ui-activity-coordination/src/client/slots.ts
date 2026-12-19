@@ -1,8 +1,8 @@
 /** Injected values and callbacks for the Activity coordination overlay. */
 
-import type { InjectFace, PropsLocale, HostObservable, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsLocale, HostObservable, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type {
   ActivityResponsibilityId,
   ActivityResponsibilityStatusReportId,

@@ -684,7 +684,7 @@ describe('read-only multi-repository coordination', () => {
     for (const child of children) {
       expect(child.session.header.parentSession).toBe(f.parentId)
       expect(child.session.snapshotEvents()).toContainEqual(expect.objectContaining({
-        type: 'working-directory/change', data: { cwd: f.ctx.workingDirectory.get(child.session) },
+        type: 'workspace-root/change', data: { cwd: f.ctx.workingDirectory.get(child.session) },
       }))
       expect(child.session.snapshotEvents()).toContainEqual(expect.objectContaining({
         type: 'sandbox/mode', data: { mode: 'read-only', source: 'delegation' },
@@ -1190,7 +1190,7 @@ describe('read-only multi-repository coordination', () => {
       name: providerName,
       capabilities,
       inheritsParentContext,
-      prepareContinuable: async () => ({}),
+      continuable: true,
     })
     f.ctx.effect(() => unregisterProvider)
     await expect(f.ctx.subagents.startActivation({
@@ -1300,7 +1300,7 @@ function isMissing(error: unknown): boolean {
 function workspaceRecord(id: string, title: string, path: string): Workspace {
   return {
     id: WorkspaceId(id), path, title, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-    sessionIds: [], setTitle: async () => {}, attachSession: async () => {}, detachSession: async () => {},
+    sessionIds: [], getSessionHeaders: () => [], setTitle: async () => {}, attachSession: async () => {}, detachSession: async () => {},
     insertSessionBefore: async () => {},
     status: async (): Promise<'ok'> => 'ok',
   }

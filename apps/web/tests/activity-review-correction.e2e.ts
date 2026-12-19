@@ -14,9 +14,11 @@ import type { Browser, Page } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
-import { LlmAdapter, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, ToolCallId, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions, LlmModelInfo, LlmResolvedModelInfo, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { ActivityId } from '@deepseek-ai/dsh-home-activity'
+import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import { launchWebScaffold, readPersistedEvents, type WebScaffold } from './scaffold.ts'
 import { newEnglishPage, saveFailureShot } from './support.ts'
 
@@ -63,7 +65,7 @@ function verifierSource(): string {
 
 class ScriptedAdapter extends LlmAdapter {
   readonly steps: Array<(options: GenerateOptions) => readonly StreamChunk[]> = []
-  override retryPolicy(): ReturnType<typeof resolveRetryPolicy> {
+  override providerRetryPolicy(_provider: string): ReturnType<typeof resolveRetryPolicy> {
     return resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'evidence-driven supervision candidate')
   }
 
@@ -96,7 +98,7 @@ function textChunks(text: string): readonly StreamChunk[] {
 }
 
 function toolChunks(name: string, args: object): readonly StreamChunk[] {
-  const id = 'call_' + randomUUID().replaceAll('-', '')
+  const id = ToolCallId('call_' + randomUUID().replaceAll('-', ''))
   const argumentsJson = JSON.stringify(args)
   return [
     { type: 'block-start', index: 0, blockType: 'tool-call' },
@@ -124,10 +126,10 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
   let browser: Browser
   let page: Page
   let root: string | undefined
-  let activityId: string
-  let coordinator: { workspaceId: string; sessionId: string }
-  let consumer: { workspaceId: string; sessionId: SessionId }
-  let review: { workspaceId: string; sessionId: SessionId }
+  let activityId: ActivityId
+  let coordinator: { workspaceId: WorkspaceId; sessionId: SessionId }
+  let consumer: { workspaceId: WorkspaceId; sessionId: SessionId }
+  let review: { workspaceId: WorkspaceId; sessionId: SessionId }
   let finding = ''
   let reviewResponsibilityId = ''
   const coordinatorAdapter = new ScriptedAdapter()
@@ -162,7 +164,7 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
     const stage = async (path: string, title: string, provider: string, adapter: ScriptedAdapter) => {
       ctx.llm.registerAdapter([provider], adapter as never)
       const workspace = await ctx.workspaceRegistry.create(path, title)
-      const created = await invoke<{ sessionId: string }>('session', 'create', { workspaceId: workspace.id })
+      const created = await invoke<{ sessionId: SessionId }>('session', 'create', { workspaceId: workspace.id })
       await invoke('session', 'selectModel', { sessionId: created.sessionId, provider, model: 'fixture' })
       await workspace.attachSession(created.sessionId as SessionId)
       return { workspaceId: workspace.id, sessionId: created.sessionId as SessionId, path }
@@ -197,7 +199,7 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
       .findLast(event => event.type === 'assistant/message')?.seq
     if (recommendationSeq === undefined) throw new Error('The coordinator recorded no recommendation')
 
-    const propose = async (target: { workspaceId: string; sessionId: SessionId }, task: string, prerequisite?: string) =>
+    const propose = async (target: { workspaceId: WorkspaceId; sessionId: SessionId }, task: string, prerequisite?: string) =>
       await invoke<{ id: string; responsibilityId: string; proposal: object }>('homeActivityCoordination', 'propose', {
         activityId, requestId: randomUUID(),
         coordinatingSessionId: coordinator.sessionId, coordinatingWorkspaceId: coordinator.workspaceId,
@@ -344,7 +346,9 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
         coordinatorSessionId: coordinator.sessionId,
         activity: { id: activityId },
         responsibility: { id: reviewHistory.id },
-        statusReports: [{ id: returnedReport.id, targetSessionId: review.sessionId, sourceEventSeq: returnedReport.sourceEventSeq, summary: finding }],
+        statusReports: [{
+          id: returnedReport.id, targetSessionId: review.sessionId, sourceEventSeq: returnedReport.sourceEventSeq, summary: finding,
+        }],
       })
       const deliveredFinding = payload.statusReports[0]?.summary
       if (deliveredFinding === undefined) throw new Error('No delivered finding')
@@ -388,8 +392,13 @@ describe('web e2e: evidence-driven review-to-correction supervision', () => {
       recordType: 'user-selected-activity-responsibility-history',
       coordinatorSessionId: coordinator.sessionId,
       activity: { id: activityId },
-      responsibility: { id: reviewHistory.id, proposal: { proposal: { target: { workspaceId: review.workspaceId, sessionId: review.sessionId } } } },
-      statusReports: [{ id: returnedReport.id, targetSessionId: review.sessionId, sourceEventSeq: returnedReport.sourceEventSeq, summary: finding }],
+      responsibility: {
+        id: reviewHistory.id,
+        proposal: { proposal: { target: { workspaceId: review.workspaceId, sessionId: review.sessionId } } },
+      },
+      statusReports: [{
+        id: returnedReport.id, targetSessionId: review.sessionId, sourceEventSeq: returnedReport.sourceEventSeq, summary: finding,
+      }],
     })
 
     // Close the dialog so the coordinator's new recommendation is actionable in the timeline.

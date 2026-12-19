@@ -6,7 +6,7 @@ import { afterAll, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import type { ToolDefinition, ToolRegistrationOptions } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
@@ -57,7 +57,12 @@ async function fixture() {
   await ctx.plugin(HomeActivityResponsibilityService)
   const registered = new Map<string, ToolDefinition>()
   ctx.provide('tools', {
-    register(definition: ToolDefinition, _options?: ToolRegistrationOptions) {
+    include(registry: { getAll(): readonly ToolDefinition[] }) {
+      const definitions = registry.getAll()
+      for (const definition of definitions) registered.set(definition.name, definition)
+      return () => { for (const definition of definitions) registered.delete(definition.name) }
+    },
+    register(definition: ToolDefinition) {
       registered.set(definition.name, definition)
       return () => { registered.delete(definition.name) }
     },

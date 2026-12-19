@@ -1,6 +1,7 @@
 /** Activity selection, read-only Session preview, and explicit context sharing. */
 
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback } from 'react'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActivityCoordinationProps } from './slots.ts'
 import { ActivityResponsibilityDialog } from './ActivityResponsibilityDialog.tsx'
 import { ActivityResponsibilityHistory } from './ActivityResponsibilityHistory.tsx'
@@ -16,6 +17,8 @@ export function CoordinateDialog({
   addResponsibilityToConversation, addStatusReportToConversation, t,
 }: ActivityCoordinationProps) {
   const state = useCoordination(value => value)
+  const add = useCallback(() => { void addToConversation() }, [addToConversation])
+  const preview = useCallback(() => { void discover() }, [discover])
   if (state.mode === 'responsibility') {
     return (
       <ActivityResponsibilityDialog
@@ -79,11 +82,11 @@ export function CoordinateDialog({
         <div className={css.footer}>
           <Button variant="outline" disabled={busy} onClick={dismiss}>{t('cancel')}</Button>
           {canAdd ? (
-            <Button variant="primary" disabled={busy} onClick={() => { void addToConversation() }}>
+            <Button variant="primary" disabled={busy} onClick={add}>
               {t('add.button')}
             </Button>
           ) : (
-            <Button variant="primary" disabled={!canPreview || busy} onClick={() => { void discover() }}>
+            <Button variant="primary" disabled={!canPreview || busy} onClick={preview}>
               {state.phase === 'discovering' ? t('preview.loading') : t('preview.button')}
             </Button>
           )}

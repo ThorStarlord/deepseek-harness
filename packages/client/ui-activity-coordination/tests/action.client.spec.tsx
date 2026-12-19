@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ActivityCoordinationActionProps } from '../src/client/slots.ts'
 import { CoordinateResponsibilityAction } from '../src/client/CoordinateResponsibilityAction.tsx'
@@ -46,6 +46,11 @@ const standardProps = {
   useResource: unused,
   useContextMenu: unused,
   usePanelInfo: unused,
+  useDocumentPortal: unused,
+  useDocumentViewport: unused,
+  useTheme: unused,
+  useMediaQuery: () => false,
+  useMobile: () => false,
 } satisfies Omit<ActivityCoordinationActionProps, 'available' | 'messageId' | 'openProposal' | 'proposalStatus' | 't'>
 
 describe('CoordinateEntryAction', () => {

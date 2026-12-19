@@ -15,6 +15,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { registerAgentScopedTool } from './agent-tool-visibility.ts'
 import { lstatSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { captureDirtyPathSet, captureRepositoryEvidence, compareRepositoryEvidence, type RepositoryEvidence } from './repository-evidence.ts'
@@ -486,7 +487,7 @@ export function registerActivityObjectiveTools(
     supervisor.settle(String(session.id))
   })
 
-  const pursue = ctx.tools.register(defineTool({
+  const pursue = registerAgentScopedTool(ctx, defineTool({
     name: PURSUE,
     description: 'Fulfill one bounded owner objective across the coordinator\'s designated project Sessions. It resolves the exact configuration delta, reusing an Activity with the exact name or creating it, and reusing an idle root Session in each project Workspace or creating one when none exists; a target may explicitly request a fresh Session with a bounded knowledge handoff when retained context burden makes continuation uneconomic. It presents one exact responsibility per project as ONE approval request, and only if the owner allows it creates the missing Activity and root Sessions, links the missing Activity associations, records one durable responsibility per project, and delivers one task prompt per target. Use changeKind implementation only when the owner explicitly requests repository transformation; read-only and analysis responsibilities remain non-mutating. A read-only target is refused unless its effective Session sandbox mode is read-only (or a newly created target would use the deployment read-only default); the route never silently represents an unconfined target as enforced read-only. It never invents a target or grants authority beyond the reviewed responsibilities. The approval review may include each target Session\'s bounded title, active goal, last-activity time and running/blank/busy state from the Session list; it reads no message content. Use it instead of investigating several registered project Workspaces directly in this conversation.',
     parameters: {
@@ -980,9 +981,9 @@ export function registerActivityObjectiveTools(
         ]),
       ].join('\n')
     },
-  }), { when: ({ agent }) => isCandidate(ctx, agent) })
+  }), ({ agent }) => isCandidate(ctx, agent))
 
-  const collect = ctx.tools.register(defineTool({
+  const collect = registerAgentScopedTool(ctx, defineTool({
     name: COLLECT,
     description: 'Recover bounded assistant results attributable to a native objective dispatch receipt in this coordinating Session. Only Session ids named by such a receipt are allowed, and a repeated target resolves to its newest receipt. It records the observed target state and any attributed report as durable responsibility facts. By default it returns immediately with current status; use waitMs only for a bounded explicit wait. Settled targets wake the coordinator with a progress notice. Results are self-reports, not independent verification.',
     parameters: {
@@ -1141,9 +1142,9 @@ export function registerActivityObjectiveTools(
       }
       return `Progress: ${reportedCount} of ${located.length} targets have an attributable report at collection.\n\n${sections.join('\n\n')}`
     },
-  }), { when: ({ agent }) => isCandidate(ctx, agent) })
+  }), ({ agent }) => isCandidate(ctx, agent))
 
-  const interrupt = ctx.tools.register(defineTool({
+  const interrupt = registerAgentScopedTool(ctx, defineTool({
     name: INTERRUPT,
     description: 'Cancel the current turn of one running target named by a native objective receipt in this coordinating Session. Use it when a budget or stall notice shows that continuing is unlikely to produce useful progress. It records no completion or failure judgment; the turn ends aborted, and collection may report that aborted state without recording a completed responsibility report, so the coordinator must reconcile or replace it. It cannot cancel a Session no recent receipt names and cannot change the target\'s permissions.',
     parameters: {
@@ -1194,9 +1195,9 @@ export function registerActivityObjectiveTools(
       await releaseExpenditure(String(sessionId))
       return `Intervention requested for ${located.target.title} (${sessionId}) under ${activity.name}: ${reason}. Cancellation was admitted; the turn ends aborted. Collection may report the aborted state without recording a completed responsibility report, so reconcile or replace the responsibility. This is not a completion or failure judgment.`
     },
-  }), { when: ({ agent }) => isCandidate(ctx, agent) })
+  }), ({ agent }) => isCandidate(ctx, agent))
 
-  const verify = ctx.tools.register(defineTool({
+  const verify = registerAgentScopedTool(ctx, defineTool({
     name: RECORD_VERIFICATION,
     description: 'Record independent verification evidence for one target report already collected from a native objective receipt in this coordinating Session. Use it after inspecting the exact target working tree, diff, and checks; it records what was detected and whether the responsibility appears accomplished. The evidence is attributed to this coordinator Session and remains separate from the target self-report. It does not accept or decline the result on the owner\'s behalf and does not dispatch work.',
     parameters: {
@@ -1297,7 +1298,7 @@ export function registerActivityObjectiveTools(
       })
       return `Verification recorded for ${located.target.title} (${located.target.sessionId}), responsibility ${located.target.responsibilityId}: ${verification.evidence.result}. ${durableSummary} ${detectedPaths.length} path(s) differ from the dispatch baseline; ${outside.length} outside authorized paths; ${protectedChanges.length} protected; ${baselinePreExisting} path(s) were already dirty at dispatch; any content change to them is included in the detected paths above. The comparison covers visible, non-ignored worktree paths only: Git metadata (such as .git/config and hooks) and ignored files are not fingerprinted. This is coordinator-recorded evidence, separate from the target self-report; it does not record owner acceptance.`
     },
-  }), { when: ({ agent }) => isCandidate(ctx, agent) })
+  }), ({ agent }) => isCandidate(ctx, agent))
 
   return () => {
     supervisor.dispose()

@@ -1,6 +1,6 @@
 /** Explicit owner review of the native coordination preparation, without copy/paste. */
-import { useRef, useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback, useRef, useState } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActivityCoordinationProps } from './slots.ts'
 import type { ConfigurationApplyResult, ConfigurationReviewActions, PreparedConfigurationReview } from './configuration-review.ts'
 import { ScrollableEvidence } from './ScrollableEvidence.tsx'
@@ -47,11 +47,13 @@ export function ConfigurationReview({ actions, busy, t }: {
       setApplying(false)
     }
   }
+  const runInspect = useCallback(() => { void inspect() }, [inspect])
+  const runApply = useCallback(() => { void apply() }, [apply])
   return (
     <section className={css.objective} aria-label={t('configuration.heading')}>
       <h3>{t('configuration.heading')}</h3>
       <p>{t('configuration.description')}</p>
-      <Button variant="outline" disabled={busy || applying || inspecting} onClick={() => { void inspect() }}>
+      <Button variant="outline" disabled={busy || applying || inspecting} onClick={runInspect}>
         {inspecting ? t('configuration.reviewing') : t('configuration.review')}
       </Button>
       {searched && review === undefined && <p role="status">{t('configuration.unavailable')}</p>}
@@ -101,7 +103,7 @@ export function ConfigurationReview({ actions, busy, t }: {
             <ScrollableEvidence className={css.messageText}>{review.review}</ScrollableEvidence>
           </details>
           <div className={css.applyBar}>
-            <Button variant="primary" disabled={busy || applying || result !== undefined} onClick={() => { void apply() }}>
+            <Button variant="primary" disabled={busy || applying || result !== undefined} onClick={runApply}>
               {applying ? t('configuration.applying') : t('configuration.apply')}
             </Button>
             {result !== undefined && (

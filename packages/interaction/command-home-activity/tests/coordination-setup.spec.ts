@@ -53,6 +53,11 @@ function harness() {
   const agent = { id: callerSession, session: { id: callerSession, header: { origin: undefined } } }
   ctx.provide('agents', { get: (id: string) => (id === String(callerSession) ? agent : undefined) } as never)
   ctx.provide('tools', {
+    include(registry: { getAll(): readonly ToolDefinition[] }) {
+      const definitions = registry.getAll()
+      for (const definition of definitions) tools.set(definition.name, definition)
+      return () => { for (const definition of definitions) tools.delete(definition.name) }
+    },
     register: (definition: ToolDefinition) => {
       tools.set(definition.name, definition)
       return () => tools.delete(definition.name)

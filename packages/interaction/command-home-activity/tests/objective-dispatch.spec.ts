@@ -7,7 +7,10 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentStatus } from '@deepseek-ai/dsh-agent'
 import { createInboxStub, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createTestSession } from './fixtures/sessions.ts'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { ToolCallId, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolExecutionToken, ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -128,6 +131,7 @@ async function harness(options: {
   await ctx.plugin(StorageJson, { root: join(root, 'storage') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
 
   const workspaces = new Map<string, FakeWorkspace>()
   const workspace = (id: string, title: string, path: string): FakeWorkspace => {
@@ -179,7 +183,7 @@ async function harness(options: {
     async create(request: { workspaceId?: string }) {
       const workspace = request.workspaceId === undefined ? undefined : workspaces.get(request.workspaceId)
       if (workspace === undefined) throw new Error('The fake Session Controller needs one registered Workspace.')
-      const session = ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: workspace.path } })
+      const session = await createTestSession(ctx, SessionId(randomUUID()), { meta: { cwd: workspace.path } })
       workspace.sessionIds.push(session.id)
       creations.push(workspace.id)
       return { sessionId: session.id }
@@ -279,6 +283,11 @@ async function harness(options: {
   const registeredTools = new Map<string, ToolDefinition>()
   const guards: ((execution: { name: string; agent?: Agent }) => string | undefined)[] = []
   ctx.provide('tools', {
+    include(registry: { getAll(): readonly ToolDefinition[] }) {
+      const definitions = registry.getAll()
+      for (const definition of definitions) registeredTools.set(definition.name, definition)
+      return () => { for (const definition of definitions) registeredTools.delete(definition.name) }
+    },
     register(definition: ToolDefinition) {
       registeredTools.set(definition.name, definition)
       return () => { registeredTools.delete(definition.name) }
@@ -293,8 +302,8 @@ async function harness(options: {
   await ctx.plugin(HomeActivityAssociationService)
   await ctx.plugin(HomeActivityResponsibilityService)
 
-  const createAgent = (cwd: string): Agent => {
-    const session = ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd } })
+  const createAgent = async (cwd: string): Promise<Agent> => {
+    const session = await createTestSession(ctx, SessionId(randomUUID()), { meta: { cwd } })
     let status: AgentStatus = 'idle'
     const agent: Agent = {
       id: session.id,
@@ -316,12 +325,12 @@ async function harness(options: {
     return agent
   }
 
-  const coordinator = createAgent(coordinatorWorkspace.path)
+  const coordinator = await createAgent(coordinatorWorkspace.path)
   coordinatorWorkspace.sessionIds.push(coordinator.session.id)
-  const secondaryCoordinator = createAgent(join(root, 'secondary'))
-  const consumer = createAgent(consumerWorkspace.path)
+  const secondaryCoordinator = await createAgent(join(root, 'secondary'))
+  const consumer = await createAgent(consumerWorkspace.path)
   consumerWorkspace.sessionIds.push(consumer.session.id)
-  const api = createAgent(apiWorkspace.path)
+  const api = await createAgent(apiWorkspace.path)
   apiWorkspace.sessionIds.push(api.session.id)
 
   const standingMandates = new StandingMandateStore(ctx)
@@ -1019,7 +1028,7 @@ it('refuses duplicate paths and reuses the newest idle root Session when several
   expect(test.prompts).toEqual([])
   expect(test.ctx.homeActivities.list()).toHaveLength(1)
 
-  const extra = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.apiWorkspace.path } })
+  const extra = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.apiWorkspace.path } })
   test.apiWorkspace.sessionIds.push(extra.id)
 
   const result = await invoke(test, PURSUE, pursueArgs(test, 'Survey the API module', [
@@ -1258,7 +1267,7 @@ it('delivers an owner-reconciled continuation report at collection', async () =>
 
 it('uses an approved previously unlinked fallback when the selected Session becomes busy', async () => {
   const test = await harness({ approval: 'allowed-once' })
-  const alternative = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const alternative = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   test.consumerWorkspace.sessionIds.push(alternative.id)
   // The live primary is blank; this stored alternative is nonblank and ranked after it.
   test.storedEvents.set(alternative.id, [event('user/message', 0, { source: { kind: 'user' } })])
@@ -1577,7 +1586,7 @@ it('refuses to interrupt a running receipt target whose admitted prompt is absen
 
 it('never selects an archived root Session for a new objective', async () => {
   const test = await harness()
-  const archived = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const archived = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   test.consumerWorkspace.sessionIds.push(archived.id)
   test.archivedSessionIds.push(archived.id)
 
@@ -1591,7 +1600,7 @@ it('never selects an archived root Session for a new objective', async () => {
 
 it('targets an explicitly selected root Session instead of the automatic newest choice', async () => {
   const test = await harness({ approval: 'allowed-once' })
-  const chosen = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const chosen = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   test.consumerWorkspace.sessionIds.push(chosen.id)
 
   const result = await invoke(test, PURSUE, pursueArgs(test, 'Explicit target', [
@@ -1605,7 +1614,7 @@ it('targets an explicitly selected root Session instead of the automatic newest 
 
 it('refuses an explicitly selected archived root Session', async () => {
   const test = await harness()
-  const archived = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const archived = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   test.consumerWorkspace.sessionIds.push(archived.id)
   test.archivedSessionIds.push(archived.id)
 
@@ -1663,7 +1672,7 @@ it('refuses read-only dispatch when the target sandbox is not read-only', async 
 })
 it('refuses a cold target whose stored sandbox override is not read-only', async () => {
   const test = await harness()
-  const cold = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const cold = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   test.consumerWorkspace.sessionIds.push(cold.id)
   cold.append('sandbox/mode', { mode: 'workspace-write' })
   test.storedEvents.set(cold.id, [event('sandbox/mode', 0, { mode: 'workspace-write' })])
@@ -1677,7 +1686,7 @@ it('refuses a cold target whose stored sandbox override is not read-only', async
 
 it('finds a sandbox override beyond the first 10,000 stored events', async () => {
   const test = await harness()
-  const cold = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const cold = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   test.consumerWorkspace.sessionIds.push(cold.id)
   test.storedEvents.set(cold.id, Array.from({ length: 10_050 }, (_, seq) => seq === 10_049
     ? event('sandbox/mode', seq, { mode: 'workspace-write' })
@@ -1692,7 +1701,7 @@ it('finds a sandbox override beyond the first 10,000 stored events', async () =>
 
 it('refuses when stored Session state cannot establish the sandbox mode', async () => {
   const test = await harness()
-  const cold = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const cold = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   test.consumerWorkspace.sessionIds.push(cold.id)
   test.setPersistenceUnreadable(true)
   const refusal = await withTrustedAutonomy(() => invoke(test, PURSUE, pursueArgs(test, 'Unreadable authority', [
@@ -1705,7 +1714,7 @@ it('refuses when stored Session state cannot establish the sandbox mode', async 
 
 it('refuses an approved fallback whose effective sandbox is not read-only', async () => {
   const test = await harness({ approval: 'allowed-once' })
-  const alternative = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const alternative = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   test.consumerWorkspace.sessionIds.push(alternative.id)
   test.storedEvents.set(alternative.id, [
     event('sandbox/mode', 0, { mode: 'workspace-write' }),
@@ -2174,7 +2183,7 @@ it('authorizes and releases a child Session envelope through the expenditure ser
     release: (sessionId: string) => Promise<void>
   } | undefined
   if (service === undefined) throw new Error('Expected the Session expenditure service')
-  const child = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const child = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   await service.authorize({
     sessionId: String(child.id), limitTokens: 1, coordinatorId: String(test.coordinator.session.id), title: 'Child',
     activityName: 'Child activity', activityId: 'child-activity',
@@ -2191,7 +2200,7 @@ it('authorizes and releases a child Session envelope through the expenditure ser
   })()).rejects.toThrow(/cannot admit|reservation|envelope/)
   await service.release(String(child.id))
   await service.release(String(child.id))
-  const bareChild = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const bareChild = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   await service.authorize({ sessionId: String(bareChild.id), limitTokens: 1 })
   await service.release(String(bareChild.id))
   const optionsAfter = { ...options }
@@ -2207,7 +2216,7 @@ it('fails closed when a child envelope cannot be persisted', async () => {
     release: (sessionId: string) => Promise<void>
   } | undefined
   if (service === undefined) throw new Error('Expected the Session expenditure service')
-  const child = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const child = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   const open = vi.spyOn(test.ctx.storageDomain, 'open').mockRejectedValueOnce(new Error('storage failed'))
   await expect(service.authorize({
     sessionId: String(child.id), limitTokens: 1, coordinatorId: String(test.coordinator.session.id),
@@ -2224,7 +2233,7 @@ it('fails closed when a child envelope cannot be persisted', async () => {
 
 it('applies the configured composition default envelope to an unenveloped Session', async () => {
   const test = await harness({ defaultHardTokenEnvelope: 100 })
-  const child = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const child = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   const options = {
     sessionId: child.id, provider: 'test', model: 'test',
     messages: [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(2000) }] }],
@@ -2235,7 +2244,7 @@ it('applies the configured composition default envelope to an unenveloped Sessio
   const stored = await readFile(join(
     test.root, 'storage', 'command_home_activity_expenditure_v2', 'envelopes', `${child.id}.json`,
   ), 'utf8')
-  expect(stored).toContain('"limitTokens": 100')
+  expect(JSON.parse(stored)).toMatchObject({ record: { limitTokens: 100 } })
 })
 
 it('keeps an explicit envelope ahead of the composition default', async () => {
@@ -2244,7 +2253,7 @@ it('keeps an explicit envelope ahead of the composition default', async () => {
     authorize: (request: { sessionId: string; limitTokens: number }) => Promise<void>
   } | undefined
   if (service === undefined) throw new Error('Expected the Session expenditure service')
-  const child = test.ctx.sessions.create(SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
+  const child = await createTestSession(test.ctx, SessionId(randomUUID()), { meta: { cwd: test.consumerWorkspace.path } })
   await service.authorize({ sessionId: String(child.id), limitTokens: 10_000 })
   const options = {
     sessionId: child.id, provider: 'test', model: 'test',
@@ -2256,7 +2265,7 @@ it('keeps an explicit envelope ahead of the composition default', async () => {
   const stored = await readFile(join(
     test.root, 'storage', 'command_home_activity_expenditure_v2', 'envelopes', `${child.id}.json`,
   ), 'utf8')
-  expect(stored).toContain('"limitTokens": 10000')
+  expect(JSON.parse(stored)).toMatchObject({ record: { limitTokens: 10000 } })
 })
 
 it('stores an unsafe Session identity under a path-safe envelope key', async () => {
@@ -2270,7 +2279,7 @@ it('stores an unsafe Session identity under a path-safe envelope key', async () 
   const stored = await readFile(join(
     test.root, 'storage', 'command_home_activity_expenditure_v2', 'envelopes', `${key}.json`,
   ), 'utf8')
-  expect(stored).toContain('"sessionId": "unsafe.session"')
+  expect(JSON.parse(stored)).toMatchObject({ record: { sessionId: 'unsafe.session' } })
 })
 
 it('reads legacy unsafe and encoded-looking Session keys without collision', async () => {

@@ -24,7 +24,7 @@ import type {
   ActivityResponsibilityProposedFact,
   ActivityResponsibilityRequestId,
 } from '@deepseek-ai/dsh-home-activity/responsibility-types'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { randomUUID } from '@deepseek-ai/dsh-util-crypto'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'

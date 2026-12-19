@@ -1,6 +1,7 @@
 /** Activity responsibility proposal, exact confirmation, and dispatch view. */
 
-import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useCallback } from 'react'
+import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActivityCoordinationProps } from './slots.ts'
 import type { ActivityCoordinationState } from './surface.ts'
 import { scopeContradiction } from './surface.ts'
@@ -19,6 +20,7 @@ export function ActivityResponsibilityDialog({
 }: Pick<ActivityCoordinationProps,
   'dismiss' | 'selectActivity' | 'selectProposalTarget' | 'editProposalDraft' | 'proposeResponsibility' | 'confirmAndDispatch' | 'reconcileResponsibility' | 'reconcileAndAddCompletedReport' | 'refreshResponsibilities' | 'addResponsibilityToConversation' | 'addStatusReportToConversation' | 't'
 > & { readonly state: ActivityCoordinationState }) {
+  const propose = useCallback(() => { void proposeResponsibility() }, [proposeResponsibility])
   const activity = state.activities.find(item => item.activity.id === state.selectedActivityId)
   const selectedTarget = state.candidates.find(candidate => candidate.key === state.responsibilityDraft.targetKey)
   const proposal = state.proposalFact?.proposal
@@ -63,7 +65,7 @@ export function ActivityResponsibilityDialog({
         <div className={css.footer}>
           <Button variant="outline" disabled={busy} onClick={dismiss}>{t('cancel')}</Button>
           {state.responsibilityPhase === 'draft' && (
-            <Button variant="primary" disabled={!canSave || busy} onClick={() => { void proposeResponsibility() }}>
+            <Button variant="primary" disabled={!canSave || busy} onClick={propose}>
               {busy ? t('responsibility.proposal.saving') : t('responsibility.proposal.save')}
             </Button>
           )}
@@ -275,6 +277,7 @@ function ProposalConfirmation({
   readonly responsibilityId: NonNullable<ActivityCoordinationState['proposalFact']>['responsibilityId']
   readonly targetTitle: string | undefined
 }) {
+  const confirm = useCallback(() => { void confirmAndDispatch() }, [confirmAndDispatch])
   return (
     <section className={css.confirmation} aria-label={t('responsibility.confirm.heading')}>
       <h3>{t('responsibility.confirm.heading')}</h3>
@@ -295,7 +298,7 @@ function ProposalConfirmation({
         <dt>{t('responsibility.field.conflicts')}</dt><dd>{proposal.conflictingWork.length === 0 ? t('responsibility.none') : proposal.conflictingWork.join('\n')}</dd>
       </dl>
       <div className={css.confirmationActions}>
-        <Button variant="primary" onClick={() => { void confirmAndDispatch() }}>
+        <Button variant="primary" onClick={confirm}>
           {t('responsibility.confirm.button')}
         </Button>
       </div>

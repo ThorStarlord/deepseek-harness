@@ -4,6 +4,7 @@
  */
 
 import { isDeepStrictEqual } from 'node:util'
+import { registerAgentScopedTool } from './agent-tool-visibility.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -29,7 +30,7 @@ const OUTPUT = {
  * @returns The tool-registration disposer.
  */
 export function registerActivityResponsibilityStatusTool(ctx: Context): () => void {
-  return ctx.tools.register(defineTool({
+  return registerAgentScopedTool(ctx, defineTool({
     name: TOOL_NAME,
     description: 'Append one bounded progress, waiting, ready, blocked, or failed report for an assignment already delivered to this exact DSH Session. Reports are self-reported and never mark work verified, accepted, or complete.',
     parameters: {
@@ -75,11 +76,9 @@ export function registerActivityResponsibilityStatusTool(ctx: Context): () => vo
       })
       return `Saved target-reported ${report.status} for Activity responsibility ${report.responsibilityId}. This report is not independently verified, user-accepted, or a completion record.`
     },
-  }), {
-    when: ({ agent }) => ctx.agents.get(agent.id) === agent
+  }), ({ agent }) => ctx.agents.get(agent.id) === agent
       && agent.id === agent.session.id
-      && ctx.homeActivityResponsibilities.hasReportableTargetSession(agent.session.id),
-  })
+      && ctx.homeActivityResponsibilities.hasReportableTargetSession(agent.session.id))
 }
 
 async function findDispatchedPrompt(

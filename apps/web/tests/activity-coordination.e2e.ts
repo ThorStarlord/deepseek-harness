@@ -806,7 +806,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
       expect(deliveredInput(events, admitted.promptRequestId)).toHaveLength(1)
       expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user'))
         .toHaveLength(priorUserInputs + 1)
-      const calls = events.filter(event => event.type === 'tool/call' && event.seq > lastSeqBefore)
+      const calls = events.filter((event): event is Extract<SessionEvent, { type: 'tool/call' }> => event.type === 'tool/call' && event.seq > lastSeqBefore)
       expect(calls.map(call => call.data.name))
         .toEqual([...files.map(() => 'read'), 'report_activity_responsibility_status'])
       for (const call of calls) {
@@ -874,7 +874,7 @@ it('causally executes and recovers two dependent repository responsibilities thr
       expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(priorUserInputs + 1)
       const input = inputs[0]
       if (input === undefined) throw new Error('Missing correlated delivery input')
-      const calls = events.filter(event => event.type === 'tool/call' && event.seq > lastSeqBefore)
+      const calls = events.filter((event): event is Extract<SessionEvent, { type: 'tool/call' }> => event.type === 'tool/call' && event.seq > lastSeqBefore)
       expect(calls.map(call => call.data.name)).toEqual(['read', 'write', 'report_activity_responsibility_status'])
       for (const call of calls) {
         expect(call.seq).toBeGreaterThan(input.seq)

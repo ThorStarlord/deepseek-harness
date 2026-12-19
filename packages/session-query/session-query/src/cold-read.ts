@@ -1,7 +1,6 @@
 /** One-shot cold session read through the handle-based persistence seam. */
 
-import { interruptedTurnClosers } from '@deepseek-ai/dsh-session'
-import { SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { interruptedTurnClosers, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionHeader, SessionId, SessionSeedEventState } from '@deepseek-ai/dsh-session'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
 import type { SessionHandleReadResult } from '@deepseek-ai/dsh-session-persistence'
@@ -14,16 +13,17 @@ export interface ColdSessionLog {
   readonly header: SessionHeader
   /** Exact fork-inherited event count paired with {@link header}. */
   readonly inheritedEventCount: SessionLogOffset
-  /** Number of events returned by persistence, before read-only closers are appended. */
+  /** How many of {@link events} are stored; the rest are the synthetic interrupted-turn closers appended in memory. */
   readonly persistedEventCount: SessionLogOffset
   /** Stored events plus deterministic in-memory closers for an interrupted final turn; nothing is written back. */
   readonly events: SessionEvent[]
 }
 
 /**
- * Read one complete stored session log without taking ownership or mutating
- * storage: open a read handle, read the validated contiguous log, close the
- * handle, and append `interruptedTurnClosers` so a log whose writer crashed
+ * Read one complete stored session log without retaining write ownership.
+ * The backend may import legacy history before returning the read handle.
+ * Read the validated contiguous log, close the handle, and append
+ * `interruptedTurnClosers` so a log whose writer crashed
  * mid-turn folds as a balanced transcript. Backend failures propagate
  * unmapped — each caller owns its error taxonomy.
  * @param persistence - the mounted persistence service.
@@ -44,19 +44,18 @@ export async function readColdSessionLog(
   } catch (error: unknown) {
     try {
       await handle.close()
-    } catch {
+    } catch (_closeAfterReadFailed) {
       // The read failure is the actionable cause; a close failure on the same broken handle adds nothing.
     }
     throw error
   }
   await handle.close()
   const { events } = read
-  const persistedEventCount = SessionLogOffset(events.length)
   return {
     eventState: read.eventState,
     header: handle.header,
     inheritedEventCount: handle.inheritedEventCount,
-    persistedEventCount,
+    persistedEventCount: SessionLogOffset(events.length),
     events: [...events, ...interruptedTurnClosers(events)],
   }
 }

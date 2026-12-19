@@ -2,11 +2,11 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { ActivityResponsibilityStatusReportAvailable } from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { CommandUiContract } from '@deepseek-ai/dsh-client-ui-commands/client'
-import { IconDataOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconDataOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 // Type-only imports assemble the Client Context and Conversation slot faces.
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'

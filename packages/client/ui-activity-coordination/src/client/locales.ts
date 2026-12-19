@@ -219,7 +219,7 @@ export const zh = {
 /** Translation key union owned by this package. */
 export type ActivityCoordinationKey = keyof typeof zh
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap {
     /** Activity-level cross-Session context selection and preview. */
     activityCoordination: ActivityCoordinationKey

@@ -4,9 +4,10 @@
  */
 
 import { isQueuedStrategicMessage, isRecord, releaseSettledRequest, removeOrphanedInstructions, sweepExpiredRequests } from './strategic-lifecycle.ts'
+import { registerAgentScopedTool } from './agent-tool-visibility.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { UserMessage } from '@deepseek-ai/dsh-llm'
@@ -91,10 +92,9 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
   const preparing = getPreparingAssessments(ctx)
   const tool = createRecordTool(ctx, pending, () => { disposeDrainedRegistration() })
   const disposeGuard = ctx.tools.guard(activityStrategicToolGuard(ctx, pending, () => { disposeDrainedRegistration() }))
-  const disposeTool = ctx.tools.register(tool, {
-    when: ({ agent }) => {
-      const request = pending.get(String(agent.session.id))
-      return request !== undefined
+  const disposeTool = registerAgentScopedTool(ctx, tool, ({ agent }) => {
+    const request = pending.get(String(agent.session.id))
+    return request !== undefined
         && request.agentId === String(agent.id)
         && request.claimedTurn !== undefined
         && request.expiresAt > Date.now()
@@ -102,9 +102,8 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
         && !request.saved
         && !request.cancelled
         && request.coordinatorReports.length > 0
-    },
   })
-  const disposeSessionEvents = ctx.root.on('session/event', (session, event) => {
+  const disposeSessionEvents = ctx[Context.root].on('session/event', (session, event) => {
     const sessionId = String(session.id)
     captureCoordinatorEvent(pending, sessionId, event)
     const request = pending.get(sessionId)

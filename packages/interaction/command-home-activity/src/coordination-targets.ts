@@ -12,6 +12,7 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { registerAgentScopedTool } from './agent-tool-visibility.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Activity } from '@deepseek-ai/dsh-home-activity'
 import type { HomeActivityAssociations } from '@deepseek-ai/dsh-home-activity/associations'
@@ -52,7 +53,7 @@ interface CoordinatedActivity {
  * @returns The tool-registration disposer.
  */
 export function registerActivityCoordinationTargetsTool(ctx: Context): () => void {
-  return ctx.tools.register(defineTool({
+  return registerAgentScopedTool(ctx, defineTool({
     name: TOOL_NAME,
     description: 'List the saved Activities this Session coordinates and the existing independent root Sessions linked to each Activity through one of its Workspaces. Call it before preparing a responsibility for an existing Session, and instead of spawning a child agent when the human names an existing Session. Read-only: it never starts, resumes, or messages a Session, names each target by Workspace title instead of identities, and reads no Session content.',
     parameters: {},
@@ -69,9 +70,7 @@ export function registerActivityCoordinationTargetsTool(ctx: Context): () => voi
       }
       return Promise.resolve(renderActivityTargets(coordinated))
     },
-  }), {
-    when: ({ agent }) => coordinatesSavedActivity(ctx, agent),
-  })
+  }), ({ agent }) => coordinatesSavedActivity(ctx, agent))
 }
 
 /** Decide the tool's availability without reading Session logs or failing step preparation. */

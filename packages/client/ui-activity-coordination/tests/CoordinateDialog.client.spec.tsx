@@ -15,7 +15,7 @@ import type {
   ActivityResponsibilityRequestId,
 } from '@deepseek-ai/dsh-home-activity/responsibility-types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import type { ActivityId } from '@deepseek-ai/dsh-home-activity/activity-types'
 import { CoordinateDialog } from '../src/client/CoordinateDialog.tsx'
 import type { ActivityCoordinationProps } from '../src/client/slots.ts'

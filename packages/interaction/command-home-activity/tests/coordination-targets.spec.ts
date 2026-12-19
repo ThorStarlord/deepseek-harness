@@ -7,7 +7,10 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentStatus } from '@deepseek-ai/dsh-agent'
 import { createInboxStub, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createTestSession } from './fixtures/sessions.ts'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import HomeActivityService from '@deepseek-ai/dsh-home-activity'
 import HomeActivityAssociationService from '@deepseek-ai/dsh-home-activity/associations'
@@ -15,9 +18,12 @@ import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import * as StorageJson from '@deepseek-ai/dsh-storage-json'
-import type { ToolDefinition, ToolExecutionToken, ToolRegistrationOptions } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import * as commandHomeActivity from '../src/index.ts'
+import { agentToolVisibility } from '../src/agent-tool-visibility.ts'
+/** The visibility a test reads for a tool, as the removed `when` option exposed it. */
+type ToolRegistrationOptions = { readonly when?: ((input: { readonly agent: Agent }) => boolean) | undefined }
 
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu
 
@@ -46,6 +52,7 @@ async function harness() {
   await ctx.plugin(StorageJson, { root: join(root, 'storage') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(HomeActivityService)
@@ -63,6 +70,13 @@ async function harness() {
   } as never)
   const registeredTools = new Map<string, { definition: ToolDefinition; options: ToolRegistrationOptions }>()
   ctx.provide('tools', {
+    include(registry: { getAll(): readonly ToolDefinition[] }) {
+      const definitions = registry.getAll()
+      for (const definition of definitions) {
+        registeredTools.set(definition.name, { definition, options: { when: agentToolVisibility(definition) } })
+      }
+      return () => { for (const definition of definitions) registeredTools.delete(definition.name) }
+    },
     register(definition: ToolDefinition, options: ToolRegistrationOptions = {}) {
       registeredTools.set(definition.name, { definition, options })
       return () => { registeredTools.delete(definition.name) }
@@ -88,13 +102,13 @@ async function harness() {
   ctx.provide('homeActivityResponsibilities', {} as never)
   await ctx.plugin(HomeActivityAssociationService)
 
-  const caller = createAgent(ctx, SessionId(`caller-${randomUUID()}`))
+  const caller = await createAgent(ctx, SessionId(`caller-${randomUUID()}`))
   const fiber = await ctx.plugin(commandHomeActivity)
   return { ctx, caller, registeredTools, workspaces, fiber }
 }
 
-function createAgent(ctx: Context, id: SessionId, origin?: 'subagent'): Agent {
-  const session = ctx.sessions.create(id, origin === undefined ? undefined : { meta: { origin } })
+async function createAgent(ctx: Context, id: SessionId, origin?: 'subagent'): Promise<Agent> {
+  const session = await createTestSession(ctx, id, origin === undefined ? undefined : { meta: { origin } })
   const inbox = createInboxStub()
   let status: AgentStatus = 'idle'
   const agent: Agent = {
@@ -171,7 +185,7 @@ it('registers the tool only for a live root Session that coordinates a saved Act
   await test.ctx.homeActivityAssociations.linkWorkspace(activity.id, WorkspaceId(callerWorkspace.id))
   expect(await when(test, test.caller)).toBe(true)
 
-  const subagent = createAgent(test.ctx, SessionId(`subagent-${randomUUID()}`), 'subagent')
+  const subagent = await createAgent(test.ctx, SessionId(`subagent-${randomUUID()}`), 'subagent')
   await test.ctx.homeActivityAssociations.linkSession(activity.id, subagent.session.id)
   expect(await when(test, subagent)).toBe(false)
   expect(await when(test, { ...test.caller })).toBe(false)
@@ -197,10 +211,10 @@ it('lists linked root Session targets by Workspace title and path without exposi
   const idleId = SessionId('00000000-0000-4000-8000-000000000072')
   const subagentId = SessionId('00000000-0000-4000-8000-000000000073')
   const unaccountedId = SessionId('00000000-0000-4000-8000-000000000074')
-  createAgent(test.ctx, loadedId)
-  createAgent(test.ctx, subagentId, 'subagent')
-  test.ctx.sessions.create(idleId)
-  test.ctx.sessions.create(unaccountedId)
+  await createAgent(test.ctx, loadedId)
+  await createAgent(test.ctx, subagentId, 'subagent')
+  await createTestSession(test.ctx, idleId)
+  await createTestSession(test.ctx, unaccountedId)
 
   const activity = await test.ctx.homeActivities.create({
     name: 'Release readiness',
@@ -292,8 +306,8 @@ it('prints a path only for a shared title and bounds every listed field', async 
   const twinA = workspace('00000000-0000-4000-8000-000000000031', 'Twin', [twinASession])
   const twinB = workspace('00000000-0000-4000-8000-000000000032', 'Twin', [twinBSession])
   for (const entry of [callerWorkspace, twinA, twinB]) test.workspaces.set(entry.id, entry)
-  test.ctx.sessions.create(twinASession)
-  test.ctx.sessions.create(twinBSession)
+  await createTestSession(test.ctx, twinASession)
+  await createTestSession(test.ctx, twinBSession)
 
   const activity = await test.ctx.homeActivities.create({
     name: 'Bounded intent',
@@ -328,7 +342,7 @@ it('refuses to list targets outside a live coordinating root Session', async () 
   if (registered?.definition.execute === undefined) throw new Error('list_activity_targets was not registered')
   await expect(registered.definition.execute({}, {} as never))
     .rejects.toThrow('live coordinating root DSH Agent')
-  const subagent = createAgent(test.ctx, SessionId(`subagent-${randomUUID()}`), 'subagent')
+  const subagent = await createAgent(test.ctx, SessionId(`subagent-${randomUUID()}`), 'subagent')
   await expect(run(test, subagent)).rejects.toThrow('live coordinating root DSH Agent')
   await expect(run(test)).rejects.toThrow('coordinates no saved Activity')
 })

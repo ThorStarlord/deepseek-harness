@@ -149,6 +149,7 @@ async function harness(targets: readonly TargetFixture[]) {
     updatedAt: '2026-11-24T00:00:00.000Z',
     sessionIds: [target.sessionId],
     setTitle: async () => {},
+    getSessionHeaders: () => [],
     attachSession: async () => {},
     insertSessionBefore: async () => {},
     detachSession: async () => {},
@@ -209,6 +210,8 @@ function makeObservation(target: TargetFixture): SessionObservation {
       ...(target.origin === undefined ? {} : { origin: target.origin }),
     },
     inheritedEventCount: SessionLogOffset(0),
+    // Coordination reads only header, events and cursor; any read of cold data fails loudly.
+    data: new Proxy({}, { get: () => { throw new Error('observation data is not part of this fixture') } }) as SessionObservation['data'],
     events: [],
     cursor: SessionSeq(target.cursor),
     retain: () => makeObservation(target),

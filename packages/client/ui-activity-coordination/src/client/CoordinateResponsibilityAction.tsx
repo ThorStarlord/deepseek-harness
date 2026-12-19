@@ -1,6 +1,6 @@
 /** Open a bounded responsibility proposal from one durable assistant message. */
 
-import { IconPlusOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconPlusOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { ActivityCoordinationActionProps } from './slots.ts'
 import css from './CoordinateResponsibilityAction.module.css'
 

@@ -19,7 +19,7 @@ import type { ActivityCoordinationDispatchResult, ActivityCoordinationReconcileR
 import type { ActivityId } from '@deepseek-ai/dsh-home-activity/activity-types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/types'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import type { MessageId } from '@deepseek-ai/dsh-llm/types'
 import { ActivityResponsibilityHistory } from '../src/client/ActivityResponsibilityHistory.tsx'
 import { ActivityResponsibilityDialog } from '../src/client/ActivityResponsibilityDialog.tsx'
 import { en } from '../src/client/locales.ts'

@@ -960,6 +960,7 @@ async function harness(sessionFixtures: readonly SessionFixture[]): Promise<Harn
       updatedAt: '2026-11-24T00:00:00.000Z',
       sessionIds,
       setTitle: async () => {},
+      getSessionHeaders: () => [],
       attachSession: async () => {},
       insertSessionBefore: async () => {},
       detachSession: async () => {},
@@ -1030,6 +1031,8 @@ function makeObservation(fixture: SessionFixture): SessionObservation {
       ...(fixture.origin === undefined ? {} : { origin: fixture.origin }),
     },
     inheritedEventCount: SessionLogOffset(0),
+    // Coordination reads only header, events and cursor; any read of cold data fails loudly.
+    data: new Proxy({}, { get: () => { throw new Error('observation data is not part of this fixture') } }) as SessionObservation['data'],
     events: fixture.events,
     cursor: SessionSeq(fixture.cursor),
     retain: () => makeObservation(fixture),

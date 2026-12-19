@@ -1,11 +1,13 @@
 import { mountWorkingDirectoryFixture } from './working-directory-fixture.ts'
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore from '@deepseek-ai/dsh-session'
-import type { SessionEvent, TurnEndReason } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId, type SessionEvent, type TurnEndReason } from '@deepseek-ai/dsh-session'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SubagentRuntime from '../src/index.ts'
 import { SUBAGENT_DESCRIPTOR_VERSION } from '../src/descriptor.ts'
+import { createLiveSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { subagentIdentityProjectionDefinition, subagentTimingProjectionDefinition, type TimingState } from '../src/projection.ts'
 
 function event(
@@ -68,15 +70,16 @@ describe('subagent timing projection', () => {
     await mountWorkingDirectoryFixture(ctx)
     const pending = ctx.plugin(SubagentRuntime)
     expect(ctx.get('subagents')).toBeUndefined()
+    await ctx.plugin(PersistedSessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     const serviceFiber = await pending
 
-    const before = ctx.sessionProjections.snapshot(ctx.sessions.create()).values
+    const before = ctx.sessionProjections.getProjections(await createLiveSession(ctx, { id: SessionId('subagent-timing-before-unload') })).values
     expect(before.subagentTiming).toEqual({ settledMs: 0 })
     // The identity unit registers alongside timing; an empty log serves its
     // serializable null sentinel.
     expect(before.subagent).toBeNull()
-    const session = ctx.sessions.create()
+    const session = await createLiveSession(ctx, { id: SessionId('subagent-timing-outcomes') })
     session.append('turn/start', { turn: 1 })
     session.append('subagent/descriptor', {
       version: SUBAGENT_DESCRIPTOR_VERSION, mode: 'continuable', provider: 'spawn', label: 'worker',
@@ -93,7 +96,7 @@ describe('subagent timing projection', () => {
     expect(ctx.sessionProjections.snapshot(session).values.subagentTiming)
       .toMatchObject({ lastTurnOutcome: 'cancelled' })
     await serviceFiber.dispose()
-    const after = ctx.sessionProjections.snapshot(ctx.sessions.create()).values
+    const after = ctx.sessionProjections.getProjections(await createLiveSession(ctx, { id: SessionId('subagent-timing-after-unload') })).values
     expect(after.subagentTiming).toBeUndefined()
     expect(after.subagent).toBeUndefined()
   })
@@ -108,7 +111,7 @@ describe('subagent timing projection', () => {
       event('turn/end', 5, 4_100),
       event('turn/start', 6, 10_000),
       event('turn/end', 7, 12_000),
-    ])).toEqual({ settledMs: 5_100, lastTurnOutcome: 'completed', lastTurnCompleted: true })
+    ])).toEqual({ settledMs: 5_100, lastTurnOutcome: 'completed', lastTurnCompleted: true, lastTurnEndedAt: 12_000 })
   })
 
   it('preserves the completion-only projection field for older consumers', () => {
@@ -129,21 +132,25 @@ describe('subagent timing projection', () => {
     ])).toEqual({ settledMs: 0, active: { since: 2_000, through: 2_500 } })
   })
 
-  it('publishes the latest closed turn outcome and clears it when another turn opens', () => {
-    expect(fold([
+  it('publishes the latest closed turn outcome and end time and clears them when another turn opens', () => {
+    const closed = fold([
       event('turn/start', 0, 100),
       event('subagent/descriptor', 1, 110),
       event('turn/end', 2, 200),
       event('turn/start', 3, 300),
       event('turn/end', 4, 400, { kind: 'interrupted' }),
-    ])).toEqual({ settledMs: 200, lastTurnOutcome: 'interrupted', lastTurnCompleted: false })
+    ])
+    expect(closed).toEqual({ settledMs: 200, lastTurnOutcome: 'interrupted', lastTurnCompleted: false, lastTurnEndedAt: 400 })
+    expect(subagentTimingProjectionDefinition.wire.viewSchema.parse(closed)).toEqual(closed)
 
-    expect(fold([
+    const reopened = fold([
       event('turn/start', 0, 100),
       event('subagent/descriptor', 1, 110),
       event('turn/end', 2, 200),
       event('turn/start', 3, 300),
-    ])).toEqual({ settledMs: 100, active: { since: 300, through: 300 } })
+    ])
+    expect(reopened).toEqual({ settledMs: 100, active: { since: 300, through: 300 } })
+    expect(subagentTimingProjectionDefinition.wire.viewSchema.parse(reopened)).toEqual(reopened)
   })
 
   it.each([
@@ -183,5 +190,30 @@ describe('subagent timing projection', () => {
       event('turn/end', 1, 200),
       event('subagent/descriptor', 2, 300),
     ])).toEqual({ settledMs: 0 })
+  })
+
+  it('accepts pre-existing v3 checkpoints without lastTurnEndedAt and matches full replay across subsequent turns', () => {
+    const v3Closed = subagentTimingProjectionDefinition.stateSchema.parse({
+      descriptorSeen: true,
+      settledMs: 4_000,
+      lastTurnCompleted: true,
+    })
+    expect(subagentTimingProjectionDefinition.wire.view(v3Closed)).toEqual({
+      settledMs: 4_000,
+      lastTurnCompleted: true,
+    })
+
+    const suffix = [
+      event('turn/start', 3, 10_000),
+      event('turn/end', 4, 12_500),
+    ]
+    let fromCheckpoint: TimingState = v3Closed
+    for (const item of suffix) fromCheckpoint = subagentTimingProjectionDefinition.apply(fromCheckpoint, item)
+    expect(subagentTimingProjectionDefinition.wire.view(fromCheckpoint)).toEqual(fold([
+      event('turn/start', 0, 1_000),
+      event('subagent/descriptor', 1, 1_100),
+      event('turn/end', 2, 5_000),
+      ...suffix,
+    ]))
   })
 })

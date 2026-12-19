@@ -9,7 +9,10 @@ import AgentRegistry from '@deepseek-ai/dsh-agent'
 import type { Agent, AgentStatus } from '@deepseek-ai/dsh-agent'
 import { createInboxStub, unsupportedModel } from '@deepseek-ai/dsh-agent-loop-testkit'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
-import SessionStore, { SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import { SessionId, SESSION_FORMAT_VERSION } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { createTestSession } from './fixtures/sessions.ts'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { SessionPersistenceRevision } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionPersistenceSnapshot } from '@deepseek-ai/dsh-session-persistence'
 import { createToolResultMessage, createUserMessage, ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm'
@@ -22,7 +25,7 @@ import { isJsonValue } from '@deepseek-ai/dsh-util-values'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { Agent as DshAgent } from '@deepseek-ai/dsh-agent'
-import type { ToolDefinition, ToolGuard, ToolRegistrationOptions, ToolRunContext, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import type { ToolDefinition, ToolGuard, ToolRunContext, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import Storage, { StorageError } from '@deepseek-ai/dsh-storage'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
@@ -60,6 +63,9 @@ import {
   renderActivityStrategicEpisodes,
 } from '../src/strategic-command.ts'
 import type { ActivityStrategicEpisode } from '@deepseek-ai/dsh-home-activity/strategic-episodes'
+import { agentToolVisibility } from '../src/agent-tool-visibility.ts'
+/** The visibility a test reads for a tool, as the removed `when` option exposed it. */
+type ToolRegistrationOptions = { readonly when?: ((input: { readonly agent: Agent }) => boolean) | undefined }
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -101,6 +107,7 @@ async function harness(options: { skillsAvailable?: boolean } = {}) {
   await ctx.plugin(StorageJson, { root: join(root, 'storage') })
   await ctx.plugin(StorageDomain, { backend: 'json' })
   await ctx.plugin(SessionStore)
+  await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(FixtureWorkingDirectory)
@@ -181,6 +188,13 @@ async function harness(options: { skillsAvailable?: boolean } = {}) {
   }
   let coordinatorAvailable = true
   ctx.provide('tools', {
+    include(registry: { getAll(): readonly ToolDefinition[] }) {
+      const definitions = registry.getAll()
+      for (const definition of definitions) {
+        registeredTools.set(definition.name, { definition, options: { when: agentToolVisibility(definition) } })
+      }
+      return () => { for (const definition of definitions) registeredTools.delete(definition.name) }
+    },
     register(definition: ToolDefinition, options: ToolRegistrationOptions = {}) {
       registeredTools.set(definition.name, { definition, options })
       return () => { registeredTools.delete(definition.name) }
@@ -200,8 +214,8 @@ async function harness(options: { skillsAvailable?: boolean } = {}) {
   await ctx.plugin(HomeActivityHandoffService)
   await ctx.plugin(HomeActivityReviewService)
   await ctx.plugin(HomeActivityAnnotationService)
-  const primary = createAgent(ctx, SessionId(`home-activity-${randomUUID()}`))
-  const secondary = createAgent(ctx, SessionId(`home-activity-coordinator-${randomUUID()}`))
+  const primary = await createAgent(ctx, SessionId(`home-activity-${randomUUID()}`))
+  const secondary = await createAgent(ctx, SessionId(`home-activity-coordinator-${randomUUID()}`))
   const commandFiber = await ctx.plugin(commandHomeActivity)
   for (const session of [primary.session, secondary.session]) persistedSessions.set(session.id, snapshot(session.id))
   return {
@@ -228,8 +242,8 @@ async function harness(options: { skillsAvailable?: boolean } = {}) {
   }
 }
 
-function createAgent(ctx: Context, id: ReturnType<typeof SessionId>, cwd?: string) {
-  const session = ctx.sessions.create(id, cwd === undefined ? undefined : { meta: { cwd } })
+async function createAgent(ctx: Context, id: ReturnType<typeof SessionId>, cwd?: string) {
+  const session = await createTestSession(ctx, id, cwd === undefined ? undefined : { meta: { cwd } })
   const inbox = createInboxStub()
   const steeredMessages: import('@deepseek-ai/dsh-session').UserMessage[] = []
   const agentContext = new Context()
@@ -388,7 +402,7 @@ function guardDenial(
   } as never
   for (const guard of test.toolGuards) {
     const denial = guard(execution)
-    if (denial !== undefined) return denial
+    if (denial !== undefined) return typeof denial === 'string' ? denial : denial.reason
   }
   return undefined
 }
@@ -597,7 +611,7 @@ it('exposes status reporting only to the dispatched live target and binds it to 
   expect(sourceEventSeq).toBe(callEvent.seq)
   await expect(registered!.definition.execute(args, withoutSourceEventSeq))
     .rejects.toThrow('directly logged call')
-  await expect(registered!.definition.execute(args, { ...execution, parent: Symbol('nested') as ToolExecutionToken }))
+  await expect(registered!.definition.execute(args, { ...execution, parent: { token: Symbol('nested') as ToolExecutionToken, host: undefined } }))
     .rejects.toThrow('directly logged call')
   const { agent, ...withoutAgent } = execution
   expect(agent).toBe(test.agent)
@@ -1251,7 +1265,7 @@ it('rejects the thirty-third concurrently pending reconsideration', async () => 
   const source = await saveSourceBrief(test, activity.id)
   const agents = [test.agent]
   for (let index = 0; index < 32; index++) {
-    const session = test.ctx.sessions.create(SessionId(`pending-${randomUUID()}`), { meta: { cwd: process.cwd() } })
+    const session = await createTestSession(test.ctx, SessionId(`pending-${randomUUID()}`), { meta: { cwd: process.cwd() } })
     const agent = { ...test.agent, id: session.id, session }
     test.ctx.agents.enter(agent)
     agents.push(agent)
@@ -2576,11 +2590,11 @@ it('rejects the thirty-third concurrently pending assessment', async () => {
   const line = ` assess ${activity.id} ${selectedIds[0]} ${selectedIds[1]}`
   const agents: Agent[] = []
   for (let index = 0; index < 32; index += 1) {
-    const created = createAgent(test.ctx, SessionId(`assessment-cap-${String(index)}-${randomUUID()}`))
+    const created = await createAgent(test.ctx, SessionId(`assessment-cap-${String(index)}-${randomUUID()}`))
     agents.push(created.agent)
     expect(await run(test, line, created.agent)).toMatchObject({ kind: 'success' })
   }
-  const extra = createAgent(test.ctx, SessionId(`assessment-cap-extra-${randomUUID()}`))
+  const extra = await createAgent(test.ctx, SessionId(`assessment-cap-extra-${randomUUID()}`))
   expect((await run(test, line, extra.agent)).text).toContain('Too many Activity Strategic Brief requests')
 })
 
@@ -3020,7 +3034,7 @@ it('treats coordinator roots case-sensitively outside win32', async () => {
 
 it('passes the Session working directory to Skill loading', async () => {
   const test = await harness()
-  const created = createAgent(test.ctx, SessionId(`cwd-assessment-${randomUUID()}`), 'C:\\session-cwd')
+  const created = await createAgent(test.ctx, SessionId(`cwd-assessment-${randomUUID()}`), 'C:\\session-cwd')
   const getSkill = vi.spyOn(test.skills, 'get')
   const activity = await test.ctx.homeActivities.create({
     name: 'Session cwd', objective: 'Load Skills relative to the Session working directory.',

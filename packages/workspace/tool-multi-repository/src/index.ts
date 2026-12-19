@@ -15,6 +15,8 @@ import {
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition, ToolExecution, JsonSchemaNode, PreToolDecision } from '@deepseek-ai/dsh-tools'
 import type { Workspace, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -531,10 +533,23 @@ export function apply(ctx: Context, config: Config): void {
   const workerRoots = new Map<string, string>()
   const workerRunIds = new Map<string, string>()
   ctx.effect(() => ctx.tools.register(createCoordinationTool(ctx, config, approvals, workerRoots, workerRunIds)))
-  const whenWorker = { when: ({ agent }: { readonly agent: NonNullable<ToolExecution['agent']> }) => isRepositoryWorker(agent, workerRoots) }
-  ctx.effect(() => ctx.tools.register(createListFilesTool(ctx, workerRoots), whenWorker))
-  ctx.effect(() => ctx.tools.register(createWorkingTreeReadTool(ctx, workerRoots), whenWorker))
-  ctx.effect(() => ctx.tools.register(createStagedReadTool(ctx, workerRoots), whenWorker))
+  // Worker tools appear only for Agents whose Session id was reserved as a repository worker
+  // before spawn; execute() still re-checks the root, so a stale set fails closed.
+  const workerTools = new AgentToolRegistry()
+  workerTools.register(createListFilesTool(ctx, workerRoots))
+  workerTools.register(createWorkingTreeReadTool(ctx, workerRoots))
+  workerTools.register(createStagedReadTool(ctx, workerRoots))
+  const workerToolNames = ['repository_list_files', 'repository_read_file', STAGED_READ_TOOL]
+  const syncTools = (agent: Agent): void => {
+    workerTools.set(agent, isRepositoryWorker(agent, workerRoots) ? workerToolNames : [])
+  }
+  ctx.on('agent/created', ({ agent }) => { syncTools(agent) })
+  ctx.on('subagent/start', ({ id }) => {
+    const child = ctx.agents.get(id)
+    if (child !== undefined) syncTools(child)
+  })
+  ctx.tools.include(workerTools)
+  for (const agent of ctx.agents.list()) syncTools(agent)
   ctx.effect(() => {
     const stopBeforeExecute = ctx.on('tools/pre-execute', async (execution, next) => {
       if (execution.name === TOOL_NAME) {
