@@ -54,7 +54,7 @@ const OBJECTIVE_COORDINATION_GUIDANCE = [
   'Set a separately authorized hardTokenEnvelope when a responsibility could spend a meaningful amount: it reserves estimated input pressure before each provider call, refuses calls that cannot fit, and blocks later calls after an overshoot or missing usage. It is estimated containment, not an exact ceiling; tokenBudget remains only an early notice. State that limit in the responsibility review.',
   'When the owner has issued a bounded standing mandate for this exact Activity and supervising Session, include its mandateId in pursue_activity_objective. The mandate must already select every target Workspace and Session, authorize the changeKind, and provide an explicit hardTokenEnvelope for each target. The route reserves each target envelope from the mandate cumulative allocation before admission; it does not infer a mandate from general permission or reuse a mandate for another Activity.',
   'Treat a hard envelope as a mix of consumed, reserved, estimated request cost and remaining productive capacity, not just a percentage. If a responsibility cannot economically continue in its current Session despite unspent authorization, consider context reduction, a fresh Session with a bounded knowledge handoff (freshSession with handoff), narrowing, reuse of established evidence, a more suitable specialist, an explicitly justified extension, or concluding with useful partial results. Preparations consume resources; preserve authority and resource enforcement across every alternative.',
-  'Plan a reserve for collection and closure when choosing your own envelope and target envelopes; do not assign all available authorization to target work. A denied admission records a durable blocked status, which is the termination explanation and does not require another paid model call merely to restate it.',
+  'Plan a reserve for collection and closure when choosing your own envelope and target envelopes; do not assign all available authorization to target work. The route withholds the configured coordinator reserve from target delegation, so a target allocation beyond the remaining-minus-reserve capacity is refused. A denied admission records a durable blocked status, which is the termination explanation and does not require another paid model call merely to restate it.',
   'After dispatch, call collect_activity_objective_results with exactly the Session ids in its receipt. Collection is non-blocking by default: if a target is still running, report which targets are running and wait for the progress notice rather than polling or silently blocking; use waitMs only for an explicit bounded wait. Collect the attributed target reports before integrating or committing target work, then consolidate them and state uncertainty. For implementation, inspect the exact target working trees, read the actual changed paths from git, and run or confirm the listed verification before declaring the objective accomplished. Record that independent evidence with record_activity_verification, including the exact responsibilityId returned by collection and any detected-scope conflict; host-side verification records unavailable evidence, no-op implementation, and scope violations without treating them as success. Do not create child agents for the individual repositories and do not perform their investigations in this conversation.',
   'Compare the detected result with the governing objective, not only with the individual responsibilities. If the objective is not accomplished and a bounded follow-up is genuinely warranted inside the same Activity and objective, call pursue_activity_objective again with the same Activity name, the exact remaining responsibilities, and implementation authority. The owner receives one new authorization for that follow-up. Do not ask the owner to formulate the next assignment, create an unrelated Activity, or continue work that the evidence does not warrant. If no follow-up is warranted, stop and state the completion disposition and remaining limits.',
   'A path inside allowedPaths is not by itself permission to change content excluded by outOfScope. Compare the detected diff with both lists. If the change is a skill contract, runtime behavior, output schema, unrelated file, or another excluded category, treat it as detected-scope overreach: do not declare the objective accomplished; present the conflict and either dispatch a bounded reconciliation within the same Activity or return an owner decision when accepting or reverting requires owner authority.',
@@ -66,9 +66,16 @@ export const name = 'command-home-activity'
 export const SESSION_EXPENDITURE_SERVICE = 'defaultSessionExpenditure'
 
 /** Optional composition defaults for governed provider admission. */
+export interface Config {
+  /** Composition-wide estimated-hard envelope for a Session with no explicit envelope. */
+  defaultHardTokenEnvelope?: number
+  /** Share of a governing coordinator's envelope limit reserved for its own collection and closure. */
+  coordinatorReserveRatio: number
+}
 export const Config = z.object({
   defaultHardTokenEnvelope: z.number().int().min(1).max(2_000_000).optional(),
-}).default({})
+  coordinatorReserveRatio: z.number().min(0).max(0.9).default(0.2),
+}).default({ coordinatorReserveRatio: 0.2 })
 export const inject = [
   'commands',
   'tools',
@@ -265,7 +272,7 @@ function parseCommand(rawInput: string): ActivityCommand {
 }
 
 /** Register `/activity` against the durable Activity service. */
-export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
+export function apply(ctx: Context, config: Config = { coordinatorReserveRatio: 0.2 }): void {
   const strategicDeliberation = createActivityStrategicDeliberationController(ctx)
   const dshHomePath = ctx.get('dshHomePath')
   const exclusiveOwnerLockPath = typeof dshHomePath === 'function'
@@ -291,6 +298,7 @@ export function apply(ctx: Context, config: z.infer<typeof Config> = {}): void {
   ctx.effect(() => registerActivityObjectiveTools(ctx, {
     ...(config.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: config.defaultHardTokenEnvelope }),
     standingMandates: mandateStore,
+    coordinatorReserveRatio: config.coordinatorReserveRatio,
   }), 'Activity objective dispatch and result collection')
   ctx.inject(['systemPrompt'], (scope) => {
     scope.effect(() => scope.systemPrompt.context({

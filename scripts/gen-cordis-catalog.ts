@@ -803,6 +803,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   SessionResultFilter: 'session-query.md',
   SessionSearchExecContext: 'session-query.md',
   SessionSearchHit: 'session-query.md',
+  SessionQueryMode: 'session-query.md',
   SessionSearchPage: 'session-query.md',
   SessionSearchRequest: 'session-query.md',
   SessionTitleObservation: 'session-query.md',

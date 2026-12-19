@@ -24,4 +24,8 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: ReadonlySet<string> = new Set
   '@deepseek-ai/dsh-plugin-recommendations',
   '@deepseek-ai/dsh-client-ui-plugin-recommendations',
   '@deepseek-ai/dsh-personalized-recommendations',
+  '@deepseek-ai/dsh-superagent-memory',
+  '@deepseek-ai/dsh-tool-activity-recall',
+  '@deepseek-ai/dsh-superagent-home',
+  '@deepseek-ai/dsh-tool-skill-authoring',
 ])

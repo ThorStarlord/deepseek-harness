@@ -67,7 +67,7 @@ The direct objective route writes the same append-only responsibility facts the 
 
 ### Minimal configuration
 
-This package has one optional configuration field. `defaultHardTokenEnvelope` applies a composition-wide estimated-hard envelope to any Session with no explicit envelope, which is useful for profiles such as ACP that host Sessions outside an Activity. It is persisted on first use and enforced at provider admission like an explicit envelope. In a composition that already provides both injected services, add this plugin:
+This package has two optional configuration fields. `defaultHardTokenEnvelope` applies a composition-wide estimated-hard envelope to any Session with no explicit envelope, which is useful for profiles such as ACP that host Sessions outside an Activity. It is persisted on first use and enforced at provider admission like an explicit envelope. `coordinatorReserveRatio` defaults to 0.2 and holds that share of a governing coordinator's envelope limit for its own collection and closure; target envelopes must fit within the coordinator's remaining capacity after that reserve. In a composition that already provides both injected services, add this plugin:
 
 ```yaml
 - name: '@deepseek-ai/dsh-command-home-activity'
@@ -122,11 +122,11 @@ Create, artifact, and review JSON are limited to 16,384 UTF-8 bytes. Each Activi
 
 A target may set `freshSession: true` with an optional bounded `handoff`. The route then creates a fresh root Session instead of reusing an idle one, preserves the selected target's agent preset, constrains a read-only target to read-only authority before dispatch, and includes the handoff in the delivered prompt. The fresh Session remains subject to the same approval, Activity linkage, durable responsibility and hard-envelope checks. Use it when retained context burden makes continuation in the current Session economically inadequate; it is an explicit choice, not an automatic fallback.
 
-If the coordinating Session itself has a durable expenditure envelope, every target must state an explicit `hardTokenEnvelope`, and the combined outstanding and new target envelopes must not exceed the coordinator's remaining authorized capacity. An exhausted or usage-unknown coordinator refuses new paid dispatch. This prevents a governed coordinator from delegating an unbounded responsibility by omitting the field.
+If the coordinating Session itself has a durable expenditure envelope, every target must state an explicit `hardTokenEnvelope`, and the combined outstanding and new target envelopes must not exceed the coordinator's remaining authorized capacity minus the configured coordinator reserve. An exhausted or usage-unknown coordinator refuses new paid dispatch. This prevents a governed coordinator from delegating an unbounded responsibility by omitting the field.
 
 When a target is idle after a turn error, collection surfaces a `ready` target-reported status for that exact dispatch as status-only evidence, explicitly noting that the turn did not complete and that the status is not an attributable completed result. Other non-ready status reports remain visible as status-only evidence.
 
-Hard-envelope observations are event-driven at provider settlement and reservation denial: the coordinator receives one review notice at the 80% threshold, one admission-denied notice, and one missing-usage notice. The timer-based watchdog observation remains a supplementary fallback and does not duplicate an event-driven review notice.
+Hard-envelope observations are event-driven at provider settlement and reservation denial: the coordinator receives one review notice at the 80% threshold for each target, and a Session with its own envelope receives one soft review of that envelope at 80%; a target additionally produces one admission-denied notice and one missing-usage notice. The timer-based watchdog observation remains a supplementary fallback and does not duplicate an event-driven review notice. The dispatch review also shows the governing coordinator envelope, the reserve, and the capacity available for target delegation.
 
 A denied hard-envelope admission also records a durable bounded `blocked` target status containing the estimate, max output, consumed amount and limit. This termination record is created without another model invocation; it does not claim completion.
 

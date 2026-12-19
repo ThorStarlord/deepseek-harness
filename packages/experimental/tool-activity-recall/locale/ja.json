@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Activity リコール",
+    "description": "呼び出し元に関連付けられた Workspace ルート内の過去の Session を Activity 単位で想起するツール。"
+  }
+}

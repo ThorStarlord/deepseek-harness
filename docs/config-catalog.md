@@ -16,7 +16,7 @@ Each package entry labels its data with three identifiers: `inject` lists the se
 
 - `inject`: `agents` · `llm` · `sessionPersistence` · `sessions`
 - `refs`: `Stream` (`@agentclientprotocol/sdk`)
-- `source`: [`packages/acp/acp/src/index.ts:74`](../packages/acp/acp/src/index.ts)
+- `source`: [`packages/acp/acp/src/index.ts:115`](../packages/acp/acp/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config: the provider/model selection used for each ACP-created agent. */
@@ -32,6 +32,25 @@ export interface AcpConfig {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-acp -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-acp-app -->
+<a id="deepseek-aidsh-acp-app"></a>
+
+## `@deepseek-ai/dsh-acp-app`
+
+- `inject`: `cmdlineArgs` · `storageDomain` · `sessions`
+- `source`: [`packages/bundle/acp-app/src/index.ts:21`](../packages/bundle/acp-app/src/index.ts)
+
+```ts config-catalog
+/** Optional ACP-only composition defaults for provider expenditure. */
+export interface Config {
+  /** Composition-wide estimated-hard envelope for ACP Sessions with no explicit envelope. */
+  defaultHardTokenEnvelope?: number
+  /** Fail closed when a Session has no authorized expenditure envelope. */
+  requireHardTokenEnvelope: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-acp-app -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-action-cards -->
 <a id="deepseek-aidsh-action-cards"></a>
@@ -766,6 +785,25 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-command-code-review -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-command-home-activity -->
+<a id="deepseek-aidsh-command-home-activity"></a>
+
+## `@deepseek-ai/dsh-command-home-activity`
+
+- `inject`: `commands` · `tools` · `agents` · `homeActivities` · `homeActivityStrategicEpisodes` · `homeActivityStrategicDeliberations` · `homeActivityDelegations` · `subagents` · `homeActivityAssociations` · `homeActivityArtifacts` · `homeActivityHandoffs` · `homeActivityReviews` · `homeActivityAnnotations` · `homeActivityResponsibilities` · `workspaceRegistry` · `sessionPersistence` · `sessionController` · `storageDomain` · `sessions` · `approval`
+- `source`: [`packages/interaction/command-home-activity/src/index.ts:69`](../packages/interaction/command-home-activity/src/index.ts)
+
+```ts config-catalog
+/** Optional composition defaults for governed provider admission. */
+export interface Config {
+  /** Composition-wide estimated-hard envelope for a Session with no explicit envelope. */
+  defaultHardTokenEnvelope?: number
+  /** Share of a governing coordinator's envelope limit reserved for its own collection and closure. */
+  coordinatorReserveRatio: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-command-home-activity -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-compaction-basic -->
 <a id="deepseek-aidsh-compaction-basic"></a>
@@ -3198,7 +3236,7 @@ export interface Config {
 
 - `inject`: `sessions`
 - `refs`: [`SessionQueryConfig`](../packages/session-query/session-query/src/index.ts)
-- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:92`](../packages/session-query/session-query-sqlite/src/index.ts)
+- `source`: [`packages/session-query/session-query-sqlite/src/index.ts:93`](../packages/session-query/session-query-sqlite/src/index.ts)
 
 ```ts config-catalog
 /** Combined session-query configuration backed by SQLite full-text search. */
@@ -3862,6 +3900,37 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent-spawn-in-process -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-superagent-memory -->
+<a id="deepseek-aidsh-superagent-memory"></a>
+
+## `@deepseek-ai/dsh-superagent-memory`
+
+- `inject`: `systemPrompt`
+- `source`: [`packages/experimental/superagent-memory/src/index.ts:49`](../packages/experimental/superagent-memory/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned memory-file, quota, cap, and proposal-tool settings. */
+export interface Config {
+  /** Absolute directory holding accepted memory and its internal audit files. Defaults to `$DSH_HOME/memories`. */
+  directory?: string
+  /** Total rendered character cap. Defaults to 4000 and accepts 1..16000. */
+  maxChars?: number
+  /** Combined global and Activity MEMORY share of rendered content. Defaults to 0.65 and accepts 0.1..0.9. */
+  memoryShare?: number
+  /** Maximum characters in one accepted entry. Defaults to 1200 and accepts 64..8000. */
+  maxEntryChars?: number
+  /** Maximum characters in one accepted memory file. Defaults to 8000, accepts 512..32000, and must exceed maxEntryChars. */
+  maxFileChars?: number
+  /** Maximum characters across all accepted memory files. Defaults to 16000, accepts 512..64000, and must be at least maxFileChars. */
+  maxTotalChars?: number
+  /** Maximum unresolved proposals retained by the store. Defaults to 64 and accepts 1..256. */
+  maxPendingProposals?: number
+  /** Enable the owner-approved memory proposal tool. Defaults to false; the Superagent Home optional bundle enables it. */
+  proposals?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-superagent-memory -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-system-prompt -->
 <a id="deepseek-aidsh-system-prompt"></a>
 
@@ -4005,6 +4074,23 @@ export interface Config {
 export type TokenMeterConfig = Record<string, never>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-token-meter -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-activity-recall -->
+<a id="deepseek-aidsh-tool-activity-recall"></a>
+
+## `@deepseek-ai/dsh-tool-activity-recall`
+
+- `inject`: `tools` · `sessionQuery`
+- `source`: [`packages/experimental/tool-activity-recall/src/index.ts:31`](../packages/experimental/tool-activity-recall/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned result bounds for one Activity-scoped recall call. */
+export interface Config {
+  /** Maximum matching Sessions returned by one call. Defaults to 20 and accepts 1..100. */
+  maxResults?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-activity-recall -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-agent-team -->
 <a id="deepseek-aidsh-tool-agent-team"></a>
@@ -4410,6 +4496,31 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-skill -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-skill-authoring -->
+<a id="deepseek-aidsh-tool-skill-authoring"></a>
+
+## `@deepseek-ai/dsh-tool-skill-authoring`
+
+- `inject`: `skills` · `tools`
+- `source`: [`packages/experimental/tool-skill-authoring/src/index.ts:28`](../packages/experimental/tool-skill-authoring/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned isolated root, bounds, and watcher settings. */
+export interface Config {
+  /** Absolute managed skill root. Defaults to `$DSH_HOME/agent-skills`. */
+  directory?: string
+  /** Maximum characters in one SKILL.md. Defaults to 100000 and accepts 1..200000. */
+  maxSkillChars?: number
+  /** Maximum characters in one supporting file. Defaults to 1048576 and accepts 1..2000000. */
+  maxSupportingFileChars?: number
+  /** Maximum unresolved proposals retained in state. Defaults to 64 and accepts 1..256. */
+  maxPendingProposals?: number
+  /** Whether the managed root is watched for direct filesystem changes. Defaults to true. */
+  watch?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-skill-authoring -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-str-replace-editor -->
 <a id="deepseek-aidsh-tool-str-replace-editor"></a>
 
@@ -4650,7 +4761,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-user-approval`
 
 - `inject`: `sessionProjections`
-- `source`: [`packages/interaction/user-approval/src/index.ts:152`](../packages/interaction/user-approval/src/index.ts)
+- `source`: [`packages/interaction/user-approval/src/index.ts:153`](../packages/interaction/user-approval/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. All optional — `static Config` supplies the defaults. */
@@ -4942,7 +5053,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 <!-- BEGIN GENERATED config-catalog:no-config -->
 | `package` | `inject` | `source` |
 | --- | --- | --- |
-| `@deepseek-ai/dsh-acp-app` | `cmdlineArgs` | [`packages/bundle/acp-app/src/index.ts`](../packages/bundle/acp-app/src/index.ts) |
 | `@deepseek-ai/dsh-agent` | `sessionProjections` | [`packages/core/agent/src/index.ts`](../packages/core/agent/src/index.ts) |
 | `@deepseek-ai/dsh-api-account-controller` | `deepseekAccount` · `agents` | [`packages/api/account-controller/src/index.ts`](../packages/api/account-controller/src/index.ts) |
 | `@deepseek-ai/dsh-api-remote-access` | — | [`packages/api/remote-access/src/index.ts`](../packages/api/remote-access/src/index.ts) |
@@ -5012,7 +5122,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 | `@deepseek-ai/dsh-command-compact` | `commands` · `compaction` | [`packages/compaction/command-compact/src/index.ts`](../packages/compaction/command-compact/src/index.ts) |
 | `@deepseek-ai/dsh-command-feedback` | `commands` | [`packages/feedback/command-feedback/src/index.ts`](../packages/feedback/command-feedback/src/index.ts) |
 | `@deepseek-ai/dsh-command-goal` | `commands` · `goals` | [`packages/goal/command-goal/src/index.ts`](../packages/goal/command-goal/src/index.ts) |
-| `@deepseek-ai/dsh-command-home-activity` | `commands` · `tools` · `agents` · `homeActivities` · `homeActivityStrategicEpisodes` · `homeActivityStrategicDeliberations` · `homeActivityDelegations` · `subagents` · `homeActivityAssociations` · `homeActivityArtifacts` · `homeActivityHandoffs` · `homeActivityReviews` · `homeActivityAnnotations` · `homeActivityResponsibilities` · `workspaceRegistry` · `sessionPersistence` · `sessionController` · `approval` | [`packages/interaction/command-home-activity/src/index.ts`](../packages/interaction/command-home-activity/src/index.ts) |
 | `@deepseek-ai/dsh-commands` | — | [`packages/interaction/commands/src/index.ts`](../packages/interaction/commands/src/index.ts) |
 | `@deepseek-ai/dsh-compaction-image-offload` | `agents` · `sessions` | [`packages/compaction/compaction-image-offload/src/index.ts`](../packages/compaction/compaction-image-offload/src/index.ts) |
 | `@deepseek-ai/dsh-computer-use` | — | [`packages/computer-use/computer-use/src/index.ts`](../packages/computer-use/computer-use/src/index.ts) |
@@ -5161,6 +5270,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 | `@deepseek-ai/dsh-session-telemetry` | — | [`packages/session/session-telemetry/src/index.ts`](../packages/session/session-telemetry/src/index.ts) |
 | `@deepseek-ai/dsh-session-title-llm` | — | [`packages/session/session-title-llm/src/index.ts`](../packages/session/session-title-llm/src/index.ts) |
 | `@deepseek-ai/dsh-ssh-helper-runtime` | — | [`packages/ssh/ssh-helper-runtime/src/index.ts`](../packages/ssh/ssh-helper-runtime/src/index.ts) |
+| `@deepseek-ai/dsh-superagent-home` | — | [`packages/experimental/superagent-home/src/index.ts`](../packages/experimental/superagent-home/src/index.ts) |
 | `@deepseek-ai/dsh-timeout` | — | [`packages/util/timeout/src/index.ts`](../packages/util/timeout/src/index.ts) |
 | `@deepseek-ai/dsh-tool-testkit` | — | [`packages/test-support/tool-testkit/src/index.ts`](../packages/test-support/tool-testkit/src/index.ts) |
 | `@deepseek-ai/dsh-typert-generator` | — | [`packages/typert/generator/src/index.ts`](../packages/typert/generator/src/index.ts) |

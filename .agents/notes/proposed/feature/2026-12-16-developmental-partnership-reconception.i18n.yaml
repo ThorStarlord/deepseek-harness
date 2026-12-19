@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for 2026-12-16-developmental-partnership-reconception.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-12-16-developmental-partnership-reconception.md
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception:
+  en: 195076f2c7675b6d
+  zh: 483d668a87835fbb
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/problem:
+  en: 78199a947839faf9
+  zh: 2113093c1c562285
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/proposal:
+  en: 4dd792ccdac2f00a
+  zh: 485bcaed66062028
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/proposal/owner-experiences:
+  en: 7e6fc15e2bae372f
+  zh: f0f083a2e7e4c788
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/proposal/discriminating-architectural-requirements:
+  en: a2d450ba4d344060
+  zh: 251b72048e941b55
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/proposal/architectural-alternatives:
+  en: 785e8bbce7936cc8
+  zh: 36c2314f1adf3d81
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/proposal/ownership-of-persistent-supervisory-state:
+  en: 1696ec1a1ad3e7af
+  zh: 765d919550dcf653
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/proposal/persistent-developmental-understanding:
+  en: c8d497024b7ed68a
+  zh: 4a61cb747941cf8e
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/proposal/developmental-economy:
+  en: 99e9e6fefb0ab15f
+  zh: 79f9024598de7f17
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/proposal/constructed-increment-and-receiving-evidence:
+  en: 9f3ac0ac826288e6
+  zh: add2bb159a6b5d3f
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/proposal/continuation-strategy:
+  en: f2e86e56c0f5d0a0
+  zh: 4809a588621903dd
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/alternatives-considered:
+  en: 921bb354ea4f80a3
+  zh: f8624126945b10f8
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/acceptance-criteria:
+  en: 9050da6b300cf6f4
+  zh: 18f55e4902411103
+/agent-note-personal-developmental-partnership-and-persistent-supervision-reconception/risks:
+  en: 17d24e347ef84131
+  zh: 613ed6d45508c02f

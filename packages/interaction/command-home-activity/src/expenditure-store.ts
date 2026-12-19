@@ -122,7 +122,10 @@ export class ExpenditureEnvelopeStore {
     }))
   }
 
-  /** List every durable envelope after pending writes settle; current records win. */
+  /**
+   * List every durable envelope after pending writes settle; current records win.
+   * @returns all stored envelope records in current-record order.
+   */
   async list(): Promise<readonly ExpenditureEnvelopeRecord[]> {
     return await this.enqueue(() => this.withTables(async (table, legacy) => {
       const records = new Map<string, ExpenditureEnvelopeRecord>()

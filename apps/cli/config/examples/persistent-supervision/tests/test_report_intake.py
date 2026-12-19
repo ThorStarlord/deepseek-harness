@@ -62,8 +62,9 @@ class ReportIntakeTests(unittest.TestCase):
         result = run_cli("inspect", "--catalog", str(EXAMPLE_CATALOG))
         self.assertEqual(result.returncode, 0, result.stderr.decode())
         payload = json.loads(result.stdout)
-        self.assertEqual(payload["reports"][0]["report"], "example/sample-review")
-        self.assertEqual(payload["reports"][0]["bytes"], FIXTURE.stat().st_size)
+        reports = {item["report"]: item for item in payload["reports"]}
+        self.assertEqual(reports["example/sample-review"]["bytes"], FIXTURE.stat().st_size)
+        self.assertEqual(reports["example/sample-brief"]["bytes"], (PACK / "fixtures" / "sample-developmental-brief.md").stat().st_size)
 
     def test_exact_recovery_in_three_independent_reads(self) -> None:
         expected = FIXTURE.read_bytes()
@@ -219,6 +220,51 @@ class ReportIntakeTests(unittest.TestCase):
         command = intake.draft_handoff("33333333-3333-4333-8333-333333333333", details)
         self.assertLessEqual(len(command.encode("utf-8")), intake.MAX_HANDOFF_BYTES)
         self.assertLessEqual(len(details["summary"]), 4_000)
+
+    def test_developmental_brief_validates_approved_sources(self) -> None:
+        result = run_cli("brief", "--catalog", str(EXAMPLE_CATALOG), "--report", "example/sample-brief")
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["status"], "verified")
+        self.assertEqual(payload["brief"], "example/sample-brief")
+        self.assertEqual(payload["sources"][0]["report"], "example/sample-review")
+        self.assertEqual(payload["sources"][0]["status"], "unchanged")
+
+    def test_developmental_brief_rejects_unapproved_and_stale_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            brief_path = root / "brief.md"
+            brief_path.write_text("Source: program:example/report:missing@rev:0 sha256:" + "0" * 64, encoding="utf-8")
+            result = run_cli("brief", "--catalog", str(EXAMPLE_CATALOG), "--brief", str(brief_path))
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("outside the approved catalog", result.stderr.decode())
+
+            catalog, report = write_catalog(root)
+            data = report.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            brief_path.write_text(f"Source: program:prog/report:review@rev:changed sha256:{digest}", encoding="utf-8")
+            result = run_cli("brief", "--catalog", str(catalog), "--brief", str(brief_path))
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("does not match the approved catalog pin", result.stderr.decode())
+
+            brief_path.write_text(f"Source: program:prog/report:review@rev:abc123 sha256:{digest}", encoding="utf-8")
+            report.write_bytes(b"corrected report content\n")
+            result = run_cli("brief", "--catalog", str(catalog), "--brief", str(brief_path))
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("changed since approval", result.stderr.decode())
+
+    def test_developmental_brief_requires_a_source_and_is_bounded(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            brief_path = Path(raw) / "brief.md"
+            brief_path.write_text("No source reference here.", encoding="utf-8")
+            result = run_cli("brief", "--catalog", str(EXAMPLE_CATALOG), "--brief", str(brief_path))
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("must cite at least one approved source reference", result.stderr.decode())
+
+            brief_path.write_bytes(b"x" * (intake.MAX_BRIEF_BYTES + 1))
+            result = run_cli("brief", "--catalog", str(EXAMPLE_CATALOG), "--brief", str(brief_path))
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("exceeds", result.stderr.decode())
 
     def test_duplicate_identifiers_and_missing_reports_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

@@ -10,6 +10,7 @@ import {
   normalizeEventRequest,
   normalizeSessionRequest,
   quoteFtsData,
+  quoteFtsTerms,
   requestFingerprint,
   SQLITE_FTS5_OUTER_PREDICATE_LIMIT,
   SQLITE_MAX_PAGE_LIMIT,
@@ -62,6 +63,30 @@ describe('SQLite search request normalization', () => {
       limit: 2,
       cursor: SessionSearchCursor('next'),
     })
+  })
+
+  it('normalizes query modes without changing default phrase cursors', () => {
+    expect(normalizeSessionRequest({ query: 'alpha beta', queryMode: 'phrase' }, limits))
+      .toEqual(normalizeSessionRequest({ query: 'alpha beta' }, limits))
+    expect(normalizeSessionRequest({ query: 'alpha beta', queryMode: 'terms' }, limits)).toEqual({
+      query: 'alpha beta',
+      queryMode: 'terms',
+      sessionFilters: [],
+      eventFilters: [],
+      limit: 2,
+    })
+    expect(normalizeEventRequest({ sessionId: SessionId('s'), query: 'alpha beta', queryMode: 'terms' }, limits))
+      .toEqual({
+        sessionId: SessionId('s'),
+        query: 'alpha beta',
+        queryMode: 'terms',
+        filters: [],
+        limit: 2,
+      })
+    expect(() => normalizeSessionRequest({ query: 'alpha', queryMode: 'bogus' as never }, limits))
+      .toThrow(expectCode('SESSION_QUERY_INVALID_QUERY'))
+    expect(() => normalizeEventRequest({ sessionId: SessionId('s'), query: 'alpha', queryMode: 'bogus' as never }, limits))
+      .toThrow(expectCode('SESSION_QUERY_INVALID_QUERY'))
   })
 
   it('rejects non-text, blank, non-integer, non-positive, and oversized requests', () => {
@@ -205,6 +230,8 @@ describe('SQLite search predicate compilation', () => {
 describe('SQLite query identity and presentation', () => {
   it('quotes all caller MATCH syntax as data', () => {
     expect(quoteFtsData('say "needle" OR *')).toBe('"say ""needle"" OR *"')
+    expect(quoteFtsTerms('Playtest baseline')).toBe('"Playtest" AND "baseline"')
+    expect(quoteFtsTerms('say "needle" OR *')).toBe('"say" AND """needle""" AND "OR" AND "*"')
   })
 
   it('canonicalizes request and filter ordering in both scopes', () => {
@@ -246,6 +273,8 @@ describe('SQLite query identity and presentation', () => {
     }
     expect(requestFingerprint(eventA)).toBe(requestFingerprint(eventB))
     expect(requestFingerprint(eventA)).not.toBe(requestFingerprint({ ...eventB, sessionId: SessionId('other') }))
+    expect(requestFingerprint({ ...eventA, queryMode: 'terms' })).not.toBe(requestFingerprint(eventA))
+    expect(requestFingerprint({ ...sessionA, queryMode: 'terms' })).not.toBe(requestFingerprint(sessionA))
   })
 
   it('normalizes, bounds, and positions snippets by Unicode code point', () => {
