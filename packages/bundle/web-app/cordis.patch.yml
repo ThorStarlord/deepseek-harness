@@ -101,6 +101,9 @@
     - id: home-activity
       name: '@deepseek-ai/dsh-home-activity'
 
+    - id: home-activity-responsibilities
+      name: '@deepseek-ai/dsh-home-activity/responsibilities'
+
     - id: home-activity-delegations
       name: '@deepseek-ai/dsh-home-activity/delegations'
 
@@ -124,9 +127,6 @@
 
     - id: home-activity-strategic-deliberations
       name: '@deepseek-ai/dsh-home-activity/strategic-deliberations'
-
-    - id: home-activity-responsibilities
-      name: '@deepseek-ai/dsh-home-activity/responsibilities'
 
     - id: command-home-activity
       name: '@deepseek-ai/dsh-command-home-activity'

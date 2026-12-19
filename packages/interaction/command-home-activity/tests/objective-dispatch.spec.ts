@@ -119,6 +119,7 @@ async function harness(options: {
   userQuestionAnswer?: 'Allow once' | 'Reject'
   userQuestions?: boolean
   defaultHardTokenEnvelope?: number
+  coordinatorReserveRatio?: number
 } = {}) {
   // The dispatch path reads this Host process setting. Pin the untrusted default so an
   // ambient trusted deployment cannot bypass the one-shot approval these fakes observe.
@@ -336,6 +337,7 @@ async function harness(options: {
   const standingMandates = new StandingMandateStore(ctx)
   ctx.effect(() => registerActivityObjectiveTools(ctx, {
     ...(options.defaultHardTokenEnvelope === undefined ? {} : { defaultHardTokenEnvelope: options.defaultHardTokenEnvelope }),
+    ...(options.coordinatorReserveRatio === undefined ? {} : { coordinatorReserveRatio: options.coordinatorReserveRatio }),
     standingMandates,
   }), 'objective-dispatch test registration')
 
@@ -2003,6 +2005,98 @@ it('requires an explicit target envelope when the coordinator is governed', asyn
     target(test.consumerWorkspace, 'Read the consumer loader'),
   ]))).rejects.toThrow(/requires an explicit hardTokenEnvelope/)
   expect(test.prompts).toHaveLength(0)
+})
+
+it('reserves coordinator capacity for collection and closure before target delegation', async () => {
+  const test = await harness({ coordinatorReserveRatio: 0.2 })
+  const path = join(test.root, 'storage', 'command_home_activity_expenditure.json')
+  await mkdir(join(test.root, 'storage'), { recursive: true })
+  const record = {
+    sessionId: String(test.coordinator.session.id),
+    responsibilityId: 'coordinator-self-governance-test',
+    limitTokens: 100_000,
+    consumedTokens: 1_000,
+    unknownUsage: false,
+    exhausted: false,
+    updatedAt: new Date().toISOString(),
+  }
+  await writeFile(path, JSON.stringify({
+    unit: { name: 'command_home_activity_expenditure', version: 1 },
+    global: null,
+    tables: { envelopes: { [String(test.coordinator.session.id)]: record } },
+  }))
+  await expect(invoke(test, PURSUE, pursueArgs(test, 'Reserved coordinator capacity', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 80_000 }),
+  ]))).rejects.toThrow(/reserved for coordinator collection and closure/)
+  expect(test.prompts).toHaveLength(0)
+})
+
+it('allows a target envelope inside the coordinator delegation capacity and shows the reserve in review', async () => {
+  const test = await harness({ coordinatorReserveRatio: 0.2, approval: 'allowed-once' })
+  const path = join(test.root, 'storage', 'command_home_activity_expenditure.json')
+  await mkdir(join(test.root, 'storage'), { recursive: true })
+  const record = {
+    sessionId: String(test.coordinator.session.id),
+    responsibilityId: 'coordinator-self-governance-test',
+    limitTokens: 100_000,
+    consumedTokens: 1_000,
+    unknownUsage: false,
+    exhausted: false,
+    updatedAt: new Date().toISOString(),
+  }
+  await writeFile(path, JSON.stringify({
+    unit: { name: 'command_home_activity_expenditure', version: 1 },
+    global: null,
+    tables: { envelopes: { [String(test.coordinator.session.id)]: record } },
+  }))
+  const result = await invoke(test, PURSUE, pursueArgs(test, 'Coordinator reserve review', [
+    target(test.consumerWorkspace, 'Read the consumer loader', { hardTokenEnvelope: 79_000 }),
+  ]))
+  expect(result).toContain('Objective authorization')
+  expect(test.approvalReasons.some(reason =>
+    reason.includes('20,000 reserved for coordinator collection and closure'))).toBe(true)
+})
+
+it('notifies the coordinator once at 80 percent of its own hard envelope', async () => {
+  const test = await harness({ defaultHardTokenEnvelope: 1_000 })
+  const inject = vi.spyOn(test.coordinator, 'inject')
+  const options = {
+    sessionId: test.coordinator.session.id, provider: 'test', model: 'test',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+  }
+  const next = () => (async function* () {
+    yield { type: 'usage', usage: { inputTokens: 850, outputTokens: 0 } }
+    yield { type: 'finish', reason: { kind: 'completed' } }
+  })() as AsyncIterable<never>
+  for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+  expect(inject.mock.calls.some(([message]) =>
+    message.content.some(block => block.type === 'text' && block.text.includes('Session hard-envelope review')))).toBe(true)
+})
+
+it('rejects an invalid coordinator reserve ratio', async () => {
+  await expect(harness({ coordinatorReserveRatio: 1 })).rejects.toThrow(/coordinatorReserveRatio/)
+})
+
+it('does not duplicate a coordinator own-envelope soft review and ignores a below-threshold settlement', async () => {
+  const test = await harness({ defaultHardTokenEnvelope: 2_000 })
+  const inject = vi.spyOn(test.coordinator, 'inject')
+  const call = async (inputTokens: number) => {
+    const options = {
+      sessionId: test.coordinator.session.id, provider: 'test', model: 'test',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'small' }] }],
+    }
+    const next = () => (async function* () {
+      yield { type: 'usage', usage: { inputTokens, outputTokens: 0 } }
+      yield { type: 'finish', reason: { kind: 'completed' } }
+    })() as AsyncIterable<never>
+    for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, next)) { /* consume */ }
+  }
+  await call(500)
+  expect(inject).not.toHaveBeenCalled()
+  await call(1_100)
+  await call(100)
+  expect(inject.mock.calls.filter(([message]) =>
+    message.content.some(block => block.type === 'text' && block.text.includes('Session hard-envelope review'))).length).toBe(1)
 })
 
 it('caps combined delegated target envelopes by the coordinator envelope', async () => {

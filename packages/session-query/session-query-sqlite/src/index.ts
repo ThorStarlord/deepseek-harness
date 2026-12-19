@@ -54,6 +54,7 @@ import {
   normalizeEventRequest,
   normalizeSessionRequest,
   quoteFtsData,
+  quoteFtsTerms,
   requestFingerprint,
   sanitizeFtsText,
   SQLITE_MAX_PAGE_LIMIT,
@@ -383,25 +384,24 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 
   private async _serialized<T>(signal: AbortSignal | undefined, operation: () => Promise<T>): Promise<T> {
     if (this._isClosed()) throw indexClosed()
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => { release = resolve })
+    const gate = Promise.withResolvers<void>()
     const prior = this._tail
-    this._tail = prior.then(() => gate)
+    this._tail = prior.then(() => gate.promise)
     try {
       await waitWithAbort(prior, signal)
     } catch (error: unknown) {
-      release()
+      gate.resolve()
       throw error
     }
     if (this._isClosed()) {
-      release()
+      gate.resolve()
       throw indexClosed()
     }
     try {
       assertNotAborted(signal)
       return await operation()
     } finally {
-      release()
+      gate.resolve()
     }
   }
 
@@ -656,7 +656,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     assertFts5OuterPredicateCount(sessionWhere.predicateCount + eventWhere.predicateCount)
     const where = [sessionWhere.sql, eventWhere.sql].filter(Boolean).join(' AND ')
     const bindings = [
-      ...selectedDocumentsParams(request.query, persistenceBinding.service !== undefined),
+      ...selectedDocumentsParams(request.query, request.queryMode, persistenceBinding.service !== undefined),
       ...sessionWhere.params,
       ...eventWhere.params,
       request.limit + 1,
@@ -692,7 +692,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     assertFts5OuterPredicateCount(1 + eventWhere.predicateCount)
     const where = ['session_id = ?', eventWhere.sql].filter(Boolean).join(' AND ')
     const bindings = [
-      ...selectedDocumentsParams(request.query, persistenceBinding.service !== undefined),
+      ...selectedDocumentsParams(request.query, request.queryMode, persistenceBinding.service !== undefined),
       request.sessionId,
       ...eventWhere.params,
       request.limit + 1,
@@ -852,8 +852,8 @@ function selectedDocumentsSql(): { sql: string } {
   }
 }
 
-function selectedDocumentsParams(query: string, persistenceVisible: boolean): Array<string | number> {
-  const expression = quoteFtsData(query)
+function selectedDocumentsParams(query: string, queryMode: 'terms' | undefined, persistenceVisible: boolean): Array<string | number> {
+  const expression = queryMode === 'terms' ? quoteFtsTerms(query) : quoteFtsData(query)
   const visible = persistenceVisible ? 1 : 0
   return [
     FTS_HIGHLIGHT_START,

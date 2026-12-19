@@ -50,6 +50,8 @@ const MAX_LEDGER_SUMMARY = 4_000
 const STALL_AFTER_MS = 5 * 60_000
 const MAX_COLLECT_WAIT_MS = 10_000
 const RECEIPT_PREFIX = 'Accepted objective prompt receipt: '
+const DEFAULT_COORDINATOR_RESERVE_RATIO = 0.2
+const MAX_COORDINATOR_RESERVE_RATIO = 0.9
 
 /** One attempt/message usage sample and its cumulative totals. */
 interface CachedTokenUsage {
@@ -267,8 +269,27 @@ type AcceptedTarget = ObjectiveReceipt['targets'][number]
  */
 export function registerActivityObjectiveTools(
   ctx: Context,
-  registrationOptions: { defaultHardTokenEnvelope?: number; standingMandates?: StandingMandateStore } = {},
+  registrationOptions: {
+    defaultHardTokenEnvelope?: number
+    standingMandates?: StandingMandateStore
+    coordinatorReserveRatio?: number
+  } = {},
 ): () => void {
+  const coordinatorReserveRatio = registrationOptions.coordinatorReserveRatio ?? DEFAULT_COORDINATOR_RESERVE_RATIO
+  if (!Number.isFinite(coordinatorReserveRatio) || coordinatorReserveRatio < 0 || coordinatorReserveRatio > MAX_COORDINATOR_RESERVE_RATIO) {
+    throw new TypeError(`coordinatorReserveRatio must be between 0 and ${MAX_COORDINATOR_RESERVE_RATIO}`)
+  }
+  const coordinatorBudgetSummary = (envelope: NonNullable<Awaited<ReturnType<ExpenditureEnvelopeStore['get']>>>) => {
+    const reservedTokens = Math.ceil(envelope.limitTokens * coordinatorReserveRatio)
+    return {
+      limitTokens: envelope.limitTokens,
+      consumedTokens: envelope.consumedTokens,
+      reservedTokens,
+      availableTokens: Math.max(0, envelope.limitTokens - envelope.consumedTokens - reservedTokens),
+      exhausted: envelope.exhausted,
+      unknownUsage: envelope.unknownUsage,
+    }
+  }
   const readOnlyTargets = new Set<string>()
   const expenditureStore = new ExpenditureEnvelopeStore(ctx)
   const mandateStore = registrationOptions.standingMandates ?? new StandingMandateStore(ctx)
@@ -442,7 +463,21 @@ export function registerActivityObjectiveTools(
   })
   observeExpenditure.current = (event, sessionId, entry) => {
     const coordinatorId = entry.coordinatorId
-    if (coordinatorId === undefined) return
+    if (coordinatorId === undefined) {
+      if (event.kind !== 'review') return
+      const owner = ctx.agents.get(SessionId(sessionId))
+      if (owner === undefined || entry.reviewNotified || event.limit <= 0
+        || event.consumed / event.limit < EXPENDITURE_REVIEW_RATIO) return
+      entry.reviewNotified = true
+      owner.inject(createUserMessage({
+        source: { kind: 'user' },
+        content: [{
+          type: 'text',
+          text: `Session hard-envelope review: this Session has consumed ${event.consumed.toLocaleString('en-US')} provider tokens against its estimated-hard envelope of ${event.limit.toLocaleString('en-US')}. This is a soft review threshold, not a completion or failure claim. Reserve enough for collection and closure; later requests will be refused once the envelope is exhausted.`,
+        }],
+      }))
+      return
+    }
     const coordinator = ctx.agents.get(SessionId(coordinatorId))
     if (coordinator === undefined) return
     const title = entry.title ?? 'target'
@@ -588,8 +623,9 @@ export function registerActivityObjectiveTools(
         }
       }
       const coordinatorEnvelope = await expenditureStore.get(agent.session.id)
-      if (coordinatorEnvelope !== undefined) {
-        if (coordinatorEnvelope.exhausted || coordinatorEnvelope.unknownUsage) {
+      const coordinatorBudget = coordinatorEnvelope === undefined ? undefined : coordinatorBudgetSummary(coordinatorEnvelope)
+      if (coordinatorBudget !== undefined) {
+        if (coordinatorBudget.exhausted || coordinatorBudget.unknownUsage) {
           throw new Error('The coordinating Session has an exhausted or unverified expenditure envelope and cannot dispatch further paid work.')
         }
         let delegated = 0
@@ -613,10 +649,9 @@ export function registerActivityObjectiveTools(
             outstanding += entry.envelope.limitTokens
           }
         }
-        const remaining = Math.max(0, coordinatorEnvelope.limitTokens - coordinatorEnvelope.consumedTokens)
         const projected = outstanding + delegated
-        if (projected > remaining) {
-          throw new Error(`The combined outstanding and requested target hardTokenEnvelope (${projected.toLocaleString('en-US')}) exceeds the coordinating Session's remaining authorized envelope (${remaining.toLocaleString('en-US')} of ${coordinatorEnvelope.limitTokens.toLocaleString('en-US')}). Narrow the responsibility or reduce the delegated envelopes.`)
+        if (projected > coordinatorBudget.availableTokens) {
+          throw new Error(`The combined outstanding and requested target hardTokenEnvelope (${projected.toLocaleString('en-US')}) exceeds the coordinating Session's remaining authorized envelope available for target delegation (${coordinatorBudget.availableTokens.toLocaleString('en-US')} of ${coordinatorBudget.limitTokens.toLocaleString('en-US')}; ${coordinatorBudget.reservedTokens.toLocaleString('en-US')} reserved for coordinator collection and closure). Narrow the responsibility or reduce the delegated envelopes.`)
         }
       }
       const delta = configurationDelta(
@@ -630,8 +665,9 @@ export function registerActivityObjectiveTools(
           + `settled ${mandate.settledTokens.toLocaleString('en-US')}; `
           + `available ${mandate.availableTokens.toLocaleString('en-US')}. `
           + 'This dispatch reserves each target\'s hard envelope from that allocation before admission.')
+        + (coordinatorBudget === undefined ? '' : `\nCoordinator hard envelope: ${coordinatorBudget.consumedTokens.toLocaleString('en-US')} consumed of ${coordinatorBudget.limitTokens.toLocaleString('en-US')}; ${coordinatorBudget.reservedTokens.toLocaleString('en-US')} reserved for coordinator collection and closure; ${coordinatorBudget.availableTokens.toLocaleString('en-US')} available for target delegation.`)
       const reviewedFacts = JSON.stringify([
-        existingActivity ?? null, coordinator, targets, delta, mandate?.mandate.id ?? null,
+        existingActivity ?? null, coordinator, targets, delta, mandate?.mandate.id ?? null, coordinatorBudget ?? null,
       ])
 
       // Trusted autonomy is an owner-selected deployment mode, never something the model can
@@ -671,8 +707,13 @@ export function registerActivityObjectiveTools(
       const currentDelta = configurationDelta(
         ctx, currentActivity, activityName, objective, changeKind, currentCoordinator.id, agent.session.id, currentTargets,
       )
+      const currentCoordinatorEnvelope = await expenditureStore.get(agent.session.id)
+      const currentCoordinatorBudget = currentCoordinatorEnvelope === undefined
+        ? undefined
+        : coordinatorBudgetSummary(currentCoordinatorEnvelope)
       if (reviewedFacts !== JSON.stringify([
         currentActivity ?? null, currentCoordinator, currentTargets, currentDelta, mandate?.mandate.id ?? null,
+        currentCoordinatorBudget ?? null,
       ])) {
         return 'Nothing was linked, recorded or prompted: the reviewed Activity, target or configuration changed. '
           + 'Prepare a fresh objective.'
@@ -2849,7 +2890,12 @@ export async function* governedExpenditureStream(
   }
 }
 
-/** Persist the current authorization and settled state of one envelope. */
+/**
+ * Persist the current authorization and settled state of one envelope.
+ * @param store - durable envelope store receiving the record.
+ * @param sessionId - Session whose envelope is being saved.
+ * @param entry - current authorization and settled state.
+ */
 export async function persistEnvelope(store: ExpenditureEnvelopeStore, sessionId: string, entry: EnvelopeEntry): Promise<void> {
   await store.put({
     sessionId,

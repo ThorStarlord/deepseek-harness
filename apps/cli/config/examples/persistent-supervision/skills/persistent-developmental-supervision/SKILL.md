@@ -21,6 +21,12 @@ Use the program's explicitly approved report catalog with `report_intake.py` fro
 
 The adapter is read-only. It cannot read outside the catalog roots, write Activity state, or grant authority. Never modify a report or its catalog pin to make verification pass.
 
+## Recover the accumulated understanding
+
+Operational state belongs to native Session and Activity records. A compact developmental brief preserves the accumulated understanding a supervisor would otherwise reconstruct from full Session histories: accomplishments, explanations and rationale, unresolved contradictions, transformed possibilities, source identities and outstanding authority limits. Record the brief as an approved report through the catalog, then validate its source references with `brief` before relying on it.
+
+The validation establishes only that every cited report is approved and currently matches its pin. It does not establish that the brief's judgments are correct, complete or accepted. Verify a decision-critical claim against the original report, and reconcile the brief when a source changes. Prefer a recovered brief plus targeted original reads over reading every prior Session or report.
+
 ## Develop the next responsibility
 
 Review the prior accomplishments and the constraints that remain. Identify the smallest consequential responsibility whose completion would change what the program can do next. Prefer a responsibility that resolves a demonstrated limitation or makes a preserved accomplishment more useful; do not accumulate features merely because they are adjacent.

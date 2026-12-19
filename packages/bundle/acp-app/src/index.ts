@@ -17,7 +17,13 @@ export const name = 'acp-app-startup'
 /** Launcher service required before this app can parse its invocation; Session services support the optional expenditure guard. */
 export const inject = ['cmdlineArgs', 'storageDomain', 'sessions']
 
-/** Optional ACP-only composition default for provider expenditure. */
+/** Optional ACP-only composition defaults for provider expenditure. */
+export interface Config {
+  /** Composition-wide estimated-hard envelope for ACP Sessions with no explicit envelope. */
+  defaultHardTokenEnvelope?: number
+  /** Fail closed when a Session has no authorized expenditure envelope. */
+  requireHardTokenEnvelope: boolean
+}
 export const Config = z.object({
   defaultHardTokenEnvelope: z.number().int().min(1).max(2_000_000).optional(),
   requireHardTokenEnvelope: z.boolean().default(false),

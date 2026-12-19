@@ -2,9 +2,10 @@
 """Read owner-approved development reports and draft native Activity handoffs.
 
 This example adapter is read-only. It verifies a report against a SHA-256 pin
-in an explicitly supplied program catalog, returns the exact report bytes, and
-can print a draft ``/activity handoff add`` command. It does not call DSH,
-write Activity state, read arbitrary paths, or grant authority.
+in an explicitly supplied program catalog, returns the exact report bytes,
+validates a source-linked developmental brief, and can print a draft
+``/activity handoff add`` command. It does not call DSH, write Activity state,
+read arbitrary paths, or grant authority.
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ sys.dont_write_bytecode = True
 DEFAULT_MAX_BYTES = 262_144
 ABSOLUTE_MAX_BYTES = 1_048_576
 MAX_HANDOFF_BYTES = 16_384
+MAX_BRIEF_BYTES = 65_536
 AMOUNT_LIMITS = {
     "source": 120,
     "summary": 4000,
@@ -35,6 +37,9 @@ AMOUNT_LIMITS = {
 IDENTIFIER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 UUID_RE = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$")
+SOURCE_REFERENCE_RE = re.compile(
+    r"program:([a-z0-9][a-z0-9-]{0,63})/report:([a-z0-9][a-z0-9-]{0,63})@rev:([^\s]+) sha256:([0-9a-f]{64})"
+)
 
 
 class IntakeError(Exception):
@@ -280,6 +285,85 @@ def draft_handoff(activity_id: str, details: dict[str, Any]) -> str:
     return command
 
 
+def read_brief(report: Report) -> bytes:
+    """Read one approved developmental brief from the catalog without writing state."""
+    data = read_report(report)
+    return _decode_brief(data, report.selector)
+
+
+def _decode_brief(data: bytes, label: str) -> bytes:
+    if len(data) > MAX_BRIEF_BYTES:
+        _fail(f"Developmental brief {label} exceeds the {MAX_BRIEF_BYTES}-byte limit", code=2)
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        _fail(f"Developmental brief {label} is not valid UTF-8: {error}")
+    return data
+
+
+def _read_brief_file(path: Path) -> bytes:
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(MAX_BRIEF_BYTES + 1)
+    except OSError as error:
+        _fail(f"Could not read developmental brief {path}: {error}")
+    return _decode_brief(data, str(path))
+
+
+def validate_brief(catalog: Catalog, text: str) -> list[dict[str, Any]]:
+    """Verify that every source pinned by a developmental brief matches the approved catalog."""
+    references: list[tuple[str, str, str, str]] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for match in SOURCE_REFERENCE_RE.finditer(text):
+        reference = match.groups()
+        if reference not in seen:
+            seen.add(reference)
+            references.append(reference)
+    if not references:
+        _fail("Developmental brief must cite at least one approved source reference")
+    rows: list[dict[str, Any]] = []
+    for program_id, report_id, revision, sha256 in references:
+        selector = f"{program_id}/{report_id}"
+        report = catalog.reports.get(selector)
+        if report is None:
+            _fail(f"Developmental brief cites a source outside the approved catalog: {selector}")
+        if revision != report.revision or sha256 != report.sha256:
+            _fail(
+                f"Developmental brief source {selector} does not match the approved catalog pin",
+                code=2,
+                selector=selector,
+                expected={"revision": report.revision, "sha256": report.sha256},
+                cited={"revision": revision, "sha256": sha256},
+            )
+        data = read_report(report)
+        rows.append({
+            "report": selector,
+            "revision": report.revision,
+            "bytes": len(data),
+            "sha256": report.sha256,
+            "status": "unchanged",
+        })
+    return rows
+
+
+def _command_brief(catalog: Catalog, brief_path: Path | None, selector: str | None) -> None:
+    if (brief_path is None) == (selector is None):
+        _fail("brief needs exactly one of --brief or --report")
+    if selector is not None:
+        report = _select_report(catalog, selector)
+        data = read_brief(report)
+        label = report.selector
+    else:
+        data = _read_brief_file(brief_path)
+        label = str(brief_path)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:  # pragma: no cover - decoded by the readers above.
+        _fail(f"Developmental brief {label} is not valid UTF-8: {error}")
+    rows = validate_brief(catalog, text)
+    _json_print({"status": "verified", "brief": label, "sources": rows})
+
+
 def _binding_path(binding_path: Path) -> tuple[str, str, str | None]:
     raw = _load_json(binding_path)
     if not isinstance(raw, dict) or raw.get("schemaVersion") != 1:
@@ -399,6 +483,11 @@ def build_parser() -> argparse.ArgumentParser:
     handoff.add_argument("--activity-id")
     handoff.add_argument("--report", dest="selector")
     handoff.add_argument("--summary")
+
+    brief = sub.add_parser("brief", help="verify a developmental brief against approved source pins")
+    brief.add_argument("--catalog", type=Path, required=True)
+    brief.add_argument("--brief", type=Path)
+    brief.add_argument("--report", dest="selector")
     return parser
 
 
@@ -414,6 +503,8 @@ def main(argv: list[str] | None = None) -> int:
             _command_read(catalog, args.selector, args.json)
         elif args.command == "handoff":
             _command_handoff(catalog, args.activity_id, args.selector, args.binding, args.summary)
+        elif args.command == "brief":
+            _command_brief(catalog, args.brief, args.selector)
         else:  # pragma: no cover - argparse owns this branch.
             _fail(f"unknown command: {args.command}")
     except IntakeError as error:

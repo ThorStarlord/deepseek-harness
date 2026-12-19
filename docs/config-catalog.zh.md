@@ -5247,6 +5247,37 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-subagent-spawn-in-process -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-superagent-memory -->
+<a id="deepseek-aidsh-superagent-memory"></a>
+
+## `@deepseek-ai/dsh-superagent-memory`
+
+- `inject`: `systemPrompt`
+- `source`: [`packages/experimental/superagent-memory/src/index.ts`](../packages/experimental/superagent-memory/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned memory-file, quota, cap, and proposal-tool settings. */
+export interface Config {
+  /** Absolute directory holding accepted memory and its internal audit files. Defaults to `$DSH_HOME/memories`. */
+  directory?: string
+  /** Total rendered character cap. Defaults to 4000 and accepts 1..16000. */
+  maxChars?: number
+  /** Combined global and Activity MEMORY share of rendered content. Defaults to 0.65 and accepts 0.1..0.9. */
+  memoryShare?: number
+  /** Maximum characters in one accepted entry. Defaults to 1200 and accepts 64..8000. */
+  maxEntryChars?: number
+  /** Maximum characters in one accepted memory file. Defaults to 8000, accepts 512..32000, and must exceed maxEntryChars. */
+  maxFileChars?: number
+  /** Maximum characters across all accepted memory files. Defaults to 16000, accepts 512..64000, and must be at least maxFileChars. */
+  maxTotalChars?: number
+  /** Maximum unresolved proposals retained by the store. Defaults to 64 and accepts 1..256. */
+  maxPendingProposals?: number
+  /** Enable the owner-approved memory proposal tool. Defaults to false; the Superagent Home optional bundle enables it. */
+  proposals?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-superagent-memory -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-system-prompt -->
 <a id="deepseek-aidsh-system-prompt"></a>
 
@@ -5607,6 +5638,23 @@ export interface Config {
 export type TokenMeterConfig = Record<string, never>
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-token-meter -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-activity-recall -->
+<a id="deepseek-aidsh-tool-activity-recall"></a>
+
+## `@deepseek-ai/dsh-tool-activity-recall`
+
+- `inject`: `tools` · `sessionQuery`
+- `source`: [`packages/experimental/tool-activity-recall/src/index.ts`](../packages/experimental/tool-activity-recall/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned result bounds for one Activity-scoped recall call. */
+export interface Config {
+  /** Maximum matching Sessions returned by one call. Defaults to 20 and accepts 1..100. */
+  maxResults?: number
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-activity-recall -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-agent-team -->
 <a id="deepseek-aidsh-tool-agent-team"></a>
@@ -6092,6 +6140,31 @@ export interface Config {
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-skill -->
+
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-skill-authoring -->
+<a id="deepseek-aidsh-tool-skill-authoring"></a>
+
+## `@deepseek-ai/dsh-tool-skill-authoring`
+
+- `inject`: `skills` · `tools`
+- `source`: [`packages/experimental/tool-skill-authoring/src/index.ts`](../packages/experimental/tool-skill-authoring/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned isolated root, bounds, and watcher settings. */
+export interface Config {
+  /** Absolute managed skill root. Defaults to `$DSH_HOME/agent-skills`. */
+  directory?: string
+  /** Maximum characters in one SKILL.md. Defaults to 100000 and accepts 1..200000. */
+  maxSkillChars?: number
+  /** Maximum characters in one supporting file. Defaults to 1048576 and accepts 1..2000000. */
+  maxSupportingFileChars?: number
+  /** Maximum unresolved proposals retained in state. Defaults to 64 and accepts 1..256. */
+  maxPendingProposals?: number
+  /** Whether the managed root is watched for direct filesystem changes. Defaults to true. */
+  watch?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-skill-authoring -->
 
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-str-replace-editor -->
 <a id="deepseek-aidsh-tool-str-replace-editor"></a>
@@ -6963,6 +7036,7 @@ export interface Config {
 | `@deepseek-ai/dsh-session-telemetry` | — | [`packages/session/session-telemetry/src/index.ts`](../packages/session/session-telemetry/src/index.ts) |
 | `@deepseek-ai/dsh-session-title-llm` | — | [`packages/session/session-title-llm/src/index.ts`](../packages/session/session-title-llm/src/index.ts) |
 | `@deepseek-ai/dsh-ssh-helper-runtime` | — | [`packages/ssh/ssh-helper-runtime/src/index.ts`](../packages/ssh/ssh-helper-runtime/src/index.ts) |
+| `@deepseek-ai/dsh-superagent-home` | — | [`packages/experimental/superagent-home/src/index.ts`](../packages/experimental/superagent-home/src/index.ts) |
 | `@deepseek-ai/dsh-timeout` | — | [`packages/util/timeout/src/index.ts`](../packages/util/timeout/src/index.ts) |
 | `@deepseek-ai/dsh-tool-testkit` | — | [`packages/test-support/tool-testkit/src/index.ts`](../packages/test-support/tool-testkit/src/index.ts) |
 | `@deepseek-ai/dsh-typert-generator` | — | [`packages/typert/generator/src/index.ts`](../packages/typert/generator/src/index.ts) |

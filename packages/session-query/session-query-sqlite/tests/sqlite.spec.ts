@@ -586,6 +586,43 @@ describe('SQLite session search', () => {
     await expect(ctx.sessionQuery.searchSessions({ query: '*' })).resolves.toEqual({ items: [] })
   })
 
+  it('matches non-adjacent terms only in terms mode and preserves cwd authorization', async () => {
+    const ctx = await liveContext({ path: ':memory:', defaultLimit: 10, maxLimit: 10 })
+    await createLiveSession(ctx, {
+      id: brandString<SessionId>('non-adjacent'),
+      seed: messageEvents('Playtest evidence baseline', 10),
+      meta: { createdAt: 1, cwd: '/allowed' },
+    })
+    await createLiveSession(ctx, {
+      id: brandString<SessionId>('only-playtest'),
+      seed: messageEvents('Playtest only', 10),
+      meta: { createdAt: 1, cwd: '/allowed' },
+    })
+    await createLiveSession(ctx, {
+      id: brandString<SessionId>('only-baseline'),
+      seed: messageEvents('baseline only', 10),
+      meta: { createdAt: 1, cwd: '/allowed' },
+    })
+    await expect(ctx.sessionQuery.searchSessions({ query: 'Playtest baseline' })).resolves.toEqual({ items: [] })
+    const terms = await ctx.sessionQuery.searchSessions({ query: 'Playtest baseline', queryMode: 'terms' })
+    expect(terms.items.map(item => item.header.id)).toEqual([brandString<SessionId>('non-adjacent')])
+    await expect(ctx.sessionQuery.searchSessions({
+      query: 'Playtest baseline',
+      queryMode: 'terms',
+      sessionFilters: [{ kind: 'cwd', values: ['/other'] }],
+    })).resolves.toEqual({ items: [] })
+    const events = await ctx.sessionQuery.searchEvents({
+      sessionId: brandString<SessionId>('non-adjacent'),
+      query: 'Playtest baseline',
+      queryMode: 'terms',
+    })
+    expect(events.items).toHaveLength(1)
+    await expect(ctx.sessionQuery.searchEvents({
+      sessionId: brandString<SessionId>('non-adjacent'),
+      query: 'Playtest baseline',
+    })).resolves.toMatchObject({ items: [] })
+  })
+
   it('ranks live and persisted matches on one source-comparable contract', async () => {
     const persisted = header('z-persisted')
     TestPersistence.reset([

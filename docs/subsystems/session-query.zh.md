@@ -150,7 +150,7 @@ interface SessionEventSearchDocument extends SessionEventRecord {
 
 ## 全文搜索结果页
 
-整合后的 `ctx.sessionQuery` seam 提供两个全文搜索范围。`searchSessions()` 按匹配度最强的事件对语料库分组；`searchEvents()` 搜索单个会话。请求将不透明游标与规范化后的查询、元数据过滤器和结果数量上限绑定。提供方的元数据过滤器有意不包含事件文本扫描。
+整合后的 `ctx.sessionQuery` seam 提供两个全文搜索范围。`searchSessions()` 按匹配度最强的事件对语料库分组；`searchEvents()` 搜索单个会话。`queryMode` 默认选择字面短语匹配，或选择在同一个事件中匹配所有词。请求将不透明游标与规范化后的查询、元数据过滤器和结果数量上限绑定。提供方的元数据过滤器有意不包含事件文本扫描。
 
 ```ts type-equiv
 /** Provider-owned opaque continuation token returned by session search. */
@@ -158,10 +158,22 @@ type SessionSearchCursor = Branded<'SessionSearchCursor'>
 ```
 
 ```ts type-equiv
+/**
+ * How a search query is matched. `phrase` requires the normalized query as one
+ * adjacent FTS5 phrase; `terms` requires every whitespace-separated term in one
+ * event. Both modes treat the query as data and are combined with metadata
+ * filters, including Workspace `cwd` authorization.
+ */
+type SessionQueryMode = 'phrase' | 'terms'
+```
+
+```ts type-equiv
 /** Cross-session full-text search request. */
 interface SessionSearchRequest {
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Phrase matching (default) or every-term matching; both are data-safe. */
+  queryMode?: SessionQueryMode
   /** Logical-session predicates applied before event ranking. */
   sessionFilters?: readonly SessionResultFilter[]
   /** Event predicates applied before event ranking. */
@@ -180,6 +192,8 @@ interface SessionEventSearchRequest {
   sessionId: SessionId
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Phrase matching (default) or every-term matching; both are data-safe. */
+  queryMode?: SessionQueryMode
   /** Event predicates applied before ranking. */
   filters?: readonly SessionEventMetadataFilter[]
   /** Maximum events in this page. */

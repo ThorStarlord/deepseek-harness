@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Recuperación de Activity",
+    "description": "Herramienta de recuperación limitada por Activity sobre Sessions anteriores en las raíces de Workspace vinculadas al llamador."
+  }
+}

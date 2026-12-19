@@ -44,7 +44,7 @@ Status: proposed
 | [Dark Factory](https://github.com/ThorStarlord/dark-factory)，当前比较见[本 fork 基础文档](../../../../docs/fork-foundation.zh.md) | 持久任务权限、Campaign 转移、有界委派、证据接纳与协调、受保护集成和恢复。 | DSH 有相邻的 Goal、Workflow、Team、Session 和 sandbox 能力，但语义并不等同。保持 Dark Factory 独立。未来若要建立关系，必须在独立 Harness、类型化分层适配器或逐项能力整合中明确选择。 | 仓库为私有，检查过的源码元数据没有声明公开许可证。未经所有者授权不得复用源码。不得假定共用数据库、Goal 等同、权限继承或迁移授权。 |
 | [Sensemaking Skills](https://github.com/ThorStarlord/sensemaking-skills) 的 [README](https://github.com/ThorStarlord/sensemaking-skills/blob/main/README.md) 与 [MIT 许可证](https://github.com/ThorStarlord/sensemaking-skills/blob/main/LICENSE) | 通过可复用 Skill 进行本地仓库理解、带来源的知识、前瞻推理和可选构建指导。 | DSH 可加载 Skill，并提供 Session 查询、上下文、反馈和遥测。这些集成有用，但不等同于持久语义仓库模型。先将 Skill 或参考资料作为可选能力；只有验证出持久能力需求后，才考虑 DSH 插件。 | 源码将其描述为本地优先的 Python 工具和 Skill。跨项目迁移、长期知识质量、写入权限、保留策略和维护成本都需要直接评估；默认不将其作为核心依赖。 |
 | [Pi](https://github.com/earendil-works/pi) 的 [README](https://github.com/earendil-works/pi/blob/main/README.md) 与 [MIT 许可证](https://github.com/earendil-works/pi/blob/main/LICENSE) | 精简 agent 运行时、多 provider 模型 API、Skill、package 和扩展/插件机制。 | DSH 已在 [Pi 模型适配器](../../../../packages/llm/llm-pi-ai/README.zh.md)中使用 pi-ai。[Pi 扩展](2026-10-03-pi-extensions-bridge.zh.md)和 [Pi 插件](2026-10-03-pi-plugins-compatibility.zh.md)提案记录了兼容性差距，但都不是已发布的 bridge。只有在用户有实际需求时，才评估特定适配器或兼容级别。 | Pi 的 README 声明 Harness 没有内置权限系统，且部分 agent 能力不属于其核心。DSH 必须保留自身执行与权限控制。Pi 扩展和插件 API 的成熟度及 host 行为不同；使用前应重新检查具体版本并逐项测试支持能力。 |
-| [OpenCode](https://github.com/anomalyco/opencode)，DSH 的[请求恢复决策记录](../../implemented/architecture/2026-06-21-bounded-llm-request-recovery.zh.md)仅记录了有限比较 | 仅作有界请求恢复的比较来源。 | DSH 已自行管理 provider 失败、可见的重试尝试和持久重试状态。此前比较可辅助未来的特定评审；它没有发现 DSH 子系统缺口，也没有选定集成方案。 | 本文未记录对 OpenCode 的全面能力或许可证评估。若用于新决策，应先核验固定版本的上游源码及其许可证。 |
+| [OpenCode](https://github.com/anomalyco/opencode)，DSH 的[请求恢复决策记录](../../archived/architecture/2026-06-21-bounded-llm-request-recovery.md)仅记录了有限比较 | 仅作有界请求恢复的比较来源。 | DSH 已自行管理 provider 失败、可见的重试尝试和持久重试状态。此前比较可辅助未来的特定评审；它没有发现 DSH 子系统缺口，也没有选定集成方案。 | 本文未记录对 OpenCode 的全面能力或许可证评估。若用于新决策，应先核验固定版本的上游源码及其许可证。 |
 
 ### 暂定构建优先级
 
@@ -125,6 +125,16 @@ Status: proposed
 ### 如何选择下一项范围明确的责任
 
 仅在仓库证据支持时，才从本路线图选择一项用户或维护者结果。先检查当前 package 所有者及其文档行为。若涉及外部材料，检查候选来源与许可证。区分已有机制和实际缺口，并在选择设计前写明集成、权限和来源追踪要求。定义小而可观察的验收结果以及相关的仓库规定检查。若权限、依赖或用户价值仍不明确，应记录决策界限，而不是实现未经确认的假设。
+
+### 后续产品与能力集成
+
+所有者认可在保持 Superagent v1 为主要构建路径的同时规划[个人 agentic 开发环境](2026-12-09-personal-agentic-development-environment.zh.md)及[ECC 与 ECC2 能力集成计划](2026-12-09-ecc-ecc2-capability-integration.zh.md)。这些提案细化现有能力分类及路线图候选（[PR #74](https://github.com/ThorStarlord/deepseek-harness/pull/74)、[PR #81](https://github.com/ThorStarlord/deepseek-harness/pull/81)），不替代这些候选或增加 v1 完成条件。工程智力、开发运营、知识与学习、异构监督以及持续任务或产品组合工作是可调整的后续成果。优先采用原生组合和选择性适配，外部权属确有需要时考虑可选联邦式集成。认可规划不等于实施、合并、发布或扩大执行权限。
+
+所有者同时认可[自适应开发智力计划](2026-12-12-adaptive-developmental-intelligence.zh.md)。该计划增加 Hermes Agent、Harness²、SkillOpt 和 Mnemosyne，分别作为经验学习、harness 优化、Skill 演进与记忆的候选来源。Sensemaking 智力集成与 ECC 工程集成仍互为补充。新说明负责扩展后的能力组合、发展活动区分、后续顺序及有界实现标准；保留现有路线图能力分类和基于成果的里程碑，不将新顺序视为替代方案或强制流程。
+
+所有者同时认可[异构执行环境编排提案](2026-12-12-heterogeneous-execution-environment-orchestration.zh.md)，即自适应开发智力计划 H。它区分临时云工作区、持久远程 Host 与本地专门执行，并增加 Godot 无头验证、Ren'Py CLI 和 Superagent 云运行的独立可行性试点。环境感知放置、产物传输、混合证据及连续性属于后续机会，而非当前保证或新的 v1 前提。优先现有执行提供者及显式外部权限界限。
+
+所有者认可的[发展伙伴关系重构](2026-12-16-developmental-partnership-reconception.zh.md)依据 Generation 5 证据协调这些提案。它把个人发展伙伴关系确立为产品身份、持续监督为其当前实现、协调为组成能力，并记录八个发展问题、A/B/C 方案、来源关联理解恢复及负面的比较经济发现。Generation 5 仍是候选基线；该重构不启动 Generation 6，也不替代现有路线图能力分类。
 
 ## Alternatives considered
 

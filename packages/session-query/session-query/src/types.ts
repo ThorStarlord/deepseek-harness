@@ -264,10 +264,20 @@ export interface SessionSearchExecContext {
   signal?: AbortSignal
 }
 
+/**
+ * How a search query is matched. `phrase` requires the normalized query as one
+ * adjacent FTS5 phrase; `terms` requires every whitespace-separated term in one
+ * event. Both modes treat the query as data and are combined with metadata
+ * filters, including Workspace `cwd` authorization.
+ */
+export type SessionQueryMode = 'phrase' | 'terms'
+
 /** Cross-session full-text search request. */
 export interface SessionSearchRequest {
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Phrase matching (default) or every-term matching; both are data-safe. */
+  queryMode?: SessionQueryMode
   /** Logical-session predicates applied before event ranking. */
   sessionFilters?: readonly SessionResultFilter[]
   /** Event predicates applied before event ranking. */
@@ -284,6 +294,8 @@ export interface SessionEventSearchRequest {
   sessionId: SessionId
   /** Full-text query interpreted as data, never executable FTS syntax. */
   query: string
+  /** Phrase matching (default) or every-term matching; both are data-safe. */
+  queryMode?: SessionQueryMode
   /** Event predicates applied before ranking. */
   filters?: readonly SessionEventMetadataFilter[]
   /** Maximum events in this page. */

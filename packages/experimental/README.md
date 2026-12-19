@@ -41,6 +41,10 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`tool-session-query`](tool-session-query/README.md) | Workspace-authorized model session search, trace, and event reads | — |
 | [`session-search`](session-search/README.md) | Optional experimental global session search tools | — |
 | [`session-auto-resume`](session-auto-resume/README.md) | Optional resumption of the Sessions a Host restart interrupted, with a Web recovery card | `ctx.sessionAutoResume` |
+| [`superagent-memory`](superagent-memory/README.md) | Frozen, bounded, non-authoritative developmental memory prompt section | — |
+| [`tool-activity-recall`](tool-activity-recall/README.md) | Explicit Activity-scoped prior-session recall tool | — |
+| [`tool-skill-authoring`](tool-skill-authoring/README.md) | Owner-approved agent skill authoring, usage curation, and isolated managed skill root | — |
+| [`superagent-home`](superagent-home/README.md) | Optional Superagent Home preset with memory, skill authoring, and Activity-scoped recall | — |
 | [`ralph-bundle`](ralph-bundle/README.md) | Optional repeated delegation with an isolated workflow engine | — |
 | [`terminal-bundle`](terminal-bundle/README.md) | Optional global persistent terminal tools | — |
 | [`badge-skill-bundle`](badge-skill-bundle/README.md) | Optional powered-by-dsh badge skill | — |
