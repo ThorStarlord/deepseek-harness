@@ -41,6 +41,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@deepseek-ai/dsh-tool-session-query` | `session_event_read`, `session_event_search`, `session_event_trace`, `session_search`, `session_trace` | `ctx.tools`, `ctx.systemPrompt`, `ctx.sessionQuery`, `ctx.agents`, `a calling Agent for workspace authority` | `tool/call`, `tool/result` | - | The five read-only tools hide provider cursors and authorize every result from the immutable calling agent session. The package is opt-in; compositions that need enforced deadlines or bounded inline output also mount the generic timeout or spill policies. |
 | `@deepseek-ai/dsh-tool-activity-recall` | `activity_session_search` | `ctx.tools`, `ctx.sessionQuery`, `Home Activity and Workspace services for execution` | `tool/call`, `tool/result` | - | The opt-in recall tool requires an explicit Activity id, a caller Session linked to that Activity, and every linked Workspace root. The Superagent Home optional bundle adds it beside the general session-query tools. |
 | `@deepseek-ai/dsh-superagent-memory` | `memory_propose` | `ctx.tools`, `ctx.approval for owner acceptance`, `Home Activity services for Activity scope` | `tool/call`, `tool/result`, `accepted memory files`, `memory-proposals.jsonl`, `memory-state.json`, `memory-archive.jsonl` | - | The proposal tool is disabled by default. The Superagent Home optional bundle is the only shipped preset that enables it; every proposal still requires the owner approval seam before accepted memory changes. |
+| `@deepseek-ai/dsh-tool-skill-authoring` | `skill_curation`, `skill_manage` | `ctx.tools`, `ctx.skills`, `ctx.approval for owner acceptance`, `a writable isolated DSH skill root` | `tool/call`, `tool/result`, `managed skill files under the isolated root`, `skill state and proposals`, `archived skill trees`, `skills/change` | - | The owner-approved authoring tools and their isolated provider are shipped only in the Superagent Home optional bundle. The provider never shadows owner, project, or bundled skills; every create, patch, file change, remove, or deprecation requires the approval seam. Usage is recorded from model skill loads and user slash invocations; there is no background model review. |
 | `@deepseek-ai/dsh-experimental-tool-subagent-oar` | `subagent_oar` | `ctx.tools`, `ctx.subagents` | `tool/call`, `tool/result`, `parent subagent catalog and completion notices` | - | The subagent_oar tool selects among configured aliases for external providers. This catalog shows Codex and Claude Code aliases; each deployment chooses its providers. Native model and permission settings belong to the selected provider configuration. |
 | `@deepseek-ai/dsh-tool-subagent` | `list_subagent_models`, `subagent` | `ctx.tools`, `ctx.subagents`, `ctx.systemPrompt`, `ctx.sessionProjections`, `ctx.llm for model discovery and selected-route validation` | `tool/call`, `tool/result`, `child session events through the chosen provider` | `subagent`, `subagent_fork` | The load-time `toolName` selects the delegation name (default `subagent`); `modelSelection` adds optional route fields. `modelDiscovery` defaults off and registers shared discovery on one instance per scope. Web and Desktop presets enable spawn discovery and route fields and leave `subagent_fork` route fields disabled. The Host settings service records authorization for each new top-level Session; child Sessions inherit it. Without a recorded policy, discovery and explicit selection permit only the current parent route. Every delegation returns the child's name promptly; local children accept follow-ups, while external backends report their single execution automatically. |
 | `@deepseek-ai/dsh-tool-subagent-control` | `interrupt_agent`, `list_agents`, `send_message`, `wait_agent` | `ctx.tools`, `ctx.subagents`, `ctx.agents` | `tool/call`, `tool/result`, `child session events through ctx.subagents` | - | The shared control tools discover and contact agents in the subagent tree, interrupt owned descendants, and wait for input in the caller’s inbox. Provider-bound `tool-subagent` instances supply delegation tools. |
@@ -2105,6 +2106,95 @@ Propose a change to developmental memory. Supports add, patch, and supersede for
 Source: [`packages/experimental/superagent-memory/src/tool.ts`](../packages/experimental/superagent-memory/src/tool.ts)
 
 The proposal tool is disabled by default. The Superagent Home optional bundle is the only shipped preset that enables it; every proposal still requires the owner approval seam before accepted memory changes.
+
+<a id="deepseek-aidsh-tool-skill-authoring"></a>
+
+## `@deepseek-ai/dsh-tool-skill-authoring`
+
+### `skill_curation`
+
+Read the isolated agent-managed skill ledger. Returns lifecycle status, recorded model or slash-invocation load counts, last use, and Session/Activity origin for each managed skill. Use it before proposing create, patch, removal, or deprecation. Read-only; it never calls a model in the background.
+
+```json
+{
+  "type": "object",
+  "properties": {}
+}
+```
+
+Source: [`packages/experimental/tool-skill-authoring/src/tool.ts`](../packages/experimental/tool-skill-authoring/src/tool.ts)
+
+### `skill_manage`
+
+Propose an owner-approved change to an agent-managed skill. Actions: create a SKILL.md, patch or fully rewrite a managed file, write or remove a supporting file under references/, templates/, scripts/, or assets/, remove a managed skill into the archive, or deprecate it. Every mutation is staged as a durable proposal and applied only when the owner allows that exact proposal through the approval seam. The tool writes only under the isolated agent-managed DSH skill root; owner, project, and bundled skill roots are never modified. Use skill_curation to inspect recorded usage and source origin before proposing curation. No background model call is made.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "description": "Mutation to propose for an agent-managed skill.",
+      "enum": [
+        "create",
+        "patch",
+        "write_file",
+        "remove_file",
+        "remove",
+        "deprecate"
+      ]
+    },
+    "name": {
+      "type": "string",
+      "description": "Lowercase kebab-case skill name; create requires the SKILL.md frontmatter name to match."
+    },
+    "rationale": {
+      "type": "string",
+      "description": "Short reason the owner should accept this skill change."
+    },
+    "evidence": {
+      "type": "array",
+      "description": "Up to eight source references supporting the proposal.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "file_path": {
+      "type": "string",
+      "description": "Relative SKILL.md or supporting path under references/, templates/, scripts/, or assets/."
+    },
+    "content": {
+      "type": "string",
+      "description": "Full SKILL.md for create, or full SKILL.md replacement for a patch; mutually exclusive with old_text/new_text."
+    },
+    "file_content": {
+      "type": "string",
+      "description": "Full supporting-file content for write_file."
+    },
+    "old_text": {
+      "type": "string",
+      "description": "Exact text to replace in the target file; required for a targeted patch."
+    },
+    "new_text": {
+      "type": "string",
+      "description": "Replacement text for a targeted patch; may be empty."
+    },
+    "replace_all": {
+      "type": "boolean",
+      "description": "Replace every occurrence of old_text; otherwise old_text must occur exactly once."
+    }
+  },
+  "required": [
+    "action",
+    "name",
+    "rationale"
+  ]
+}
+```
+
+Source: [`packages/experimental/tool-skill-authoring/src/tool.ts`](../packages/experimental/tool-skill-authoring/src/tool.ts)
+
+The owner-approved authoring tools and their isolated provider are shipped only in the Superagent Home optional bundle. The provider never shadows owner, project, or bundled skills; every create, patch, file change, remove, or deprecation requires the approval seam. Usage is recorded from model skill loads and user slash invocations; there is no background model review.
 
 <a id="deepseek-aidsh-experimental-tool-subagent-oar"></a>
 

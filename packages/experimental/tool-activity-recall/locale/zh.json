@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Activity 召回",
+    "description": "在调用者关联的 Workspace 根目录中，按 Activity 范围召回历史 Session 的工具。"
+  }
+}

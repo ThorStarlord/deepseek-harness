@@ -1,7 +1,7 @@
 /** Bounded developmental-memory storage, proposal audit, and accepted-file rendering.
  * The owner-controlled MEMORY.md and USER.md files remain the accepted text;
  * Activity memory lives under one MEMORY.md per saved Activity, and a sidecar
- * state file carries stable entry identities and acceptance provenance. Every
+ * state file carries stable entry identities and acceptance origin. Every
  * mutation runs under one cross-process writer lock and refuses stale file
  * snapshots before replacing accepted content.
  * @module @deepseek-ai/dsh-superagent-memory/store
@@ -129,8 +129,8 @@ export interface MemoryActivityRef {
   id: string
 }
 
-/** Acceptance provenance retained for an accepted entry. */
-export interface MemoryEntryProvenance {
+/** Acceptance origin retained for an accepted entry. */
+export interface MemoryEntryOrigin {
   /** Proposal that produced the accepted content. */
   proposalId: string
   /** Session whose proposal was approved. */
@@ -157,7 +157,7 @@ interface MemoryEntryState {
   scope: MemoryScope
   activityId?: string
   contentHash: string
-  provenance: MemoryEntryProvenance
+  origin: MemoryEntryOrigin
 }
 
 interface MemoryStateFile {
@@ -169,7 +169,7 @@ interface MemoryEntryRef {
   id: string
   content: string
   accepted: boolean
-  provenance?: MemoryEntryProvenance
+  origin?: MemoryEntryOrigin
 }
 
 /** One durable proposal in the append-only audit log. */
@@ -395,7 +395,7 @@ function readBoundedSync(path: string, maxBytes: number): { text: string; trunca
   }
 }
 
-function isEntryProvenance(value: unknown): value is MemoryEntryProvenance {
+function isEntryOrigin(value: unknown): value is MemoryEntryOrigin {
   if (!isRecord(value)) return false
   return isString(value.proposalId)
     && isString(value.sourceSessionId)
@@ -416,7 +416,7 @@ function isMemoryEntryState(value: unknown): value is MemoryEntryState {
     && (value.scope === 'global' || value.scope === 'activity')
     && (value.activityId === undefined || isString(value.activityId))
     && isString(value.contentHash)
-    && isEntryProvenance(value.provenance)
+    && isEntryOrigin(value.origin)
 }
 
 function emptyState(): MemoryStateFile {
@@ -611,7 +611,7 @@ function entryRefs(
     const hash = sha256(content)
     const stateEntry = byHash.get(hash)?.shift()
     if (stateEntry !== undefined) {
-      return { id: stateEntry.id, content, accepted: true, provenance: stateEntry.provenance }
+      return { id: stateEntry.id, content, accepted: true, origin: stateEntry.origin }
     }
     const ownerHash = sha256(`${target.key}\0${content}`)
     const count = (ownerCounts.get(ownerHash) ?? 0) + 1
@@ -866,11 +866,11 @@ function checkCaps(
   }
 }
 
-function makeProvenance(
+function makeOrigin(
   proposal: MemoryProposalRecord,
   acceptedAt: string,
   supersedes?: string,
-): MemoryEntryProvenance {
+): MemoryEntryOrigin {
   return {
     proposalId: proposal.proposalId,
     sourceSessionId: proposal.sourceSessionId,
@@ -976,7 +976,7 @@ export class MemoryStore {
 
   /**
    * Stage one proposal under the writer lock. The accepted files never change.
-   * @param input - target, action, content, and provenance fields.
+   * @param input - target, action, content, and origin fields.
    * @returns the immutable proposal record waiting for owner acceptance.
    */
   async propose(input: MemoryProposalInput): Promise<MemoryProposalRecord> {
@@ -1083,7 +1083,7 @@ export class MemoryStore {
         scope: proposal.scope,
         ...proposal.activityId === undefined ? {} : { activityId: proposal.activityId },
         contentHash: sha256(action.newEntry),
-        provenance: makeProvenance(proposal, acceptedAt),
+        origin: makeOrigin(proposal, acceptedAt),
       }
     } else {
       nextState.entries[resultingId] = {
@@ -1092,7 +1092,7 @@ export class MemoryStore {
         scope: proposal.scope,
         ...proposal.activityId === undefined ? {} : { activityId: proposal.activityId },
         contentHash: sha256(proposal.content),
-        provenance: makeProvenance(proposal, acceptedAt, proposal.entryId),
+        origin: makeOrigin(proposal, acceptedAt, proposal.entryId),
       }
     }
     let archiveRecord: {
@@ -1102,7 +1102,7 @@ export class MemoryStore {
       entryId: string
       content: string
       contentHash: string
-      provenance: MemoryEntryProvenance | undefined
+      origin: MemoryEntryOrigin | undefined
       archivedAt: string
       reason: 'patch' | 'supersede'
       supersededBy: string | undefined
@@ -1116,7 +1116,7 @@ export class MemoryStore {
         entryId: archivedTarget.id,
         content: archivedTarget.content,
         contentHash: sha256(archivedTarget.content),
-        provenance: archivedTarget.provenance,
+        origin: archivedTarget.origin,
         archivedAt: acceptedAt,
         reason: proposal.action,
         supersededBy: proposal.action === 'supersede' ? resultingId : undefined,

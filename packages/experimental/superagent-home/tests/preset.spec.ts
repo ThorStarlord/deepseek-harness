@@ -18,6 +18,9 @@ describe('superagent home preset', () => {
       name: '@deepseek-ai/dsh-superagent-memory',
       config: { proposals: true },
     })
+    expect(plugins.find(plugin => plugin.id === 'tool-skill-authoring')).toMatchObject({
+      name: '@deepseek-ai/dsh-tool-skill-authoring',
+    })
     const recall = plugins.find(plugin => plugin.id === 'superagent-recall')
     expect(recall).toMatchObject({ name: 'cordis:group', group: true, isolate: { sessionQuery: true } })
     expect(entries(recall?.config).map(plugin => plugin.name)).toEqual([

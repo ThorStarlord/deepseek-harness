@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-superagent-home",
-  "description": "Optional Superagent Home preset with non-authoritative developmental memory, owner-approved memory proposals, and Activity-scoped session recall",
+  "description": "Optional Superagent Home preset with non-authoritative developmental memory, owner-approved memory and skill proposals, and Activity-scoped session recall",
   "version": "0.2.2-rc.1",
   "icon": "./icon.svg",
   "publishConfig": {
@@ -44,7 +44,8 @@
     "@deepseek-ai/dsh-session-query-sqlite": "workspace:*",
     "@deepseek-ai/dsh-superagent-memory": "workspace:*",
     "@deepseek-ai/dsh-tool-activity-recall": "workspace:*",
-    "@deepseek-ai/dsh-tool-session-query": "workspace:*"
+    "@deepseek-ai/dsh-tool-session-query": "workspace:*",
+    "@deepseek-ai/dsh-tool-skill-authoring": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:~"

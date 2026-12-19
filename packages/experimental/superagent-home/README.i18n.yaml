@@ -3,35 +3,35 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/superagent-home/README.md
 /:
-  en: 38220a4713d4ee79
-  zh: e31ce2f3457659ca
+  en: 91ef46c7f49dd3c0
+  zh: 9b38b3399a95287c
 /deepseek-ai-dsh-superagent-home:
   en: 5132f9fa9392ac61
   zh: 07f9f8d94e2c5e88
 /deepseek-ai-dsh-superagent-home/summary:
-  en: e50e3f360441c1e5
-  zh: bb1df170f5e48f2a
+  en: 06aef508de1f729d
+  zh: 98b0732809d598ed
 /deepseek-ai-dsh-superagent-home/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
 /deepseek-ai-dsh-superagent-home/use-this-package:
-  en: a62ca24e7a61ac8d
-  zh: 5e6dd74d622aa847
+  en: fcc535b4a310c551
+  zh: c29144e843da98dd
 /deepseek-ai-dsh-superagent-home/understand-the-implementation:
-  en: 746daf988336148c
-  zh: b6d12f827583a41a
+  en: 89c0be523cbebfbf
+  zh: 7c98309f3b8e944a
 /deepseek-ai-dsh-superagent-home/further-exploration:
-  en: 66b18e174cbcf737
-  zh: ce55312126620302
+  en: 07f882457e21128b
+  zh: 05b4330210ab4fed
 /deepseek-ai-dsh-superagent-home/model-experience:
-  en: 0722c44848ddc87c
-  zh: 1eafbad01de0394b
+  en: 7ab253f5b274063a
+  zh: 6d45dd8bdee2a072
 /deepseek-ai-dsh-superagent-home/model-experience/kv-cache-effect:
   en: 78b5fdc6fd1254a5
   zh: fda4fb92770da61d
 /deepseek-ai-dsh-superagent-home/known-limitations-and-deferred-work:
-  en: e18a85c5bf428639
-  zh: 7fa60cccac2241e2
+  en: 363f8e2357fe810e
+  zh: 9db8abeeb2ea60f4
 /deepseek-ai-dsh-superagent-home/known-limitations-and-deferred-work/dev-note:
-  en: 3b13530d43092f61
-  zh: c031a19ce6d0a1cd
+  en: 1e228fff17a26233
+  zh: 88afd9c426acaf29

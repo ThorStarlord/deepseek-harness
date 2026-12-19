@@ -73,6 +73,7 @@ import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
 import * as ToolSessionQuery from '@deepseek-ai/dsh-tool-session-query'
 import * as ToolActivityRecall from '@deepseek-ai/dsh-tool-activity-recall'
 import * as SuperagentMemory from '@deepseek-ai/dsh-superagent-memory'
+import * as ToolSkillAuthoring from '@deepseek-ai/dsh-tool-skill-authoring'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import BrowserUseRegistry from '@deepseek-ai/dsh-browser-use'
 import * as StagehandBrowserTools from '@deepseek-ai/dsh-experimental-browser-use-stagehand-native'
@@ -590,6 +591,25 @@ const TOOL_PACKAGES: ToolPackage[] = [
     },
     note:
       'The proposal tool is disabled by default. The Superagent Home optional bundle is the only shipped preset that enables it; every proposal still requires the owner approval seam before accepted memory changes.',
+  },
+  {
+    pkg: '@deepseek-ai/dsh-tool-skill-authoring',
+    dir: 'tool-skill-authoring',
+    source: {
+      skill_manage: 'packages/experimental/tool-skill-authoring/src/tool.ts',
+      skill_curation: 'packages/experimental/tool-skill-authoring/src/tool.ts',
+    },
+    requires: ['ctx.tools', 'ctx.skills', 'ctx.approval for owner acceptance', 'a writable isolated DSH skill root'],
+    writes: ['tool/call', 'tool/result', 'managed skill files under the isolated root', 'skill state and proposals', 'archived skill trees', 'skills/change'],
+    async mount(ctx) {
+      await ctx.plugin(SkillRegistry)
+      await ctx.plugin(ToolSkillAuthoring, {
+        directory: resolve(root, '.tmp', 'tool-catalog-skill-authoring'),
+        watch: false,
+      })
+    },
+    note:
+      'The owner-approved authoring tools and their isolated provider are shipped only in the Superagent Home optional bundle. The provider never shadows owner, project, or bundled skills; every create, patch, file change, remove, or deprecation requires the approval seam. Usage is recorded from model skill loads and user slash invocations; there is no background model review.',
   },
   {
     pkg: '@deepseek-ai/dsh-experimental-tool-subagent-oar',

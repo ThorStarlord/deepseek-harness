@@ -71,9 +71,9 @@ describe('superagent memory lifecycle', () => {
     const accepted = await store.accept(proposal)
     expect(readFileSync(join(directory, 'MEMORY.md'), 'utf8')).toContain('New note')
     const state = JSON.parse(readFileSync(join(directory, 'memory-state.json'), 'utf8')) as {
-      entries: Record<string, { provenance: { sourceSessionId: string; sourceEventSeq: number; proposalId: string } }>
+      entries: Record<string, { origin: { sourceSessionId: string; sourceEventSeq: number; proposalId: string } }>
     }
-    expect(state.entries[accepted.entryId]?.provenance).toMatchObject({
+    expect(state.entries[accepted.entryId]?.origin).toMatchObject({
       sourceSessionId: 'session-1',
       sourceEventSeq: 7,
       proposalId: proposal.proposalId,
@@ -138,10 +138,10 @@ describe('superagent memory lifecycle', () => {
       supersededBy: replaced.entryId,
     })
     const state = JSON.parse(readFileSync(join(directory, 'memory-state.json'), 'utf8')) as {
-      entries: Record<string, { provenance: { supersedes?: string } }>
+      entries: Record<string, { origin: { supersedes?: string } }>
     }
     expect(state.entries[newId]).toBeUndefined()
-    expect(state.entries[replaced.entryId]?.provenance.supersedes).toBe(newId)
+    expect(state.entries[replaced.entryId]?.origin.supersedes).toBe(newId)
     expect(store.renderSnapshot({ includeIds: true }).text).toContain('Replacement fact')
   })
 

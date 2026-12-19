@@ -67,8 +67,8 @@ function entryFrom(state: JsonObject): JsonObject {
   return entries[id] as JsonObject
 }
 
-function provenanceFrom(state: JsonObject): JsonObject {
-  return entryFrom(state).provenance as JsonObject
+function originFrom(state: JsonObject): JsonObject {
+  return entryFrom(state).origin as JsonObject
 }
 
 describe('superagent memory validation', () => {
@@ -227,17 +227,17 @@ describe('superagent memory validation', () => {
       (state) => { const entry = entryFrom(state); entry.scope = 'other' },
       (state) => { const entry = entryFrom(state); entry.activityId = 7 },
       (state) => { const entry = entryFrom(state); entry.contentHash = 7 },
-      (state) => { const entry = entryFrom(state); entry.provenance = [] },
-      (state) => { provenanceFrom(state).proposalId = 7 },
-      (state) => { provenanceFrom(state).sourceSessionId = 7 },
-      (state) => { provenanceFrom(state).sourceEventSeq = '7' },
-      (state) => { provenanceFrom(state).activityId = 7 },
-      (state) => { provenanceFrom(state).action = 'other' },
-      (state) => { provenanceFrom(state).acceptedAt = 7 },
-      (state) => { provenanceFrom(state).rationale = 7 },
-      (state) => { provenanceFrom(state).evidence = 'not an array' },
-      (state) => { provenanceFrom(state).evidence = [7] },
-      (state) => { provenanceFrom(state).supersedes = 7 },
+      (state) => { const entry = entryFrom(state); entry.origin = [] },
+      (state) => { originFrom(state).proposalId = 7 },
+      (state) => { originFrom(state).sourceSessionId = 7 },
+      (state) => { originFrom(state).sourceEventSeq = '7' },
+      (state) => { originFrom(state).activityId = 7 },
+      (state) => { originFrom(state).action = 'other' },
+      (state) => { originFrom(state).acceptedAt = 7 },
+      (state) => { originFrom(state).rationale = 7 },
+      (state) => { originFrom(state).evidence = 'not an array' },
+      (state) => { originFrom(state).evidence = [7] },
+      (state) => { originFrom(state).supersedes = 7 },
     ]
     for (const mutate of mutations) {
       const state = structuredClone(base)

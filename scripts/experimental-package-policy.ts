@@ -28,6 +28,7 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/superagent-memory': '@deepseek-ai/dsh-superagent-memory',
   'packages/experimental/tool-activity-recall': '@deepseek-ai/dsh-tool-activity-recall',
   'packages/experimental/superagent-home': '@deepseek-ai/dsh-superagent-home',
+  'packages/experimental/tool-skill-authoring': '@deepseek-ai/dsh-tool-skill-authoring',
 } satisfies Record<`packages/experimental/${string}`, `@deepseek-ai/dsh-${string}`>
 
 /** Legacy npm namespace, allowed only in `LEGACY_PREFIXED_EXPERIMENTAL_PACKAGE_DIRECTORIES`. */

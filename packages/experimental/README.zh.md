@@ -47,7 +47,8 @@ kind: "package-group"
 | [`session-search`](session-search/README.zh.md) | 可选实验性全局会话搜索工具 | — |
 | [`superagent-memory`](superagent-memory/README.zh.md) | 冻结、有界、非权威的发展型记忆提示词节 | — |
 | [`tool-activity-recall`](tool-activity-recall/README.zh.md) | 显式 Activity 范围历史会话召回工具 | — |
-| [`superagent-home`](superagent-home/README.zh.md) | 包含记忆与 Activity 范围召回的可选 Superagent Home 预设 | — |
+| [`tool-skill-authoring`](tool-skill-authoring/README.zh.md) | 需所有者批准的智能体技能编写、使用情况策展与隔离的管理技能根目录 | — |
+| [`superagent-home`](superagent-home/README.zh.md) | 包含记忆、技能编写与 Activity 范围召回的可选 Superagent Home 预设 | — |
 | [`ralph-bundle`](ralph-bundle/README.zh.md) | 带隔离 workflow 引擎的可选重复委派 | — |
 | [`terminal-bundle`](terminal-bundle/README.zh.md) | 可选全局持久终端工具 | — |
 | [`badge-skill-bundle`](badge-skill-bundle/README.zh.md) | 可选 powered-by-dsh 徽章技能 | — |

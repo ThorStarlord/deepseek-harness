@@ -1,0 +1,76 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/tool-skill-authoring/README.md
+/:
+  en: d034c72fd0eb3c32
+  zh: 4e95953703575561
+/deepseek-ai-dsh-tool-skill-authoring:
+  en: 895add8234a7f862
+  zh: a15886a3e0c55e80
+/deepseek-ai-dsh-tool-skill-authoring/summary:
+  en: 2fe96867eb01ec36
+  zh: b1ec7ce6662f867f
+/deepseek-ai-dsh-tool-skill-authoring/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 09388d293f9be9cb
+/deepseek-ai-dsh-tool-skill-authoring/use-this-package:
+  en: d9bd5c3d3811e7b0
+  zh: f5bfc38440e6e7fd
+/deepseek-ai-dsh-tool-skill-authoring/use-this-package/when-to-choose-it:
+  en: 3ceae01df2b5bea4
+  zh: fdeaaf3094c01cba
+/deepseek-ai-dsh-tool-skill-authoring/use-this-package/minimal-configuration:
+  en: 5af2430cbb2d1ec9
+  zh: b5ded18c2e6c42e4
+/deepseek-ai-dsh-tool-skill-authoring/understand-the-implementation:
+  en: d55d6070a3c1d894
+  zh: 4dc75430ef92624b
+/deepseek-ai-dsh-tool-skill-authoring/further-exploration:
+  en: 76ae4ed408d4d4dc
+  zh: dce1758d9cc66613
+/deepseek-ai-dsh-tool-skill-authoring/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/skill-management-tool:
+  en: 2c79684ee540692a
+  zh: 4aa1191fdd9347a0
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/skill-management-tool/what-the-model-sees:
+  en: 2f65a5f25a87c391
+  zh: 6f20f97cfa18c059
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/skill-management-tool/token-effect:
+  en: cac830ff035e4688
+  zh: 414cd0b47811be6d
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/skill-management-tool/kv-cache-effect:
+  en: 88e95e803cbe6d2d
+  zh: 052a6f1016bc7a52
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/curation-tool:
+  en: 8659ec2f3a41f365
+  zh: 39ae6a2a1bba95ff
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/curation-tool/what-the-model-sees:
+  en: 46e14f818cea7a6a
+  zh: 4f1d4e15d916fbff
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/curation-tool/token-effect:
+  en: 8aadc10b332c1c78
+  zh: ce78375578afa9e5
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/curation-tool/kv-cache-effect:
+  en: 9dbeb5d10d26d110
+  zh: f4fc8070cf441c93
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/tool-results:
+  en: beaabb79f229692a
+  zh: 8573891441963be4
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/tool-results/what-the-model-sees:
+  en: 0752a42144bfd2d0
+  zh: b8e58fcbfc7b0ce2
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/tool-results/token-effect:
+  en: c0d47a5b881f9b89
+  zh: 9de8f9727e630f47
+/deepseek-ai-dsh-tool-skill-authoring/model-experience/tool-results/kv-cache-effect:
+  en: bbdc5741ba27a7d9
+  zh: 2b2f2b2e876a84df
+/deepseek-ai-dsh-tool-skill-authoring/known-limitations-and-deferred-work:
+  en: d3a0160d8b194463
+  zh: 17623607fde80291
+/deepseek-ai-dsh-tool-skill-authoring/known-limitations-and-deferred-work/dev-note:
+  en: 330f1e38b99ca12c
+  zh: 1ddda085261a5c16

@@ -4496,6 +4496,31 @@ export interface Config {
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-skill -->
 
+<!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-skill-authoring -->
+<a id="deepseek-aidsh-tool-skill-authoring"></a>
+
+## `@deepseek-ai/dsh-tool-skill-authoring`
+
+- `inject`: `skills` · `tools`
+- `source`: [`packages/experimental/tool-skill-authoring/src/index.ts:28`](../packages/experimental/tool-skill-authoring/src/index.ts)
+
+```ts config-catalog
+/** Deployment-owned isolated root, bounds, and watcher settings. */
+export interface Config {
+  /** Absolute managed skill root. Defaults to `$DSH_HOME/agent-skills`. */
+  directory?: string
+  /** Maximum characters in one SKILL.md. Defaults to 100000 and accepts 1..200000. */
+  maxSkillChars?: number
+  /** Maximum characters in one supporting file. Defaults to 1048576 and accepts 1..2000000. */
+  maxSupportingFileChars?: number
+  /** Maximum unresolved proposals retained in state. Defaults to 64 and accepts 1..256. */
+  maxPendingProposals?: number
+  /** Whether the managed root is watched for direct filesystem changes. Defaults to true. */
+  watch?: boolean
+}
+```
+<!-- END GENERATED config-catalog:@deepseek-ai/dsh-tool-skill-authoring -->
+
 <!-- BEGIN GENERATED config-catalog:@deepseek-ai/dsh-tool-str-replace-editor -->
 <a id="deepseek-aidsh-tool-str-replace-editor"></a>
 

@@ -293,6 +293,7 @@
     { "path": "./packages/experimental/session-search" },
     { "path": "./packages/experimental/superagent-memory" },
     { "path": "./packages/experimental/tool-activity-recall" },
+    { "path": "./packages/experimental/tool-skill-authoring" },
     { "path": "./packages/experimental/superagent-home" },
     { "path": "./packages/experimental/ralph-bundle" },
     { "path": "./packages/experimental/terminal-bundle" },

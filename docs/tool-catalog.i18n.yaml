@@ -9,8 +9,8 @@
   en: 6cc2cd9ced70bb09
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 48d93dd418755d32
-  zh: 3f3ee3e86d875590
+  en: 25da112867012894
+  zh: 55f32a52288c0a44
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762
@@ -246,8 +246,17 @@
   en: 00445cee45ea8681
   zh: 00445cee45ea8681
 /tool-schema-catalog/deepseek-ai-dsh-superagent-memory/memory-propose:
-  en: 1202eeb2bcc5f8e7
-  zh: 24d04030e872c83a
+  en: 90070d06c2e65cba
+  zh: 6d852c291f986893
+/tool-schema-catalog/deepseek-ai-dsh-tool-skill-authoring:
+  en: 12ce383dc373583f
+  zh: 12ce383dc373583f
+/tool-schema-catalog/deepseek-ai-dsh-tool-skill-authoring/skill-curation:
+  en: c8d02f00b50476c9
+  zh: f4609e129f3ae2ce
+/tool-schema-catalog/deepseek-ai-dsh-tool-skill-authoring/skill-manage:
+  en: 27130c438b142c9b
+  zh: 11adb53fcb6647d9
 /tool-schema-catalog/deepseek-ai-dsh-experimental-tool-subagent-oar:
   en: 8daafae6faf7898e
   zh: 8daafae6faf7898e

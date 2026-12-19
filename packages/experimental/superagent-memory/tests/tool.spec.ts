@@ -271,7 +271,7 @@ describe('memory proposal tool', () => {
     }), exec(unlinked.session))).rejects.toMatchObject({ code: 'MEMORY_ACTIVITY_NOT_LINKED' })
   })
 
-  it('accepts an Activity memory proposal with Activity provenance and rejects malformed proposal args', async () => {
+  it('accepts an Activity memory proposal with Activity origin and rejects malformed proposal args', async () => {
     const directory = freshDirectory()
     const activityId = '11111111-1111-4111-8111-111111111111'
     const { session, requests, section, tool } = harness(directory, {
