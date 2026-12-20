@@ -71,6 +71,8 @@ Superagent Home 可选 bundle 设置 `proposals: true`；未设置时插件只�
 
 提示词节使用顺序 `850` 并禁用插值。快照按 Session 缓存在包私有的 `WeakMap` 中，因此已接受记忆只出现在后续 Session。威胁扫描基于模式且刻意保持狭窄；它不是沙箱或安全保证。
 
+插件还提供用于编排的只读/暂存服务 `superagentMemoryProposals`。`propose` 记录待决提案而不请求所有者批准，`snapshotForSession` 渲染带稳定条目 id 的已接受快照，`linkedActivityIds` 列出与 Session 关联的已保存 Activity。该服务绝不接受提案或改变已接受记忆；只有模型工具的显式所有者批准可以做到。
+
 </details>
 
 -----

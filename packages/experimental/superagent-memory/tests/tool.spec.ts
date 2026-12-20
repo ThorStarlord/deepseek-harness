@@ -75,6 +75,7 @@ function harness(directory: string, options: HarnessOptions = {}) {
     }
   const ctx = {
     effect: (register: () => unknown) => register(),
+    provide: () => () => {},
     get: (name: string) => {
       if (name === 'tools') return tools
       if (name === 'approval') return approval

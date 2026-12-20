@@ -32,12 +32,29 @@ import {
   MemoryStore,
   resolveMemoryStoreOptions,
   type MemoryActivityRef,
+  type MemoryProposalInput,
+  type MemoryProposalRecord,
   type MemorySnapshot,
   type MemorySnapshotOptions,
 } from './store.ts'
 import { registerMemoryProposalTool } from './tool.ts'
 
-export type { MemoryActivityRef, MemorySnapshotOptions } from './store.ts'
+export type {
+  MemoryActivityRef,
+  MemoryProposalInput,
+  MemoryProposalRecord,
+  MemorySnapshotOptions,
+} from './store.ts'
+
+/** Read/stage-only memory port consumed by the proposal-only Superagent Home curator. */
+export interface MemoryProposalService {
+  /** Stage one proposal without requesting owner approval or changing accepted memory. */
+  propose(input: MemoryProposalInput): Promise<MemoryProposalRecord>
+  /** Render the current accepted snapshot, including stable entry ids, for one source Session. */
+  snapshotForSession(sessionId: SessionId): string
+  /** Saved Activity ids currently linked to one source Session. */
+  linkedActivityIds(sessionId: SessionId): string[]
+}
 
 /** Cordis plugin name used by Loader diagnostics. */
 export const name = 'superagent-memory'
@@ -112,6 +129,14 @@ export function apply(ctx: Context, config: Config): void {
   const options = resolveMemoryStoreOptions(config)
   const store = new MemoryStore(options)
   const snapshots = new WeakMap<Session, MemorySnapshot>()
+  ctx.provide('superagentMemoryProposals', {
+    propose: (input: MemoryProposalInput) => store.propose(input),
+    snapshotForSession: (sessionId: SessionId) => store.renderSnapshot({
+      includeIds: true,
+      linkedActivities: linkedActivities(ctx, sessionId),
+    }).text,
+    linkedActivityIds: (sessionId: SessionId) => linkedActivities(ctx, sessionId).map(activity => activity.id),
+  } satisfies MemoryProposalService)
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'superagent:developmental-memory',
     order: 850,

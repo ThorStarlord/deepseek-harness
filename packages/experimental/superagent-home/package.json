@@ -1,6 +1,6 @@
 {
   "name": "@deepseek-ai/dsh-superagent-home",
-  "description": "Optional Superagent Home preset with non-authoritative developmental memory, owner-approved memory and skill proposals, and Activity-scoped session recall",
+  "description": "Optional Superagent Home preset with developmental memory, owner-approved proposals, Activity-scoped recall, and opt-in proposal-only curation",
   "version": "0.2.2-rc.1",
   "icon": "./icon.svg",
   "publishConfig": {
@@ -19,6 +19,10 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./curator": {
+      "types": "./lib/types/curator.d.ts",
+      "default": "./lib/types/curator.js"
+    },
     "./presets/superagent-home.patch.yml": "./presets/superagent-home.patch.yml",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
@@ -30,6 +34,7 @@
     "locale/*.json",
     "lib/index.js",
     "presets/superagent-home.patch.yml",
+    "lib/types/**/*.js",
     "lib/types/**/*.d.ts"
   ],
   "license": "MIT",
@@ -45,12 +50,29 @@
     "@deepseek-ai/dsh-superagent-memory": "workspace:*",
     "@deepseek-ai/dsh-tool-activity-recall": "workspace:*",
     "@deepseek-ai/dsh-tool-session-query": "workspace:*",
-    "@deepseek-ai/dsh-tool-skill-authoring": "workspace:*"
+    "@deepseek-ai/dsh-tool-skill-authoring": "workspace:*",
+    "@deepseek-ai/schemastery": "workspace:~"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-brand": "workspace:*",
+    "@deepseek-ai/dsh-command-home-activity": "workspace:*",
+    "@deepseek-ai/dsh-commands": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
+    "@deepseek-ai/dsh-session": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "workspace:~"
+    "@deepseek-ai/cordis": "workspace:~",
+    "@deepseek-ai/dsh-agent": "workspace:*",
+    "@deepseek-ai/dsh-agent-loop-testkit": "workspace:*",
+    "@deepseek-ai/dsh-brand": "workspace:*",
+    "@deepseek-ai/dsh-command-home-activity": "workspace:*",
+    "@deepseek-ai/dsh-commands": "workspace:*",
+    "@deepseek-ai/dsh-llm": "workspace:*",
+    "@deepseek-ai/dsh-session": "workspace:*",
+    "@deepseek-ai/dsh-skill": "workspace:*",
+    "@deepseek-ai/dsh-tools": "workspace:*"
   }
 }

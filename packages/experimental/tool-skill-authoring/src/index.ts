@@ -14,6 +14,9 @@ import {
   SKILL_PROVIDER_NAME,
   SkillStore,
   resolveSkillAuthoringOptions,
+  type SkillAuthoringSnapshot,
+  type SkillProposalInput,
+  type SkillProposalRecord,
 } from './store.ts'
 import { ManagedSkillProvider } from './provider.ts'
 import { registerSkillAuthoringTools } from './tool.ts'
@@ -23,6 +26,16 @@ export const name = 'tool-skill-authoring'
 
 /** Services required for the isolated provider and model-facing authoring tools. */
 export const inject = ['skills', 'tools']
+
+/** Read/stage-only skill port consumed by the proposal-only Superagent Home curator. */
+export interface SkillProposalService {
+  /** Stage one proposal without requesting owner approval or changing managed skill files. */
+  propose(input: SkillProposalInput): Promise<SkillProposalRecord>
+  /** Read the managed-skill and proposal ledger for reviewer context. */
+  snapshot(): Promise<SkillAuthoringSnapshot>
+}
+
+export type { SkillAuthoringSnapshot, SkillProposalInput, SkillProposalRecord } from './store.ts'
 
 /** Deployment-owned isolated root, bounds, and watcher settings. */
 export interface Config {
@@ -58,6 +71,10 @@ export function apply(ctx: Context, config: Config = {}): void {
   const options = resolveSkillAuthoringOptions(config)
   let invalidate: (() => void) | undefined
   const store = new SkillStore(options, () => { invalidate?.() })
+  ctx.provide('superagentSkillProposals', {
+    propose: (input: SkillProposalInput) => store.propose(input),
+    snapshot: () => store.snapshot(),
+  } satisfies SkillProposalService)
   let baseProvider: FileSystemSkillProvider | undefined
   ctx.skills.registerProvider((control) => {
     invalidate = control.invalidate

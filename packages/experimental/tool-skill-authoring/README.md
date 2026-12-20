@@ -62,6 +62,8 @@ The plugin registers its own `FileSystemSkillProvider` for `$DSH_HOME/agent-skil
 
 The curation tool reads the same ledger and reports lifecycle status, recorded load counts, last use, and source Session/Activity ids. Usage is recorded from `skill` tool calls and user slash invocations that reach the skill catalog. The package adds no prompt section, no autonomous review, and no model traffic of its own.
 
+The plugin also provides `superagentSkillProposals`, a read/stage-only service for orchestration. `propose` records the same pending proposal without opening the owner approval prompt, and `snapshot` returns the managed-skill and proposal ledger. The service never applies a proposal or changes skill files; owner approval remains with the `skill_manage` tool.
+
 The threat scanner recognizes prompt-injection markers, control characters, destructive deletion, disk-formatting and fork-bomb commands, remote download execution, credential reads, and common persistence commands. It is intentionally pattern-based and cannot prove that a skill is safe.
 
 </details>

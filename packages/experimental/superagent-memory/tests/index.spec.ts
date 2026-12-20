@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -7,7 +7,7 @@ import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as SuperagentMemory from '@deepseek-ai/dsh-superagent-memory'
-import { apply, renderMemorySnapshot } from '@deepseek-ai/dsh-superagent-memory'
+import { apply, renderMemorySnapshot, type MemoryProposalService } from '@deepseek-ai/dsh-superagent-memory'
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -26,9 +26,14 @@ function withStore(entries: Record<string, string>): string {
 
 function fakeContext(services: Record<string, unknown> = {}) {
   let section: { text: (assembly: { agent?: { session: { id: string } } }) => string } | undefined
+  const provided: Record<string, unknown> = {}
   const warnings: string[] = []
   const context = {
     effect: (register: () => unknown) => register(),
+    provide: (name: string, value: unknown) => {
+      provided[name] = value
+      return () => {}
+    },
     get: (name: string) => services[name],
     logger: { warn: (message: string) => { warnings.push(message) } },
     systemPrompt: {
@@ -38,7 +43,7 @@ function fakeContext(services: Record<string, unknown> = {}) {
       },
     },
   }
-  return { context: context as never, section: () => section!, warnings }
+  return { context: context as never, section: () => section!, warnings, provided }
 }
 
 describe('superagent memory', () => {
@@ -323,5 +328,33 @@ describe('superagent memory', () => {
     await fiber.dispose()
     const after = await ctx.systemPrompt.assemble({ agent, scope: agent })
     expect(after.sections.some(section => section.name === 'superagent:developmental-memory')).toBe(false)
+  })
+
+  it('exposes staging-only proposals, accepted snapshots, and linked Activity ids', async () => {
+    const activityId = '66666666-6666-4666-8666-666666666666'
+    const directory = withStore({ 'MEMORY.md': 'Global note.' })
+    mkdirSync(join(directory, 'activities', activityId), { recursive: true })
+    writeFileSync(join(directory, 'activities', activityId, 'MEMORY.md'), 'Linked Activity note.', 'utf8')
+    const { context, provided } = fakeContext({
+      homeActivities: { list: () => [{ id: activityId, name: 'Linked Activity' }] },
+      homeActivityAssociations: { get: () => ({ sessionIds: ['session-one'] }) },
+    })
+    apply(context, { directory, maxChars: 4000 })
+    const service = provided.superagentMemoryProposals as MemoryProposalService
+    expect(service.linkedActivityIds('session-one' as never)).toEqual([activityId])
+    expect(service.linkedActivityIds('unlinked' as never)).toEqual([])
+    const snapshot = service.snapshotForSession('session-one' as never)
+    expect(snapshot).toContain('[owner-')
+    expect(snapshot).toContain('Linked Activity note.')
+    const record = await service.propose({
+      target: 'memory',
+      scope: 'global',
+      action: 'add',
+      content: 'Staged note.',
+      rationale: 'A reusable fact was stated.',
+      sourceSessionId: 'session-one',
+    })
+    expect(record.proposalId).toBeTypeOf('string')
+    expect(readFileSync(join(directory, 'MEMORY.md'), 'utf8')).toBe('Global note.')
   })
 })

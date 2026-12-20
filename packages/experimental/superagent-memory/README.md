@@ -71,6 +71,8 @@ Proposal staging validates target, scope, action, and caps before writing a prop
 
 The prompt section uses order `850` and disables interpolation. The snapshot is cached per Session in a package-owned `WeakMap`, so accepted memory appears only in a later Session. Threat scanning is pattern-based and intentionally narrow; it is not a sandbox or a security guarantee.
 
+The plugin also provides `superagentMemoryProposals`, a read/stage-only service for orchestration. `propose` records a pending proposal without requesting owner approval, `snapshotForSession` renders the accepted snapshot with stable entry ids, and `linkedActivityIds` lists the saved Activities linked to a Session. The service never accepts a proposal or changes accepted memory; only the model tool's explicit owner approval can do that.
+
 </details>
 
 -----
