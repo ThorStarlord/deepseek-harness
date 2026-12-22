@@ -64,7 +64,9 @@ Issue #97 报告了反复的外部审查与提示转交、四次协调者尝试�
 | B：以 Hermes 为中心的监督 | Hermes profile 记忆与 Session 回忆拥有监督连续性与回忆。 | DSH 仍是执行与授权所有者；支出作为受治理证据到达 Hermes，而不是作为 Hermes 的计量权限。 | 仅当测量到的 Hermes 连续性收益值得联邦时才作为候选。 |
 | C：组合式发展伙伴关系 | 产品级体验与权限规则集合，可通过 A 或 B 实现；紧凑的来源关联简报跨所选监督者保留理解。 | 实现的既存原生所有者保持权威；组合不创建新运行时。 | 推荐产品设计；当前实现是 A。 |
 
-[异构执行提案](2026-12-12-heterogeneous-execution-environment-orchestration.zh.md)与[自适应发展智能计划](2026-12-12-adaptive-developmental-intelligence.zh.md)仍然相关。两者都没有选择 Hermes 作为依赖。Hermes 记忆与回忆作为隔离的原生机制[有证据支持](../../../../apps/cli/config/examples/persistent-supervision/VERIFICATION.md)，但没有联邦控制面、实时模型推理或 DSH 权限转移。
+[异构执行提案](2026-12-12-heterogeneous-execution-environment-orchestration.zh.md)与[自适应发展智能计划](2026-12-12-adaptive-developmental-intelligence.zh.md)仍然相关。两者都没有选择 Hermes 运行时作为依赖。在 `sync/rc4` 上，可选且默认关闭的 [`@deepseek-ai/dsh-superagent-home`](../../../../packages/experimental/superagent-home/README.zh.md) bundle 以实验形式提供选定 Hermes Agent 能力的 DSH 原生实现：`MEMORY.md`/`USER.md` 记忆与需所有者批准的 `memory_propose`、按 Activity 范围的 SQLite FTS5 `activity_session_search`、需所有者批准的 `skill_manage`/`skill_curation`，以及需显式启用的仅提案 curator。该 curator 通过 token meter 执行估算性硬 token 包络（包括每个请求的输出额度）；额度耗尽或用量未知时拒绝后续请求；它暂存提案但不能接受，且本检出没有专门接受其暂存记录的所有者流程。自主无预算后台循环和消息网关尚未提取。Hermes profile 记忆不是 DSH 批准，也不存在以 Hermes 为中心的控制面。
+
+`dsh-v0.3.0-rc.4` 树提供可选的 Change requests & worktrees、Connectors、Auto review、Timeline 和 Session auto-resume，按需安装的 Codex 与 Claude Code subagent bundle，以及默认开启的 Computer use。这些是执行基础；它们不提供仍待完成的持续监督体验、所有者确认的目标派发或比较证据。
 
 ### Ownership of persistent supervisory state
 
@@ -107,7 +109,7 @@ Issue #97 报告了反复的外部审查与提示转交、四次协调者尝试�
 
 ### Continuation strategy
 
-继续把 Generation 5 作为候选基线。不要仅因文档与包机制改进就启动 Generation 6。值得进行的下一步是：通过原生路径完成一项真正的所有者确认有界目标责任；使用来源关联简报发起后继并在稍后交互中核对报告；将所有者注意力与支出同普通直接 agent 基线比较；仅当 Hermes 联邦明显减少报告转交且保留 DSH 权限时才评估它。只有在该接收证据之后才扩展到多个项目。
+继续把 Generation 5 作为候选基线。不要仅因文档与包机制改进就启动 Generation 6。值得进行的下一步是：通过原生路径完成一项真正的所有者确认有界目标责任；使用来源关联简报发起后继并在稍后交互中核对报告；将所有者注意力与支出同普通直接 agent 基线比较；仅当 Hermes 联邦明显减少报告转交且保留 DSH 权限时才评估它。只有在该接收证据之后才扩展到多个项目。[已草拟的比较协议](../testing/2026-12-22-superagent-home-supervision-comparison.zh.md)为该项比较固定一个任务及停止、指标与决策规则；该协议尚未执行。
 
 ## Alternatives considered
 

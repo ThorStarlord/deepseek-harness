@@ -14,6 +14,10 @@ Status: proposed
 
 [发展伙伴关系重构](2026-12-16-developmental-partnership-reconception.zh.md)依据 Generation 5 证据修订本提案。主导产品是个人发展伙伴；持续监督是其当前实现；协调是组成能力。本说明保留产品方向与所有者体验纲要；重构拥有八个问题的回顾、A/B/C 架构方案、持久理解恢复与比较经济发现。
 
+### sync/rc4 上的当前实现基础
+
+在 `sync/rc4` 上，[路线图状态](2026-11-10-modular-coding-environment-roadmap.zh.md)记录了当前实验性与原生能力。选定的 Hermes Agent 记忆、回忆、Skill 编写与提案整理能力以实验形式存在于可选且默认关闭的 Superagent Home bundle 中；自主无预算后台循环和消息网关尚未提取。原生 `dsh-v0.3.0-rc.4` 提供可选的 Change requests & worktrees、Connectors、Auto review、Timeline 和 Session auto-resume，按需安装的 Codex 与 Claude Code subagent bundle，以及默认开启的 Computer use。这些是执行基础；它们并未确立无需手动转交报告的协调多仓库目标过程，也未确立 Superagent 对 worktree、重启与授权的监督。
+
 ### 所有者体验
 
 所有者要求协调修改两个仓库。Superagent 恢复目标和相关约束，识别依赖，选择适当专家和方法，形成有界职责，通过现有协调机制委派，收集可追溯来源的结果，并区分自报结果与已验证效果。它安排有依据的评审和修正，并提出或执行下一项获授权的行动。所有者无需转述报告即可检查职责、分支、证据及待决事项。这是目标使用过程，而非已发布行为的声明。

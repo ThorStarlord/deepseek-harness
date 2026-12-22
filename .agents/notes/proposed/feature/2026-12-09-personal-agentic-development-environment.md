@@ -14,6 +14,10 @@ Develop a personal agentic development environment specialized in software devel
 
 The [developmental partnership reconception](2026-12-16-developmental-partnership-reconception.md) revises this proposal from the Generation 5 evidence. The governing product is a personal developmental partner; persistent supervision is its immediate realization; coordination is a constituent. This note retains the product direction and owner-experience outline; the reconception owns the eight-problem retrospective, architectural alternatives A/B/C, persistent-understanding recovery and comparative economy findings.
 
+### Current implementation substrate on sync/rc4
+
+On `sync/rc4`, the [roadmap status](2026-11-10-modular-coding-environment-roadmap.md) records the current experimental and native capabilities. Selected Hermes Agent memory, recall, skill-authoring, and proposal-curation capabilities exist experimentally in the optional, switched-off Superagent Home bundle; autonomous unbudgeted background loops and the messaging gateway are not extracted. Native `dsh-v0.3.0-rc.4` provides optional Change requests & worktrees, Connectors, Auto review, Timeline, and Session auto-resume, on-demand Codex and Claude Code subagent bundles, and default-on Computer use. These are execution substrate; they do not establish the target journey of coordinated multi-repository work without manual report transfer or Superagent supervision of worktrees, restarts, and authorization.
+
 ### Owner experience
 
 The owner requests a coordinated change across two repositories. Superagent recovers the objective and relevant constraints, identifies dependencies, selects appropriate specialists and methods, formulates bounded responsibilities, delegates through existing coordination mechanisms, collects attributable results and distinguishes self-reports from verified effects. It arranges warranted review and correction and proposes or performs the next authorized action. The owner can inspect responsibility, branch, evidence and pending decision without relaying reports. This is a target journey, not a statement of shipped behavior.

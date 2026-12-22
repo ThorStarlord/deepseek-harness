@@ -1,0 +1,31 @@
+# Bilingual-pair consistency record for 2026-12-22-superagent-home-supervision-comparison.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/proposed/testing/2026-12-22-superagent-home-supervision-comparison.md
+/agent-note-superagent-home-supervision-comparison-protocol:
+  en: bff8f2cda5f86593
+  zh: a0ec768fd4cf9bdd
+/agent-note-superagent-home-supervision-comparison-protocol/problem:
+  en: cb580b960d821b73
+  zh: 4198b1e10e1678a9
+/agent-note-superagent-home-supervision-comparison-protocol/proposal:
+  en: 8d3cc89acf32f266
+  zh: d7f232be91f4806a
+/agent-note-superagent-home-supervision-comparison-protocol/proposal/arms-and-controls:
+  en: 7750db625e320239
+  zh: d4bda159f53e3b5f
+/agent-note-superagent-home-supervision-comparison-protocol/proposal/budget-and-stop-caps:
+  en: 7889aa47bdc5737a
+  zh: 52ab9fda73dd39d9
+/agent-note-superagent-home-supervision-comparison-protocol/proposal/metrics-and-pass-fail-rule:
+  en: 3fd93049d2fe8e8c
+  zh: 1efa4eb13ba33170
+/agent-note-superagent-home-supervision-comparison-protocol/alternatives-considered:
+  en: 297b3798eb38aef5
+  zh: eeb9b808ef57cc6f
+/agent-note-superagent-home-supervision-comparison-protocol/acceptance-criteria:
+  en: 6c6686b8fe03189c
+  zh: 2fd7af7ff79c95fb
+/agent-note-superagent-home-supervision-comparison-protocol/risks:
+  en: 404b1450a52fd0d6
+  zh: 242245ac4a1b0479
