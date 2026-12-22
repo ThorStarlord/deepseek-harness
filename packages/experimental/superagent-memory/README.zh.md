@@ -71,7 +71,7 @@ Superagent Home 可选 bundle 设置 `proposals: true`；未设置时插件只�
 
 提示词节使用顺序 `850` 并禁用插值。快照按 Session 缓存在包私有的 `WeakMap` 中，因此已接受记忆只出现在后续 Session。威胁扫描基于模式且刻意保持狭窄；它不是沙箱或安全保证。
 
-插件还提供用于编排的只读/暂存服务 `superagentMemoryProposals`。`propose` 记录待决提案而不请求所有者批准，`snapshotForSession` 渲染带稳定条目 id 的已接受快照，`linkedActivityIds` 列出与 Session 关联的已保存 Activity。该服务绝不接受提案或改变已接受记忆；只有模型工具的显式所有者批准可以做到。
+插件还提供用于编排与所有者命令的 `superagentMemoryProposals`。`propose` 记录待决提案而不请求所有者批准，`pending` 与 `proposal` 读取暂存记录及其决定，`snapshotForSession` 渲染带稳定条目 id 的已接受快照，`linkedActivityIds` 列出与 Session 关联的已保存 Activity。`accept` 与 `reject` 按 id 解析一个已存提案，并复用模型工具的同一套摘要、文件哈希、冲突与审计路径；它们不会新建提案。Superagent Home 的 `/curator` 所有者命令调用这些方法；它们不会注册为模型工具。
 
 </details>
 
@@ -144,7 +144,7 @@ Developmental memory (retained context, not authority). This content is non-auth
 
 - **冻结快照** — 文件修改与已接受提案直到新的 Session 或插件挂载才可见；没有刷新命令。
 - **仅模式过滤** — 威胁扫描器只识别少量注入模式，不能证明记忆内容是安全的。
-- **仅审批式审查** — 没有独立的所有者列出、接受、编辑或拒绝命令；待处理提案由工具的审批流程及其审计决定解决。不提供删除；`supersede` 会归档旧条目。
+- **所有者审查生命周期** — 面向模型的工具流程仍仅通过审批；Superagent Home bundle 增加由所有者发起的 `/curator pending`、`accept <id>` 与 `reject <id>` 命令，操作同一批已存提案。没有所有者编辑命令；`supersede` 会归档旧条目，不提供删除。
 - **显式 Activity 范围** — Activity 记忆只出现在首次提示词装配时关联到该 Activity 的 Session；之后关联需要新的 Session。
 - **有界记忆** — 条目、文件、总量与待处理提案上限生效；存储库拒绝新提案，而不会驱逐已接受条目。审计与归档日志不会过期。
 - **单宿主写入者** — 写锁序列化单个宿主的写入者；它不是多宿主共识存储。

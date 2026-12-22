@@ -71,7 +71,7 @@ Proposal staging validates target, scope, action, and caps before writing a prop
 
 The prompt section uses order `850` and disables interpolation. The snapshot is cached per Session in a package-owned `WeakMap`, so accepted memory appears only in a later Session. Threat scanning is pattern-based and intentionally narrow; it is not a sandbox or a security guarantee.
 
-The plugin also provides `superagentMemoryProposals`, a read/stage-only service for orchestration. `propose` records a pending proposal without requesting owner approval, `snapshotForSession` renders the accepted snapshot with stable entry ids, and `linkedActivityIds` lists the saved Activities linked to a Session. The service never accepts a proposal or changes accepted memory; only the model tool's explicit owner approval can do that.
+The plugin also provides `superagentMemoryProposals` for orchestration and owner commands. `propose` records a pending proposal without requesting owner approval, `pending` and `proposal` read staged records and their decisions, `snapshotForSession` renders the accepted snapshot with stable entry ids, and `linkedActivityIds` lists the saved Activities linked to a Session. `accept` and `reject` resolve one stored proposal by id and use the same digest, file-hash, conflict, and audit paths as the model tool; they do not create a new proposal. The Superagent Home `/curator` owner commands call these methods; they are not registered as model tools.
 
 </details>
 
@@ -144,7 +144,7 @@ Append-only result text follows the reusable request prefix and does not invalid
 
 - **Frozen snapshot** — file changes and accepted proposals are not observed until a new Session or plugin mount; there is no refresh command.
 - **Pattern-only filtering** — the threat scanner recognizes a small set of injection patterns and cannot establish that memory content is safe.
-- **Approval-only review** — there is no separate owner list, accept, edit, or reject command; pending proposals are resolved by the tool's approval flow and its audit decisions. Delete is not offered; supersede archives the old entry.
+- **Owner-review lifecycle** — the model-facing tool flow remains approval-only; the Superagent Home bundle adds owner-initiated `/curator pending`, `accept <id>`, and `reject <id>` commands over the same stored proposals. There is no owner edit command; supersede archives the old entry and delete is not offered.
 - **Explicit Activity scope** — Activity memory appears only for a Session linked to that Activity at its first prompt assembly; linking later requires a new Session.
 - **Bounded memory** — entry, file, total, and pending-proposal caps hold; the store refuses new proposals instead of evicting accepted entries. Audit and archive logs do not expire.
 - **Single-host writers** — the writer lock serializes one host's writers; it is not a multi-host consensus store.

@@ -29,7 +29,7 @@ kind: "package-bundle"
 
 预设包含标准工具与提示词，并加入记忆节、所有者批准的记忆提案工具、所有者批准的技能编写工具和 Activity 范围召回。记忆文件位于 `$DSH_HOME/memories`；应在启动应使用这些内容的 Session 前写入种子文件或使用提案工具。智能体编写的技能位于 `$DSH_HOME/agent-skills`；每次创建、修补、移除或弃用都需要所有者批准。召回索引在首次搜索时打开 `$DSH_HOME/storages/session-query-superagent.sqlite`。
 
-bundle 的顶层 `superagent-curator` 行默认通过 `enabled: false` 关闭。启用该行后，完成的顶层 `superagent-home` 回合会在稳定后调度复审（`settleMs` 默认 `120000`）；也可在此类 Session 中运行 `/curator review` 立即显式复审一次。策展器在宿主的硬性 token 支出守卫下启动隔离的复审者（`perRunHardTokenEnvelope` 默认 `80000`；`maxOutputTokens` 默认 `1024`），只允许调用 `curator_memory_propose` 与 `curator_skill_manage` 两个暂存工具，且每次最多暂存 `maxProposalsPerRun` 个提案（默认 `6`）。它最多复审 `maxTranscriptChars` 个会话记录字符（默认 `24000`），并使用来源 Session 的模型，除非同时配置了 `provider` 与 `model`。暂存的提案保持待决，直到所有者逐个批准；复审绝不接受记忆，也不改变受管理的技能文件。
+bundle 的顶层 `superagent-curator` 行默认通过 `enabled: false` 关闭。启用该行后，完成的顶层 `superagent-home` 回合会在稳定后调度复审（`settleMs` 默认 `120000`）；也可在此类 Session 中运行 `/curator review` 立即显式复审一次。策展器在宿主的硬性 token 支出守卫下启动隔离的复审者（`perRunHardTokenEnvelope` 默认 `80000`；`maxOutputTokens` 默认 `1024`），只允许调用 `curator_memory_propose` 与 `curator_skill_manage` 两个暂存工具，且每次最多暂存 `maxProposalsPerRun` 个提案（默认 `6`）。它最多复审 `maxTranscriptChars` 个会话记录字符（默认 `24000`），并使用来源 Session 的模型，除非同时配置了 `provider` 与 `model`。暂存的提案保持待决，直到所有者逐个批准；复审绝不接受记忆，也不改变受管理的技能文件。启用该行后，所有者可用 `/curator pending` 列出待决的记忆与技能提案，并用 `/curator accept <id>` 或 `/curator reject <id>` 按 id 决定一个提案。接受会复用存储的摘要、文件哈希与冲突检查；拒绝不改变已接受文件。不会注册面向模型的接受或拒绝工具。
 
 -----
 
@@ -41,7 +41,7 @@ bundle 的顶层 `superagent-curator` 行默认通过 `enabled: false` 关闭。
 
 [`presets/superagent-home.patch.yml`](presets/superagent-home.patch.yml) 由 [`scripts/render-preset.mjs`](scripts/render-preset.mjs) 从已发布的 `standard` 预设生成。它插入一个 agent-preset 行，包含完整标准名册、配置了 `proposals: true` 的记忆插件、所有者批准的技能编写插件，以及隔离的 `superagent-recall` 组；该组包含本地会话查询提供者、通用会话查询工具包和 Activity 范围召回工具。生成器还在预设之外追加一个顶层 `superagent-curator` 行，配置 `enabled: false`。后续 profile 补丁可按 id 覆盖其行。
 
-顶层策展器复用默认支出治理守卫与 token 计量器，在硬性上限下授权每个复审 Session。自动复审忽略子代理与非 Superagent 的 Session；新回合计入后会取消待执行的复审，且一个来源 Session 同时最多运行一次复审。复审者只收到有界来源记录、已接受记忆快照、技能账本和两个暂存工具定义；工具守卫拒绝其他所有工具。复审 Session 的来源元数据链接至来源 Session，暂存的提案仍等待所有者批准。
+顶层策展器复用默认支出治理守卫与 token 计量器，在硬性上限下授权每个复审 Session。自动复审忽略子代理与非 Superagent 的 Session；新回合计入后会取消待执行的复审，且一个来源 Session 同时最多运行一次复审。复审者只收到有界来源记录、已接受记忆快照、技能账本和两个暂存工具定义；工具守卫拒绝其他所有工具。复审 Session 的来源元数据链接至来源 Session，暂存的提案仍等待所有者批准。所有者命令按提案 id 直接操作存储：`pending` 列出未解决的记忆与技能提案，`accept` 与 `reject` 先定位准确的已存记录，再调用既有的存储决定路径。策展器命令由用户发起；模型只注册两个暂存工具。
 
 预设把 `superagentMemoryProposals` 与 `superagentSkillProposals` 隔离在各自插件域中，策展器通过预设注册表读取来源 Agent 的实例。
 
@@ -78,9 +78,9 @@ bundle 的顶层 `superagent-curator` 行默认通过 `enabled: false` 关闭。
 
 - **实验性且需主动启用** — bundle 默认关闭，不改变已发布 profile 模板；所有者必须启用它并选择预设。
 - **生成名册漂移** — 预设是已发布标准名册的生成副本；该名册变化时重新运行 `scripts/render-preset.mjs`。
-- **冻结记忆与精确范围** — 已接受的记忆只在新 Session 时刷新，提案必须通过审批 seam 获得所有者批准，召回只接受关联 Activity Workspace 的精确 `cwd` 根目录。
+- **冻结记忆与精确范围** — 已接受的记忆只在新 Session 时刷新，提案必须通过审批 seam 或 `/curator` 命令获得明确的所有者决定，召回只接受关联 Activity Workspace 的精确 `cwd` 根目录。
 - **所有者批准的技能编写** — 智能体编写的技能只位于 `$DSH_HOME/agent-skills`；每次创建、修补、文件变更、移除或弃用都需要所有者批准，provider 不会遮蔽所有者、项目或内置技能。
-- **可选且只暂存提案的策展** — `superagent-curator` 行在所有者启用前保持关闭；启用后的复审需要模型路由，以及宿主的 token 计量、Session、存储、记忆与技能服务。上限耗尽或用量未知时，守卫会拒绝后续复审请求；已经暂存的提案保持待决，绝不会自动变为已接受。
+- **可选且只暂存提案的策展** — `superagent-curator` 行在所有者启用前保持关闭；启用后的复审需要模型路由，以及宿主的 token 计量、Session、存储、记忆与技能服务。上限耗尽或用量未知时，守卫会拒绝后续复审请求；已经暂存的提案保持待决，直到所有者按 id 接受或拒绝，绝不会自动变为已接受。
 - **仅本地索引** — 召回使用预设的本地 SQLite 索引，而非宿主元数据会话查询服务。
 
 -----

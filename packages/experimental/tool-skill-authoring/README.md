@@ -62,7 +62,7 @@ The plugin registers its own `FileSystemSkillProvider` for `$DSH_HOME/agent-skil
 
 The curation tool reads the same ledger and reports lifecycle status, recorded load counts, last use, and source Session/Activity ids. Usage is recorded from `skill` tool calls and user slash invocations that reach the skill catalog. The package adds no prompt section, no autonomous review, and no model traffic of its own.
 
-The plugin also provides `superagentSkillProposals`, a read/stage-only service for orchestration. `propose` records the same pending proposal without opening the owner approval prompt, and `snapshot` returns the managed-skill and proposal ledger. The service never applies a proposal or changes skill files; owner approval remains with the `skill_manage` tool.
+The plugin also provides `superagentSkillProposals` for orchestration and owner commands. `propose` records the same pending proposal without opening the owner approval prompt, `snapshot` returns the managed-skill and proposal ledger, and `pending` and `proposal` read staged records and their decisions. `accept` and `reject` resolve one stored proposal by id and use the same digest, fingerprint, conflict, and rollback paths as `skill_manage`; they do not create a new proposal. The Superagent Home `/curator` owner commands call these methods; they are not registered as model tools.
 
 The threat scanner recognizes prompt-injection markers, control characters, destructive deletion, disk-formatting and fork-bomb commands, remote download execution, credential reads, and common persistence commands. It is intentionally pattern-based and cannot prove that a skill is safe.
 
@@ -132,7 +132,7 @@ Results follow the reusable request prefix; only the next skill catalog publicat
 
 - **Experimental and opt-in** — the package is mounted only by the Superagent Home optional bundle; the owner must enable that bundle and select its preset.
 - **Pattern-only scan** — the threat scanner is a static regex guard, not a sandbox. It cannot establish that a skill or its supporting scripts are safe.
-- **Approval-only lifecycle** — there is no separate owner list, restore, or edit command. Pending proposals are resolved by the tool approval flow, deprecation hides a skill, and removal archives it without a restore operation.
+- **Owner-review lifecycle** — the model-facing tool flow remains approval-only; the Superagent Home bundle adds owner-initiated `/curator pending`, `accept <id>`, and `reject <id>` commands over the same stored proposals. There is no separate restore or edit command; deprecation hides a skill, and removal archives it without a restore operation.
 - **Isolated flat layout** — skills live directly under the managed root, supporting files under `references/`, `templates/`, `scripts/`, or `assets/`, and categories are not supported.
 - **No background curation** — usage is recorded locally and no review model runs outside the Session's normal token and expenditure controls.
 - **Single-host writers** — the writer lock serializes writers on one host; it is not a multi-host consensus store.

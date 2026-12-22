@@ -766,6 +766,24 @@ export class SkillStore {
     })
   }
 
+  /**
+   * Read every proposal still awaiting an owner decision.
+   * @returns pending skill proposal records in state order.
+   */
+  async pendingProposals(): Promise<SkillProposalRecord[]> {
+    const state = await this.readState()
+    return Object.values(state.proposals).filter(proposal => proposal.status === 'pending')
+  }
+
+  /**
+   * Read one proposal with its status and optional decision.
+   * @param proposalId - proposal identity to look up.
+   * @returns the proposal record, or undefined when no proposal has that id.
+   */
+  async proposal(proposalId: string): Promise<SkillProposalRecord | undefined> {
+    return (await this.readState()).proposals[proposalId]
+  }
+
   private async submissionFor(
     state: SkillAuthoringState,
     input: SkillProposalInput,

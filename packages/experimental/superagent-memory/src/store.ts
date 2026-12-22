@@ -1034,6 +1034,26 @@ export class MemoryStore {
   }
 
   /**
+   * Read every proposal without a decision, in staging order.
+   * @returns pending proposal records.
+   */
+  pendingProposals(): MemoryProposalRecord[] {
+    return readProposalStates(this.options.directory).states
+      .filter(state => state.decision === undefined)
+      .map(state => state.proposal)
+  }
+
+  /**
+   * Read one proposal with its optional decision from the durable audit log.
+   * @param proposalId - proposal identity to look up.
+   * @returns the proposal state, or undefined when no proposal has that id.
+   */
+  proposal(proposalId: string): MemoryProposalState | undefined {
+    return readProposalStates(this.options.directory).states
+      .find(state => state.proposal.proposalId === proposalId)
+  }
+
+  /**
    * Apply a proposal only after the caller has obtained owner acceptance.
    * @param proposal - exact proposal record the owner reviewed.
    * @returns the resulting accepted entry identity.

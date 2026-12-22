@@ -14,6 +14,8 @@ import {
   SKILL_PROVIDER_NAME,
   SkillStore,
   resolveSkillAuthoringOptions,
+  skillAuthoringError,
+  type SkillAcceptance,
   type SkillAuthoringSnapshot,
   type SkillProposalInput,
   type SkillProposalRecord,
@@ -27,15 +29,23 @@ export const name = 'tool-skill-authoring'
 /** Services required for the isolated provider and model-facing authoring tools. */
 export const inject = ['skills', 'tools']
 
-/** Read/stage-only skill port consumed by the proposal-only Superagent Home curator. */
+/** Skill proposal port consumed by the proposal-only Superagent Home curator and its owner commands. */
 export interface SkillProposalService {
   /** Stage one proposal without requesting owner approval or changing managed skill files. */
   propose(input: SkillProposalInput): Promise<SkillProposalRecord>
   /** Read the managed-skill and proposal ledger for reviewer context. */
   snapshot(): Promise<SkillAuthoringSnapshot>
+  /** Read every proposal still awaiting an owner decision. */
+  pending(): Promise<SkillProposalRecord[]>
+  /** Read one proposal with its status and optional decision. */
+  proposal(proposalId: string): Promise<SkillProposalRecord | undefined>
+  /** Apply one pending proposal after the store's digest, fingerprint, and conflict checks. */
+  accept(proposalId: string): Promise<SkillAcceptance>
+  /** Mark one pending proposal rejected without changing managed skill files. */
+  reject(proposalId: string): Promise<void>
 }
 
-export type { SkillAuthoringSnapshot, SkillProposalInput, SkillProposalRecord } from './store.ts'
+export type { SkillAcceptance, SkillAuthoringSnapshot, SkillProposalInput, SkillProposalRecord } from './store.ts'
 
 /** Deployment-owned isolated root, bounds, and watcher settings. */
 export interface Config {
@@ -74,6 +84,22 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.provide('superagentSkillProposals', {
     propose: (input: SkillProposalInput) => store.propose(input),
     snapshot: () => store.snapshot(),
+    pending: () => store.pendingProposals(),
+    proposal: (proposalId: string) => store.proposal(proposalId),
+    accept: async (proposalId: string) => {
+      const proposal = await store.proposal(proposalId)
+      if (proposal === undefined) {
+        throw skillAuthoringError('SKILL_PROPOSAL_NOT_FOUND', `no skill proposal has id ${proposalId}`)
+      }
+      return store.accept(proposal)
+    },
+    reject: async (proposalId: string) => {
+      const proposal = await store.proposal(proposalId)
+      if (proposal === undefined) {
+        throw skillAuthoringError('SKILL_PROPOSAL_NOT_FOUND', `no skill proposal has id ${proposalId}`)
+      }
+      await store.recordDecision(proposal, 'rejected', { reason: 'owner rejected via /curator reject' })
+    },
   } satisfies SkillProposalService)
   let baseProvider: FileSystemSkillProvider | undefined
   ctx.skills.registerProvider((control) => {

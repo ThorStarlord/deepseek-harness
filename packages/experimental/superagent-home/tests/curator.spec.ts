@@ -251,6 +251,14 @@ function invoke(command: CommandDefinition, agent: Agent, rawInput: string): Pro
   }))
 }
 
+function expectCommandText(result: unknown, kind: 'success' | 'error', text: string): void {
+  expect(result).toMatchObject({ kind })
+  if (typeof result !== 'object' || result === null || !('text' in result)) {
+    throw new Error(`expected a ${kind} command result with text`)
+  }
+  expect(String(result.text)).toContain(text)
+}
+
 describe('Superagent Home curator', () => {
   it('is off by default and rejects an incomplete model route override', async () => {
     const ctx = new Context()
@@ -389,6 +397,119 @@ describe('Superagent Home curator', () => {
       agent: h.source.agent,
     })
     expect(sourceAgentCall.results).toHaveLength(1)
+  })
+
+  it('lets the owner inspect, accept, and reject staged memory and skill proposals by id', async () => {
+    const h = await harness({
+      script: [
+        toolResponse([
+          {
+            id: 'memory-accept',
+            name: 'curator_memory_propose',
+            args: {
+              target: 'memory',
+              scope: 'global',
+              action: 'add',
+              content: 'Accepted curator memory fact.',
+              rationale: 'This fact should be retained for future Sessions.',
+            },
+          },
+          {
+            id: 'memory-reject',
+            name: 'curator_memory_propose',
+            args: {
+              target: 'memory',
+              scope: 'global',
+              action: 'add',
+              content: 'Rejected curator memory fact.',
+              rationale: 'The owner should reject this staged fact.',
+            },
+          },
+          {
+            id: 'skill-accept',
+            name: 'curator_skill_manage',
+            args: {
+              action: 'create',
+              name: 'accepted-curator-skill',
+              rationale: 'The owner should accept this staged skill.',
+              content: '---\nname: accepted-curator-skill\ndescription: Accepted curator skill.\n---\n\nUse the accepted curator procedure.\n',
+            },
+          },
+          {
+            id: 'skill-reject',
+            name: 'curator_skill_manage',
+            args: {
+              action: 'create',
+              name: 'rejected-curator-skill',
+              rationale: 'The owner should reject this staged skill.',
+              content: '---\nname: rejected-curator-skill\ndescription: Rejected curator skill.\n---\n\nUse the rejected curator procedure.\n',
+            },
+          },
+        ]),
+        textResponse('Staged two memory and two skill proposals.'),
+      ],
+    })
+    const review = await invoke(h.command()!, h.source.agent, 'review')
+    expect(review).toMatchObject({ kind: 'success' })
+    const memory = h.ctx.get('superagentMemoryProposals') as MemoryProposalService
+    const skill = h.ctx.get('superagentSkillProposals') as SkillProposalService
+    const pendingMemory = memory.pending()
+    const pendingSkill = await skill.pending()
+    expect(pendingMemory).toHaveLength(2)
+    expect(pendingSkill).toHaveLength(2)
+    const acceptedMemory = pendingMemory.find(proposal => proposal.content === 'Accepted curator memory fact.')
+    const rejectedMemory = pendingMemory.find(proposal => proposal.content === 'Rejected curator memory fact.')
+    const acceptedSkill = pendingSkill.find(proposal => proposal.name === 'accepted-curator-skill')
+    const rejectedSkill = pendingSkill.find(proposal => proposal.name === 'rejected-curator-skill')
+    if (acceptedMemory === undefined || rejectedMemory === undefined
+      || acceptedSkill === undefined || rejectedSkill === undefined) {
+      throw new Error('curator did not stage all four expected proposals')
+    }
+
+    const listed = await invoke(h.command()!, h.source.agent, 'pending')
+    expect(listed).toMatchObject({ kind: 'success' })
+    if (typeof listed === 'object' && listed !== null && 'text' in listed) {
+      const text = String(listed.text)
+      expect(text).toContain('Pending memory proposals (2)')
+      expect(text).toContain('Pending skill proposals (2)')
+      for (const proposalId of [
+        acceptedMemory.proposalId,
+        rejectedMemory.proposalId,
+        acceptedSkill.proposalId,
+        rejectedSkill.proposalId,
+      ]) expect(text).toContain(proposalId)
+    }
+
+    expectCommandText(await invoke(h.command()!, h.source.agent, `accept ${acceptedMemory.proposalId}`),
+      'success', 'Accepted memory proposal')
+    expectCommandText(await invoke(h.command()!, h.source.agent, `accept ${acceptedSkill.proposalId}`),
+      'success', 'Accepted skill proposal')
+    expectCommandText(await invoke(h.command()!, h.source.agent, `reject ${rejectedMemory.proposalId}`),
+      'success', 'Rejected memory proposal')
+    expectCommandText(await invoke(h.command()!, h.source.agent, `reject ${rejectedSkill.proposalId}`),
+      'success', 'Rejected skill proposal')
+    expect(memory.proposal(rejectedMemory.proposalId)?.decision?.decision).toBe('rejected')
+    expect((await skill.proposal(rejectedSkill.proposalId))?.status).toBe('rejected')
+    expect(memory.proposal(rejectedMemory.proposalId)?.decision?.reason).toContain('/curator reject')
+    expect((await skill.proposal(rejectedSkill.proposalId))?.decisionReason).toContain('/curator reject')
+
+    const fresh = await h.createSource('fresh-after-curator-decisions')
+    const assembled = await h.ctx.systemPrompt.assemble({ agent: fresh.agent, scope: fresh.agent })
+    const memorySection = assembled.sections.find(section => section.name === 'superagent:developmental-memory')
+    expect(memorySection?.text).toContain('Accepted curator memory fact.')
+    expect(memorySection?.text).not.toContain('Rejected curator memory fact.')
+    const freshSkills = await h.ctx.skills.list()
+    expect(freshSkills.map(entry => entry.name)).toContain('accepted-curator-skill')
+    expect(freshSkills.map(entry => entry.name)).not.toContain('rejected-curator-skill')
+    expect(existsSync(join(h.skills, 'accepted-curator-skill', 'SKILL.md'))).toBe(true)
+    expect(existsSync(join(h.skills, 'rejected-curator-skill'))).toBe(false)
+
+    expectCommandText(await invoke(h.command()!, h.source.agent, `accept ${rejectedMemory.proposalId}`),
+      'error', 'already has a decision')
+    expectCommandText(await invoke(h.command()!, h.source.agent, `accept ${rejectedSkill.proposalId}`),
+      'error', 'already has a decision')
+    expect(await invoke(h.command()!, h.source.agent, 'pending'))
+      .toEqual({ kind: 'success', text: 'No pending memory or skill proposals.' })
   })
 
   it('automatically reviews a completed Superagent Home turn and obeys the hard envelope', async () => {
@@ -550,7 +671,10 @@ describe('Superagent Home curator', () => {
 
   it('rejects unknown commands, unsupported Sessions, missing routes, and missing services', async () => {
     const h = await harness({ withStores: false })
-    expect(await invoke(h.command()!, h.source.agent, 'status')).toEqual({ kind: 'error', text: 'Usage: /curator review' })
+    expect(await invoke(h.command()!, h.source.agent, 'status')).toEqual({
+      kind: 'error',
+      text: 'Usage: /curator review | pending | accept <id> | reject <id>',
+    })
     expect(await invoke(h.command()!, h.source.agent, 'review')).toMatchObject({
       kind: 'error',
       text: expect.stringContaining('requires memory, skill, token-meter, Session, and expenditure-envelope services'),

@@ -248,6 +248,23 @@ function resolveRuntime(ctx: Context, options: ResolvedConfig, reviewers: Set<st
   }
 }
 
+interface ProposalPorts {
+  readonly memory: MemoryProposalService
+  readonly skill: SkillProposalService
+}
+
+function resolveProposalPorts(ctx: Context, sourceAgent: Agent): ProposalPorts {
+  const presetServices = ctx.get('agentPresets') as PresetServices | undefined
+  const memory = (ctx.get('superagentMemoryProposals')
+    ?? presetServices?.serviceFor(sourceAgent, 'superagentMemoryProposals')) as MemoryProposalService | undefined
+  const skill = (ctx.get('superagentSkillProposals')
+    ?? presetServices?.serviceFor(sourceAgent, 'superagentSkillProposals')) as SkillProposalService | undefined
+  if (memory === undefined || skill === undefined) {
+    throw new HarnessError('Superagent curator requires memory and skill proposal services', 'CURATOR_UNAVAILABLE')
+  }
+  return { memory, skill }
+}
+
 function optionalField<Key extends string, Value>(key: Key, value: Value | undefined): { [K in Key]?: Value } {
   return value === undefined ? {} : { [key]: value } as { [K in Key]?: Value }
 }
@@ -417,6 +434,62 @@ function summaryText(summary: ReviewSummary): string {
   return `Curator review ${summary.reviewId} completed: staged ${summary.memoryProposalIds.length} memory and ${summary.skillProposalIds.length} skill proposal(s). Accepted memory and managed skill files are unchanged; owner approval remains required. Reviewer Session: ${summary.reviewerSessionId}. Tokens: ${summary.consumedTokens}/${summary.limitTokens}${unknown}.`
 }
 
+function previewText(value: string, limit = 120): string {
+  const collapsed = value.replace(/\s+/gu, ' ').trim()
+  const characters = Array.from(collapsed)
+  return characters.length <= limit ? collapsed : `${characters.slice(0, limit - 1).join('')}…`
+}
+
+function pendingText(memory: readonly MemoryProposalRecord[], skill: readonly SkillProposalRecord[]): string {
+  if (memory.length === 0 && skill.length === 0) return 'No pending memory or skill proposals.'
+  const lines: string[] = []
+  if (memory.length > 0) {
+    lines.push(`Pending memory proposals (${String(memory.length)}):`)
+    for (const proposal of memory) {
+      lines.push(`- memory ${proposal.proposalId} ${proposal.action} ${proposal.target}/${proposal.scope}: ${previewText(proposal.content)}`)
+    }
+  }
+  if (skill.length > 0) {
+    lines.push(`Pending skill proposals (${String(skill.length)}):`)
+    for (const proposal of skill) {
+      lines.push(`- skill ${proposal.proposalId} ${proposal.action} "${proposal.name}": ${previewText(proposal.rationale)}`)
+    }
+  }
+  lines.push('Use /curator accept <id> or /curator reject <id>.')
+  return lines.join('\n')
+}
+
+async function decideProposal(
+  ctx: Context,
+  agent: Agent,
+  decision: 'accept' | 'reject',
+  proposalId: string,
+): Promise<string> {
+  const { memory, skill } = resolveProposalPorts(ctx, agent)
+  const memoryState = memory.proposal(proposalId)
+  const skillRecord = await skill.proposal(proposalId)
+  if (memoryState !== undefined && skillRecord !== undefined) {
+    throw new HarnessError(`Both a memory and a skill proposal have id ${proposalId}`, 'CURATOR_AMBIGUOUS_PROPOSAL')
+  }
+  if (memoryState !== undefined) {
+    if (decision === 'accept') {
+      const accepted = await memory.accept(proposalId)
+      return `Accepted memory proposal ${proposalId}: ${accepted.target}/${accepted.scope} entry ${accepted.entryId}. Future Sessions use the new memory snapshot.`
+    }
+    await memory.reject(proposalId)
+    return `Rejected memory proposal ${proposalId}. Accepted memory is unchanged.`
+  }
+  if (skillRecord !== undefined) {
+    if (decision === 'accept') {
+      const accepted = await skill.accept(proposalId)
+      return `Accepted skill proposal ${proposalId}: ${accepted.action} "${accepted.name}" (${accepted.status}). The skill catalog was invalidated.`
+    }
+    await skill.reject(proposalId)
+    return `Rejected skill proposal ${proposalId}. Managed skill files are unchanged.`
+  }
+  throw new HarnessError(`No memory or skill proposal has id ${proposalId}`, 'CURATOR_PROPOSAL_NOT_FOUND')
+}
+
 /**
  * Install the opt-in curator row for Superagent Home.
  * @param ctx - plugin context with Agent and optional command/tool/Session services.
@@ -483,16 +556,36 @@ export function apply(ctx: Context, config: Config = {}): void {
   ctx.inject(['commands'], (commandCtx) => {
     commandCtx.effect(() => commandCtx.commands.register({
       name: 'curator',
-      description: 'Run one proposal-only memory and skill curation review for this Superagent Home Session.',
-      input: { hint: 'review' },
+      description: 'Run a proposal-only curation review or list, accept, and reject staged memory and skill proposals.',
+      input: { hint: 'review | pending | accept <id> | reject <id>' },
       handler: async (invocation: CommandInvocation): Promise<CommandResult> => {
-        if (invocation.rawInput.trim() !== 'review') return { kind: 'error', text: 'Usage: /curator review' }
-        clearPending(String(invocation.agent.session.id))
-        try {
-          return { kind: 'success', text: summaryText(await start(invocation.agent)) }
-        } catch (error: unknown) {
-          return { kind: 'error', text: `Curator review failed: ${messageOf(error)}` }
+        const parts = invocation.rawInput.trim().split(/\s+/u).filter(part => part !== '')
+        const [verb, proposalId, extra] = parts
+        const usage = 'Usage: /curator review | pending | accept <id> | reject <id>'
+        if (verb === 'review' && parts.length === 1) {
+          clearPending(String(invocation.agent.session.id))
+          try {
+            return { kind: 'success', text: summaryText(await start(invocation.agent)) }
+          } catch (error: unknown) {
+            return { kind: 'error', text: `Curator review failed: ${messageOf(error)}` }
+          }
         }
+        if (verb === 'pending' && parts.length === 1) {
+          try {
+            const { memory, skill } = resolveProposalPorts(ctx, invocation.agent)
+            return { kind: 'success', text: pendingText(memory.pending(), await skill.pending()) }
+          } catch (error: unknown) {
+            return { kind: 'error', text: `Curator pending failed: ${messageOf(error)}` }
+          }
+        }
+        if ((verb === 'accept' || verb === 'reject') && proposalId !== undefined && extra === undefined) {
+          try {
+            return { kind: 'success', text: await decideProposal(ctx, invocation.agent, verb, proposalId) }
+          } catch (error: unknown) {
+            return { kind: 'error', text: `Curator ${verb} failed: ${messageOf(error)}` }
+          }
+        }
+        return { kind: 'error', text: usage }
       },
     }), 'superagent-curator.command')
   })

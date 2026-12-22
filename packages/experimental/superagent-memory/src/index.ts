@@ -30,10 +30,13 @@ import {
   MIN_FILE_CHARS,
   MIN_MEMORY_SHARE,
   MemoryStore,
+  memoryError,
   resolveMemoryStoreOptions,
   type MemoryActivityRef,
+  type MemoryAcceptance,
   type MemoryProposalInput,
   type MemoryProposalRecord,
+  type MemoryProposalState,
   type MemorySnapshot,
   type MemorySnapshotOptions,
 } from './store.ts'
@@ -41,12 +44,14 @@ import { registerMemoryProposalTool } from './tool.ts'
 
 export type {
   MemoryActivityRef,
+  MemoryAcceptance,
   MemoryProposalInput,
   MemoryProposalRecord,
+  MemoryProposalState,
   MemorySnapshotOptions,
 } from './store.ts'
 
-/** Read/stage-only memory port consumed by the proposal-only Superagent Home curator. */
+/** Memory proposal port consumed by the proposal-only Superagent Home curator and its owner commands. */
 export interface MemoryProposalService {
   /** Stage one proposal without requesting owner approval or changing accepted memory. */
   propose(input: MemoryProposalInput): Promise<MemoryProposalRecord>
@@ -54,6 +59,14 @@ export interface MemoryProposalService {
   snapshotForSession(sessionId: SessionId): string
   /** Saved Activity ids currently linked to one source Session. */
   linkedActivityIds(sessionId: SessionId): string[]
+  /** Read every proposal without a decision, in staging order. */
+  pending(): MemoryProposalRecord[]
+  /** Read one proposal with its optional decision from the durable audit log. */
+  proposal(proposalId: string): MemoryProposalState | undefined
+  /** Apply one pending proposal after the store's digest, hash, and conflict checks. */
+  accept(proposalId: string): Promise<MemoryAcceptance>
+  /** Mark one pending proposal rejected without changing accepted memory. */
+  reject(proposalId: string): Promise<void>
 }
 
 /** Cordis plugin name used by Loader diagnostics. */
@@ -136,6 +149,22 @@ export function apply(ctx: Context, config: Config): void {
       linkedActivities: linkedActivities(ctx, sessionId),
     }).text,
     linkedActivityIds: (sessionId: SessionId) => linkedActivities(ctx, sessionId).map(activity => activity.id),
+    pending: () => store.pendingProposals(),
+    proposal: (proposalId: string) => store.proposal(proposalId),
+    accept: async (proposalId: string) => {
+      const state = store.proposal(proposalId)
+      if (state === undefined) {
+        throw memoryError('MEMORY_PROPOSAL_NOT_FOUND', `no memory proposal has id ${proposalId}`)
+      }
+      return store.accept(state.proposal)
+    },
+    reject: async (proposalId: string) => {
+      const state = store.proposal(proposalId)
+      if (state === undefined) {
+        throw memoryError('MEMORY_PROPOSAL_NOT_FOUND', `no memory proposal has id ${proposalId}`)
+      }
+      await store.recordDecision(state.proposal, 'rejected', { reason: 'owner rejected via /curator reject' })
+    },
   } satisfies MemoryProposalService)
   ctx.effect(() => ctx.systemPrompt.section({
     name: 'superagent:developmental-memory',
