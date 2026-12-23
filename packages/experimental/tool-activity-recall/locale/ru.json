@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Выборка Activity",
+    "description": "Инструмент выборки в пределах Activity по предыдущим Session в корнях Workspace, связанных с вызывающим."
+  }
+}

@@ -24,6 +24,7 @@ const KIND_LABEL_KEY: Record<TrajectoryCellKind, TrajectoryKey> = {
   message: 'kind.message',
   tool: 'kind.tool',
   subtool: 'kind.sub',
+  approval: 'kind.approval',
 }
 
 const TAG_CLASS: Record<TrajectoryCellKind, string | undefined> = {
@@ -34,6 +35,7 @@ const TAG_CLASS: Record<TrajectoryCellKind, string | undefined> = {
   message: css.tagMessage,
   tool: css.tagTool,
   subtool: css.tagSubtool,
+  approval: css.tagApproval,
 }
 
 /**
@@ -49,6 +51,9 @@ export function TrajectoryCell({
   inputDetail: _inputDetail,
   promptDetail: _promptDetail,
   previousPromptDetail: _previousPromptDetail,
+  promptRebuilt: _promptRebuilt,
+  promptMessageDetail: _promptMessageDetail,
+  systemSectionsDetail: _systemSectionsDetail,
   outputDetail: _outputDetail,
   resultSeq: _resultSeq,
   thinkingDetail: _thinkingDetail,

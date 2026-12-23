@@ -39,7 +39,7 @@ import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import { WorkspaceId } from '@deepseek-ai/dsh-workspace'
 import type { Workspace, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import * as ToolMultiRepository from '../src/index.ts'
-import { assertReadOnlyGitCommand, gitNullDevice } from '../src/read-only-git-command.ts'
+import { assertReadOnlyGitCommand } from '../src/read-only-git-command.ts'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 
 const execFileAsync = promisify(execFile)
@@ -60,6 +60,9 @@ interface WorkflowOptions {
   readonly alphaRootMode?: 'ignored' | 'directory' | 'oversized' | 'outside-link' | 'claude'
   readonly malformedStagedIndex?: 'missing-separator' | 'missing-stage'
   readonly hangChildren?: boolean
+  readonly hardTokenEnvelope?: number
+  readonly delegateApproval?: boolean
+  readonly approvalPolicy?: 'ask' | 'never'
 }
 
 interface Fixture {
@@ -81,6 +84,8 @@ interface Fixture {
     readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
   }>
   readonly workspaces: Workspace[]
+  readonly expenditureAuthorizations: Array<{ sessionId: string; limitTokens: number; coordinatorId?: string; title?: string }>
+  readonly expenditureReleases: string[]
 }
 
 afterEach(async () => {
@@ -134,6 +139,8 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
     readonly reason?: string
     readonly displayReason?: { readonly en: string; readonly [locale: string]: string }
   }> = []
+  const expenditureAuthorizations: Array<{ sessionId: string; limitTokens: number; coordinatorId?: string; title?: string }> = []
+  const expenditureReleases: string[] = []
   const childSteps = new Map<string, number>()
   const parentCalls = { value: 0 }
   const dispatch = (request: GenerateOptions): StreamChunk[] => {
@@ -143,6 +150,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
         return toolCallResponse('coordinate-repositories', 'coordinate_repositories', {
           repositories,
           task: 'Compare the repository instructions and the current implementation evidence.',
+          ...(options.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: options.hardTokenEnvelope }),
         })
       }
       const transcript = JSON.stringify(request.messages)
@@ -223,6 +231,8 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
           { id: 'read-offset', name: 'repository_read_file', args: { path: 'src/core.ts', offset: 0 } },
           { id: 'read-limit', name: 'repository_read_file', args: { path: 'src/core.ts', limit: 401 } },
           { id: 'read-git-alias', name: 'repository_read_file', args: { path: 'git-link/config' } },
+          { id: 'read-ignored-alias', name: 'repository_read_file', args: { path: 'cache-link/payload.txt' } },
+          { id: 'read-nested-git-config', name: 'repository_read_file', args: { path: 'nested/.git/config' } },
           { id: 'read-outside-alias', name: 'repository_read_file', args: { path: 'outside-link/AGENTS.md' } },
         ] : [],
       ])
@@ -236,6 +246,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
         return toolCallsResponse([
           { id: 'staged-ignored', name: 'read_staged_file', args: { path: 'cache.ignored' } },
           { id: 'staged-secret', name: 'read_staged_file', args: { path: 'private.pem' } },
+          { id: 'staged-nested-git', name: 'read_staged_file', args: { path: 'nested/.git/config' } },
           { id: 'staged-untracked', name: 'read_staged_file', args: { path: 'src/draft.ts' } },
           { id: 'staged-binary', name: 'read_staged_file', args: { path: 'binary.bin' } },
           { id: 'attempt-write', name: 'write', args: {
@@ -276,7 +287,10 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
   await ctx.plugin(Loader)
   ctx.loader.builtins.include = Include
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(ApprovalService, { policy: 'ask' })
+  await ctx.plugin(ApprovalService, {
+    policy: options.approvalPolicy ?? 'ask',
+    ...options.delegateApproval ? { delegatedTools: ['coordinate_repositories'] } : {},
+  })
   await ctx.plugin(Sandbox)
   await ctx.plugin(SandboxPolicy, { mode: 'read-only', workspaceRoot: parentCwd })
   await ctx.plugin(SandboxedFileSystem, { cwd: parentCwd })
@@ -299,6 +313,12 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
   await ctx.plugin(ToolFs)
   await ctx.plugin(ToolSubagent, { provider: 'spawn' })
   ctx.provide('workspaceRegistry', { list: () => workspaces } as WorkspaceRegistry)
+  ctx.provide('sessionExpenditure', {
+    authorize: async (request: { sessionId: string; limitTokens: number; coordinatorId?: string; title?: string }) => {
+      expenditureAuthorizations.push(request)
+    },
+    release: async (sessionId: string) => { expenditureReleases.push(sessionId) },
+  })
   await ctx.plugin(ToolMultiRepository)
   ctx.on('approval/request', (request) => {
     if (request.toolName !== 'coordinate_repositories') return Promise.resolve('rejected')
@@ -322,7 +342,7 @@ async function setup(options: WorkflowOptions = {}): Promise<Fixture> {
   const parent = await ctx.agentLoop.create(parentId, { provider: 'mock', model: 'mock' }, { cwd: parentCwd })
   return {
     ctx, parent, parentId, adapter, alphaPath, betaPath, thirdPath, alphaHead, betaHead,
-    childAgents, starts, ends, approvalRequests, workspaces,
+    childAgents, starts, ends, approvalRequests, workspaces, expenditureAuthorizations, expenditureReleases,
   }
 }
 
@@ -336,8 +356,43 @@ describe('read-only multi-repository coordination', () => {
       try { assertReadOnlyGitCommand(args) } catch (caught: unknown) { error = caught }
       expect(error).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
     }
-    expect(gitNullDevice('win32')).toBe('NUL')
-    expect(gitNullDevice('linux')).toBe('/dev/null')
+  })
+
+  it('refuses options that would let an approved Git verb write', () => {
+    for (const args of [
+      ['diff', '--output=out.patch'],
+      ['diff', '--output', 'out.patch'],
+      ['diff', '-o', 'out.patch'],
+      ['diff', '-oout.patch'],
+      ['rev-parse', '--output=out.patch'],
+      ['branch', '-D', 'main'],
+      ['branch', '-d', 'main'],
+      ['branch', '-f', 'main', 'HEAD'],
+      ['branch', '-u', 'origin/main'],
+      ['branch', '--set-upstream-to=origin/main'],
+      ['branch', '--track', 'work', 'origin/main'],
+      ['branch', '--no-track', 'work', 'origin/main'],
+      ['branch', '--create-reflog', 'work', 'HEAD'],
+      ['branch', '--edit-description'],
+      ['branch', 'new-branch'],
+      ['branch', 'new-branch', 'HEAD'],
+    ]) {
+      let error: unknown
+      try { assertReadOnlyGitCommand(args) } catch (caught: unknown) { error = caught }
+      expect(error).toMatchObject({ code: 'GIT_COMMAND_DENIED' })
+    }
+    // Listing forms and operand paths after `--` stay permitted.
+    for (const args of [
+      ['--literal-pathspecs', 'branch', '--list'],
+      ['branch', '--show-current'],
+      ['branch', '--list', 'feature/*'],
+      ['branch', '--contains', 'HEAD'],
+      ['branch', '-a', '--contains', 'HEAD'],
+      ['diff', '--no-index', '--', '--output=not-an-option'],
+      ['ls-files', '--', '--output=not-an-option'],
+    ]) {
+      expect(() => { assertReadOnlyGitCommand(args) }).not.toThrow()
+    }
   })
 
   it('rejects coordinator calls without parent authority and keeps repository readers worker-only', async () => {
@@ -551,6 +606,45 @@ describe('read-only multi-repository coordination', () => {
     expect(f.starts).toEqual([])
   }, 30_000)
 
+  it('counts an ignored directory as one entry instead of enumerating its files', async () => {
+    const f = await setup()
+    const tree = join(f.alphaPath, 'ignored-dependency-tree')
+    await mkdir(tree)
+    for (let index = 0; index < 40; index += 1) {
+      await writeFile(join(tree, `dependency-${index}.js`), 'content')
+    }
+    const existingIgnore = await readFile(join(f.alphaPath, '.gitignore'), 'utf8')
+    await writeFile(join(f.alphaPath, '.gitignore'), `${existingIgnore}\nignored-dependency-tree/\n`)
+    const tool = f.ctx.tools.get('coordinate_repositories')
+    expect(tool).toBeDefined()
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Inspect the ignored dependency tree.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+    const parentToolResult = f.parent.session.snapshotEvents().find(event => event.type === 'tool/result')
+    const text = parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : ''
+    expect(text).toContain('ignored untracked entries excluded: 3')
+    expect(text).not.toContain('dependency-0.js')
+  }, 60_000)
+
+  it('authorizes and releases one child envelope per repository', async () => {
+    const f = await setup({ hardTokenEnvelope: 1234 })
+    const coordinate = f.ctx.tools.get('coordinate_repositories')
+    expect(coordinate?.parameters).toMatchObject({ properties: { hardTokenEnvelope: { type: 'integer' } } })
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Compare the current source and instructions in Alpha and Beta.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.expenditureAuthorizations).toHaveLength(2)
+    expect(f.expenditureAuthorizations.every(request => request.limitTokens === 1234)).toBe(true)
+    expect(f.expenditureAuthorizations.every(request => request.coordinatorId === String(f.parentId))).toBe(true)
+    expect([...f.expenditureReleases].sort()).toEqual(f.starts.map(start => start.id).sort())
+    expect(f.approvalRequests[0]?.displayReason?.en).toContain('estimated-hard token envelope')
+  }, 60_000)
+
   it('coordinates two dirty repositories in one parent Session without exposing write tools', async () => {
     const f = await setup()
     const before = await Promise.all([f.alphaPath, f.betaPath, f.thirdPath].map(snapshotRepository))
@@ -590,7 +684,7 @@ describe('read-only multi-repository coordination', () => {
     for (const child of children) {
       expect(child.session.header.parentSession).toBe(f.parentId)
       expect(child.session.snapshotEvents()).toContainEqual(expect.objectContaining({
-        type: 'working-directory/change', data: { cwd: f.ctx.workingDirectory.get(child.session) },
+        type: 'workspace-root/change', data: { cwd: f.ctx.workingDirectory.get(child.session) },
       }))
       expect(child.session.snapshotEvents()).toContainEqual(expect.objectContaining({
         type: 'sandbox/mode', data: { mode: 'read-only', source: 'delegation' },
@@ -609,7 +703,7 @@ describe('read-only multi-repository coordination', () => {
     expect(parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : '').toContain(f.alphaHead)
     expect(parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : '').toContain(f.betaHead)
     expect(parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : '')
-      .toContain('ignored untracked files excluded: 2')
+      .toContain('ignored untracked entries excluded: 2')
     expect(parentToolResult?.type === 'tool/result' ? JSON.stringify(parentToolResult.data) : '')
       .toContain('Git command enforcement: partial')
 
@@ -619,6 +713,40 @@ describe('read-only multi-repository coordination', () => {
       .not.toContain('fixture-private-secret')
     expect(JSON.stringify(parentToolResult?.type === 'tool/result' ? parentToolResult.data : {}))
       .not.toContain('THIRD REPOSITORY CONTENT')
+  }, 30_000)
+
+  it('grants a delegated coordinator read without an answerer and records the source', async () => {
+    const f = await setup({ delegateApproval: true })
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Compare the current source and instructions in Alpha and Beta.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.approvalRequests).toEqual([])
+    expect(f.starts).toHaveLength(2)
+    const approvals = f.parent.session.snapshotEvents().filter(event => event.type === 'approval/asked' || event.type === 'approval/decided')
+    expect(approvals).toHaveLength(2)
+    expect(approvals[0]?.data).toMatchObject({ toolName: 'coordinate_repositories', authorization: 'delegated-autonomy' })
+    expect(approvals[1]?.data).toMatchObject({ outcome: 'allowed-once', authorization: 'delegated-autonomy' })
+    const result = f.parent.session.snapshotEvents().find(event => event.type === 'tool/result')
+    expect(JSON.stringify(result?.type === 'tool/result' ? result.data : {})).toContain('Alpha repository')
+  }, 120_000)
+
+  it('keeps the never policy authoritative over a delegated coordinator read and names the denial', async () => {
+    const f = await setup({ delegateApproval: true, approvalPolicy: 'never' })
+    f.parent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'Compare the current source and instructions in Alpha and Beta.' }],
+      source: { kind: 'user' },
+    }))
+    await f.parent.whenIdle()
+
+    expect(f.approvalRequests).toEqual([])
+    expect(f.starts).toEqual([])
+    const approvals = f.parent.session.snapshotEvents().filter(event => event.type === 'approval/asked' || event.type === 'approval/decided')
+    expect(approvals).toHaveLength(2)
+    expect(approvals[0]?.data).not.toHaveProperty('authorization')
+    expect(approvals[1]?.data).toMatchObject({ outcome: 'rejected', authorization: 'policy-never' })
   }, 30_000)
 
   it('does not treat registration as read authorization for the current repository selection', async () => {
@@ -644,6 +772,13 @@ describe('read-only multi-repository coordination', () => {
       await git(repo, ['add', '--', 'private.pem', 'binary.bin'])
       await symlink(f.thirdPath, join(repo, 'outside-link'), 'junction')
       await symlink(join(repo, '.git'), join(repo, 'git-link'), 'junction')
+      await mkdir(join(repo, 'private-cache'), { recursive: true })
+      await writeFile(join(repo, 'private-cache', 'payload.txt'), 'fixture-ignored-alias-secret')
+      const existingIgnore = await readFile(join(repo, '.gitignore'), 'utf8')
+      await writeFile(join(repo, '.gitignore'), `${existingIgnore}\n/private-cache/\n`)
+      await symlink(join(repo, 'private-cache'), join(repo, 'cache-link'), 'junction')
+      await mkdir(join(repo, 'nested', '.git'), { recursive: true })
+      await writeFile(join(repo, 'nested', '.git', 'config'), 'fixture-nested-git-secret')
     }
     const signal = new AbortController().signal
     const largeTarget = await f.ctx.fs.resolve(join(f.alphaPath, 'large.bin'), { signal })
@@ -659,7 +794,7 @@ describe('read-only multi-repository coordination', () => {
     for (const request of childRequests) expect(request.tools?.map(tool => tool.name).sort()).toEqual(REPO_READ_TOOLS)
     for (const child of f.childAgents.values()) {
       const results = child.session.snapshotEvents().filter(event => event.type === 'tool/result')
-      expect(results).toHaveLength(30)
+      expect(results).toHaveLength(33)
       const errorCodes = results.flatMap(event => event.type === 'tool/result' && event.data.error !== undefined
         ? [event.data.error.code] : [])
       const largeReadResult = results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'read-large')
@@ -674,6 +809,13 @@ describe('read-only multi-repository coordination', () => {
       expect(errorCodes).toContain('SECRET_PATH_DENIED')
       expect(errorCodes).toContain('STAGED_ENTRY_UNAVAILABLE')
       expect(errorCodes).toContain('STAGED_CONTENT_BINARY')
+      const resultFor = (id: string) => results.find(event => event.type === 'tool/result' && event.data.message.toolCallId === id)
+      expect(resultFor('read-git-alias')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(resultFor('read-ignored-alias')).toMatchObject({ data: { error: { code: 'IGNORED_PATH_DENIED' } } })
+      expect(resultFor('read-nested-git-config')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(resultFor('staged-nested-git')).toMatchObject({ data: { error: { code: 'PROTECTED_PATH_DENIED' } } })
+      expect(JSON.stringify(results)).not.toContain('fixture-ignored-alias-secret')
+      expect(JSON.stringify(results)).not.toContain('fixture-nested-git-secret')
       const attemptedCallIds = [
         'attempt-write', 'attempt-edit', 'attempt-patch', 'attempt-shell', 'attempt-pwsh',
         'attempt-child', 'attempt-coordination', 'attempt-policy-change', 'attempt-escalation',
@@ -748,7 +890,10 @@ describe('read-only multi-repository coordination', () => {
       `${index}\n`,
     )))
     await expect(authorizeDirectCoordination(f, [f.alphaPath, f.betaPath], 'inspect bounded repository state'))
-      .rejects.toMatchObject({ code: 'GIT_STATE_TOO_LARGE' })
+      .rejects.toMatchObject({
+        code: 'GIT_STATE_TOO_LARGE',
+        message: expect.stringContaining('Alpha repository'),
+      })
     expect(f.starts).toEqual([])
   }, 30_000)
 
@@ -1045,7 +1190,7 @@ describe('read-only multi-repository coordination', () => {
       name: providerName,
       capabilities,
       inheritsParentContext,
-      prepareContinuable: async () => ({}),
+      continuable: true,
     })
     f.ctx.effect(() => unregisterProvider)
     await expect(f.ctx.subagents.startActivation({
@@ -1155,7 +1300,7 @@ function isMissing(error: unknown): boolean {
 function workspaceRecord(id: string, title: string, path: string): Workspace {
   return {
     id: WorkspaceId(id), path, title, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
-    sessionIds: [], setTitle: async () => {}, attachSession: async () => {}, detachSession: async () => {},
+    sessionIds: [], getSessionHeaders: () => [], setTitle: async () => {}, attachSession: async () => {}, detachSession: async () => {},
     insertSessionBefore: async () => {},
     status: async (): Promise<'ok'> => 'ok',
   }

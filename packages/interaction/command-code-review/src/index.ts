@@ -5,7 +5,8 @@ import { dirname, isAbsolute, sep } from 'node:path'
 import { FiberState, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
-import { CommandDefinitionId } from '@deepseek-ai/dsh-commands/brand'
+import type { CommandDefinitionId } from '@deepseek-ai/dsh-commands'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
 import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import type { SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
@@ -90,7 +91,7 @@ export function apply(ctx: Context, config: Config): void {
   assertConfiguration(config)
   const runtime = ctx
   ctx.effect(() => ctx.commands.register({
-    definitionId: CommandDefinitionId('@deepseek-ai/dsh-command-code-review'),
+    definitionId: brandString<CommandDefinitionId>('@deepseek-ai/dsh-command-code-review'),
     name: REVIEW_COMMAND,
     description: 'Review staged, unstaged, and untracked changes in the current Git repository',
     input: { hint: '[review focus]' },

@@ -165,7 +165,7 @@ describe('code review source workflow', () => {
       expect(longFocus?.result.text).toContain('4,096 bytes')
       expect(reviewerRuns).toHaveLength(2)
 
-      const nestedHandle = await runtime.agentLoop.createAgent(runtime, {
+      const nestedHandle = await runtime.agents.create({
         sessionId: SessionId(`code-review-source-nested-${randomUUID()}`),
         agentOptions: { provider: 'fixture', model: 'fixture' },
         meta: { cwd: repositoryRoot, parentSession: parentSessionId },
@@ -183,7 +183,9 @@ describe('code review source workflow', () => {
       await runtime.workingDirectory.set(parent, tempRoot)
       const outsideRepository = await runtime.commands.execute(parent, '/review', [], new AbortController().signal)
       expect(outsideRepository?.result.kind).toBe('error')
-      expect(outsideRepository?.result.text).toContain('outside this Session’s authorized repository root')
+      // rc.4 moves the authorized workspace root with the working directory, so a non-repository
+      // directory now fails at Git rather than at the root-authorization check.
+      expect(outsideRepository?.result.text).toContain('Git could not read the current repository state')
       await runtime.workingDirectory.set(parent, repositoryRoot)
 
       const movedGitDirectory = join(tempRoot, 'repository-git-metadata')

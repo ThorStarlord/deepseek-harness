@@ -12,6 +12,7 @@ import { inspectSystemPrompt } from '../../ui-conversation/src/client/contract/s
 import { AssistantStreamAccumulator } from '@deepseek-ai/dsh-llm/assistant-stream'
 import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import { registerTrajectoryAssistantDefinition } from '../src/client/trajectory-assistant-definition.ts'
+import { registerTrajectoryApprovalDefinition } from '../src/client/trajectory-approval-definition.ts'
 import { registerTrajectoryCompactionDefinitions } from '../src/client/trajectory-compaction-definition.ts'
 import type { TrajectorySnapshot } from '../src/client/trajectory-contract.ts'
 import { registerTrajectoryMessageDefinitions } from '../src/client/trajectory-message-definitions.ts'
@@ -37,6 +38,7 @@ const registrationContext = {
 } as unknown as Context
 
 registerTrajectoryMessageDefinitions(registrationContext)
+registerTrajectoryApprovalDefinition(registrationContext)
 registerTrajectoryRequestHeaderDefinition(registrationContext)
 registerTrajectoryAssistantDefinition(registrationContext)
 registerTrajectoryToolDefinition(registrationContext)
@@ -389,8 +391,8 @@ describe('Trajectory conversation Definitions', () => {
     }])
   })
 
-  it('addresses tool-call inspection with the persisted call identity', () => {
-    expect(trajectoryViewDefinition.toolCallFocus?.('call-1')).toBe('call-1')
+  it('accepts tool-call and request focus', () => {
+    expect(trajectoryViewDefinition.accepts).toEqual(['tool-call', 'request'])
   })
 
   it('preserves developer tool-change content', () => {
@@ -742,6 +744,83 @@ describe('Trajectory conversation Definitions', () => {
     })
   })
 
+  it('keeps first-attachment order, rejects repeated starts, cycles, and reparenting, and adopts detached subtrees', () => {
+    const dispatch = (seq: number, type: string, parentCallId: string, subCallId: string, text?: string) => at(seq, type, {
+      rootCallId: 'root', parentCallId, subCallId, name: 'read', arguments: { path: subCallId },
+      ...text === undefined ? {} : { content: [{ type: 'text', text }] },
+    })
+    const current = snapshot(assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'tool/call', { turn: 1, step: 1, callId: 'root', name: 'code', arguments: '{}' }),
+      dispatch(4, 'tool/ptc-dispatch-start', 'root', 'a'),
+      dispatch(5, 'tool/ptc-dispatch-start', 'root', 'b'),
+      dispatch(6, 'tool/ptc-dispatch-start', 'root', 'a'),
+      dispatch(7, 'tool/ptc-dispatch', 'root', 'b', 'b settled'),
+      dispatch(8, 'tool/ptc-dispatch', 'root', 'a', 'a first'),
+      dispatch(9, 'tool/ptc-dispatch', 'root', 'a', 'a second'),
+      dispatch(10, 'tool/ptc-dispatch-start', 'a', 'c'),
+      dispatch(11, 'tool/ptc-dispatch-start', 'c', 'a'),
+      dispatch(12, 'tool/ptc-dispatch-start', 'b', 'c'),
+      dispatch(13, 'tool/ptc-dispatch', 'c', 'c', 'self'),
+      dispatch(14, 'tool/ptc-dispatch', 'detached', 'd', 'adopted'),
+      dispatch(15, 'tool/ptc-dispatch-start', 'root', 'a'),
+      dispatch(16, 'tool/ptc-dispatch-start', 'c', 'root'),
+      dispatch(17, 'tool/ptc-dispatch-start', 'b', 'detached'),
+      at(18, 'step/end', { turn: 1, step: 1 }),
+    ]))
+
+    const roots = current.eventNodes.filter(node => node.kind === 'tool-result')
+    expect(roots).toHaveLength(1)
+    expect(roots[0]).toMatchObject({
+      callId: 'root',
+      error: { name: 'Interrupted', code: 'interrupted' },
+      subCalls: [
+        {
+          kind: 'tool-result', callId: 'a', content: [{ type: 'text', text: 'a second' }],
+          subCalls: [{
+            kind: 'tool-result', callId: 'c', parentCallId: 'a', seq: 17.2, callTime: 1_700_000_000_010,
+            error: { name: 'Interrupted', code: 'interrupted' }, subCalls: [],
+          }],
+        },
+        {
+          kind: 'tool-result', callId: 'b', content: [{ type: 'text', text: 'b settled' }],
+          subCalls: [{
+            kind: 'tool-result', callId: 'detached', parentCallId: 'b',
+            error: { name: 'Interrupted', code: 'interrupted' },
+            subCalls: [{ kind: 'tool-result', callId: 'd', parentCallId: 'detached', content: [{ type: 'text', text: 'adopted' }] }],
+          }],
+        },
+      ],
+    })
+  })
+
+  it('rebuilds a root whose call precedes the window from its result and dispatches', () => {
+    const current = snapshot(assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'tool/ptc-dispatch-start', {
+        rootCallId: 'root', parentCallId: 'root', subCallId: 'a', name: 'read', arguments: { path: 'a' },
+      }),
+      at(4, 'tool/ptc-dispatch', {
+        rootCallId: 'root', parentCallId: 'root', subCallId: 'a', name: 'read', arguments: { path: 'a' },
+        content: [{ type: 'text', text: 'done' }],
+      }),
+      at(5, 'tool/result', {
+        turn: 1, step: 1,
+        message: {
+          id: 'result-root', role: 'tool', toolCallId: 'root', source: { kind: 'tool', callId: 'root' },
+          content: [{ type: 'text', text: 'root done' }],
+        },
+      }, { surfaceOp: 'append' }),
+      at(6, 'step/end', { turn: 1, step: 1 }),
+    ], true))
+
+    expect(current.eventNodes.filter(node => node.kind === 'tool-result')).toMatchObject([{
+      seq: 5, callId: 'root', name: '', call: null, content: [{ type: 'text', text: 'root done' }],
+      subCalls: [{ kind: 'tool-result', callId: 'a', callTime: 1_700_000_000_003, content: [{ type: 'text', text: 'done' }] }],
+    }])
+  })
   it('assembles compaction lifecycle, checkpoint replacement, and orphan interruption', () => {
     const current = snapshot(assembler([
       at(1, 'compaction/start', { compactionId: 'complete', turn: null }),
@@ -895,6 +974,7 @@ describe('Trajectory conversation Definitions', () => {
         time: 1_700_000_000_010,
         kind: 'system',
         previous: { config: { provider: 'test', model: 'test' }, system: 'first prompt', tools: [] },
+        rebuilt: true,
       }],
     ])
   })
@@ -921,7 +1001,7 @@ describe('Trajectory conversation Definitions', () => {
     value.flush()
     expect(snapshot(value).systemPrompts).toBeUndefined()
     expect(snapshot(value).requests.find(request => request.purpose === 'assistant'))
-      .toMatchObject({ prompt: { system: 'known prompt', config: { provider: 'test', model: 'test' } } })
+      .toMatchObject({ prompt: { system: 'original\n\nknown prompt', config: { provider: 'test', model: 'test' } } })
   })
 
   it('carries an in-history prompt update into later requests as a system change at its own position', () => {
@@ -987,18 +1067,18 @@ describe('Trajectory conversation Definitions', () => {
       ? [request.prompt?.system, request.promptChange]
       : undefined)).toEqual([
       ['first prompt', { seq: 3, time: 1_700_000_000_003, kind: 'initial' }],
-      ['updated prompt', {
+      ['first prompt\n\nupdated prompt', {
         seq: 10,
         time: 1_700_000_000_010,
         kind: 'system',
         previous: { config: { provider: 'test', model: 'test' }, system: 'first prompt', tools: [] },
       }],
-      ['updated prompt', undefined],
-      ['updated prompt', undefined],
+      ['first prompt\n\nupdated prompt', undefined],
+      ['first prompt\n\nupdated prompt', undefined],
     ])
   })
 
-  it.each(['replay', 'live'] as const)('compares consecutive A → B → C updates against B (%s)', (mode) => {
+  it.each(['replay', 'live'] as const)('compares accumulated sections with the preceding request (%s)', (mode) => {
     const history = [
       at(1, 'turn/start', { turn: 1 }),
       at(2, 'step/start', { turn: 1, step: 1 }),
@@ -1029,8 +1109,8 @@ describe('Trajectory conversation Definitions', () => {
       ? { system: request.prompt?.system, previous: request.promptChange?.previous?.system }
       : null)).toEqual([
       { system: 'A', previous: undefined },
-      { system: 'B', previous: 'A' },
-      { system: 'C', previous: 'B' },
+      { system: 'A\n\nB', previous: 'A' },
+      { system: 'A\n\nB\n\nC', previous: 'A\n\nB' },
     ])
   })
 
@@ -1075,7 +1155,7 @@ describe('Trajectory conversation Definitions', () => {
     }
     expect(snapshot(value).requests.filter(request => request.purpose === 'assistant')
       .map(request => [request.prompt?.system, request.promptChange?.previous?.system])).toEqual([
-      ['A', undefined], ['B', 'A'], ['A', 'B'],
+      ['A', undefined], ['A\n\nB', 'A'], ['A', 'A\n\nB'],
     ])
     expect(snapshot(value).requests.at(-1)).toMatchObject({ promptChange: { seq: 12, kind: 'system' } })
   })
@@ -1095,7 +1175,7 @@ describe('Trajectory conversation Definitions', () => {
     expect(snapshot(uncertain).systemPrompts).toBeUndefined()
     value.prepend([system(1, 'A'), system(3, 'B'), system(5, 'A2', 1)], false)
     value.flush()
-    expect(snapshot(value).requests.at(-1)).toMatchObject({ prompt: { system: 'C' } })
+    expect(snapshot(value).requests.at(-1)).toMatchObject({ prompt: { system: 'D\n\nC' } })
   })
 
   it('withholds inherited prompts when a replacement reaches an unloaded endpoint', () => {
@@ -1109,6 +1189,130 @@ describe('Trajectory conversation Definitions', () => {
       at(9, 'assistant/message', { turn: 1, step: 1, message: assistantMessage('reply', 'reply') }),
     ])
     expect(snapshot(value).requests.at(-1)).toMatchObject({ prompt: { system: '' } })
+  })
+
+  it('presents a section-attributed update with its per-source reading and instructions in force', () => {
+    const sectioned = (text: string) => ({
+      ...systemMessage(text),
+      source: { kind: 'system-prompt', sections: [{ name: 'plan:status', state: 'active', order: 1, contentIndex: 0 }] },
+    })
+    const events = [
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'system/message', { turn: 1, step: 1, message: sectioned('plan on') }, { surfaceOp: 'append' }),
+      at(4, 'request/header', {
+        reason: 'initial',
+        header: { config: { provider: 'test', model: 'test' }, tools: [] },
+      }),
+      at(5, 'assistant/message', { turn: 1, step: 1, message: assistantMessage('assistant-1', 'first') }),
+      at(6, 'step/end', { turn: 1, step: 1 }),
+      at(7, 'step/start', { turn: 1, step: 2 }),
+      at(8, 'system/message', { turn: 1, step: 2, message: sectioned('plan off') }, { surfaceOp: 'append' }),
+      at(9, 'assistant/message', { turn: 1, step: 2, message: assistantMessage('assistant-2', 'second') }),
+    ]
+    const message = { reset: false, notices: [], changes: [{ name: 'plan:status', change: 'updated', text: 'plan off', notices: [] }] }
+
+    const requests = snapshot(assembler(events)).requests
+    expect(requests.map(request => request.purpose === 'assistant' ? request.prompt?.sections : undefined)).toEqual([
+      [{ name: 'plan:status', order: 1, text: 'plan on' }],
+      [{ name: 'plan:status', order: 1, text: 'plan off' }],
+    ])
+    expect(requests.at(-1)).toMatchObject({ promptChange: {
+      seq: 8, kind: 'system', message, previous: { sections: [{ name: 'plan:status', order: 1, text: 'plan on' }] },
+    } })
+
+    // Without a loaded header each standalone prompt node keeps its reading and the instructions in force after it.
+    const headerless = snapshot(assembler(events.filter(event => event.event.type !== 'request/header')))
+    expect(headerless.systemPrompts?.map(prompt => prompt.message?.changes.map(change => change.change)))
+      .toEqual([undefined, ['updated']])
+    expect(headerless.systemPrompts?.map(prompt => prompt.sections?.map(section => section.text)))
+      .toEqual([['plan on'], ['plan off']])
+  })
+
+  it('keeps a later step\'s tool change separate from an update its own earlier step presented', () => {
+    const sectioned = (text: string) => ({
+      ...systemMessage(text),
+      source: { kind: 'system-prompt', sections: [{ name: 'plan:status', state: 'active', order: 1, contentIndex: 0 }] },
+    })
+    const config = { provider: 'test', model: 'test' }
+    const probe = { name: 'probe', description: 'Probe', parameters: { type: 'object' } }
+    const requests = snapshot(assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'system/message', { turn: 1, step: 1, message: sectioned('plan on') }, { surfaceOp: 'append' }),
+      at(4, 'request/header', { reason: 'initial', header: { config, tools: [] } }),
+      at(5, 'assistant/message', { turn: 1, step: 1, message: assistantMessage('assistant-1', 'first') }),
+      at(6, 'step/end', { turn: 1, step: 1 }),
+      at(7, 'step/start', { turn: 1, step: 2 }),
+      at(8, 'system/message', { turn: 1, step: 2, message: sectioned('plan off') }, { surfaceOp: 'append' }),
+      at(9, 'assistant/message', { turn: 1, step: 2, message: assistantMessage('assistant-2', 'second') }),
+      at(10, 'step/end', { turn: 1, step: 2 }),
+      at(11, 'step/start', { turn: 1, step: 3 }),
+      at(12, 'request/header', { reason: 'change', header: { config, tools: [probe] } }),
+      at(13, 'assistant/message', { turn: 1, step: 3, message: assistantMessage('assistant-3', 'third') }),
+    ])).requests
+
+    expect(requests.map(request => request.purpose === 'assistant' ? request.promptChange?.kind : undefined))
+      .toEqual(['initial', 'system', 'tools'])
+    expect(requests.at(-1)).toMatchObject({ promptChange: { seq: 12, previous: { tools: [] } } })
+  })
+
+  it('presents an update that only clears a source as its own change with the instructions in force', () => {
+    const config = { provider: 'test', model: 'test' }
+    const message = (seq: number, content: readonly string[], sections: readonly object[]) => at(seq, 'system/message', {
+      turn: 1, step: seq < 6 ? 1 : 2,
+      message: { ...systemMessage(''), content: content.map(text => ({ type: 'text', text })), source: { kind: 'system-prompt', sections } },
+    }, { surfaceOp: 'append' })
+    const requests = snapshot(assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      message(3, ['rules', 'memo'], [
+        { name: 'rules', state: 'active', order: 1, contentIndex: 0 },
+        { name: 'memo', state: 'active', order: 2, contentIndex: 1 },
+      ]),
+      at(4, 'request/header', { reason: 'initial', header: { config, tools: [] } }),
+      at(5, 'assistant/message', { turn: 1, step: 1, message: assistantMessage('assistant-1', 'first') }),
+      at(6, 'step/start', { turn: 1, step: 2 }),
+      // The source withdraws its text and suppresses its notice, so the message carries only an empty block.
+      message(7, [''], [{ name: 'memo', state: 'active', order: 2, contentIndex: 0 }]),
+      at(8, 'assistant/message', { turn: 1, step: 2, message: assistantMessage('assistant-2', 'second') }),
+    ])).requests
+
+    expect(requests.at(-1)).toMatchObject({
+      prompt: { system: 'rules\n\nmemo', sections: [{ name: 'rules', text: 'rules' }, { name: 'memo', text: '' }] },
+      promptChange: { seq: 7, kind: 'system', message: { changes: [{ name: 'memo', change: 'cleared' }] } },
+    })
+  })
+
+  it('merges an in-history update and a tool change of one step into a single change', () => {
+    const sectioned = (text: string) => ({
+      ...systemMessage(text),
+      source: { kind: 'system-prompt', sections: [{ name: 'plan:status', state: 'active', order: 1, contentIndex: 0 }] },
+    })
+    const config = { provider: 'test', model: 'test' }
+    const probe = { name: 'probe', description: 'Probe', parameters: { type: 'object' } }
+    const requests = snapshot(assembler([
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'step/start', { turn: 1, step: 1 }),
+      at(3, 'system/message', { turn: 1, step: 1, message: sectioned('plan on') }, { surfaceOp: 'append' }),
+      at(4, 'request/header', { reason: 'initial', header: { config, tools: [] } }),
+      at(5, 'assistant/message', { turn: 1, step: 1, message: assistantMessage('assistant-1', 'first') }),
+      at(6, 'step/end', { turn: 1, step: 1 }),
+      at(7, 'step/start', { turn: 1, step: 2 }),
+      at(8, 'system/message', { turn: 1, step: 2, message: sectioned('plan off') }, { surfaceOp: 'append' }),
+      at(9, 'request/header', { reason: 'change', header: { config, tools: [probe] } }),
+      at(10, 'assistant/message', { turn: 1, step: 2, message: assistantMessage('assistant-2', 'second') }),
+    ])).requests
+
+    expect(requests.at(-1)).toMatchObject({
+      prompt: { system: 'plan on\n\nplan off', tools: [probe] },
+      promptChange: {
+        seq: 8,
+        kind: 'system-and-tools',
+        previous: { system: 'plan on', tools: [] },
+        message: { changes: [{ name: 'plan:status', change: 'updated', text: 'plan off' }] },
+      },
+    })
   })
 
   it('retains an in-history update without a loaded header as a plain system node', () => {
@@ -1127,7 +1331,7 @@ describe('Trajectory conversation Definitions', () => {
     expect(snapshot(value).requests.map(request => request.purpose === 'assistant'
       ? [request.prompt?.system, request.promptChange]
       : undefined)).toEqual([
-      ['updated prompt', { seq: 4, time: 1_700_000_000_004, kind: 'initial' }],
+      ['first prompt\n\nupdated prompt', { seq: 4, time: 1_700_000_000_004, kind: 'initial' }],
     ])
   })
 
@@ -1215,4 +1419,78 @@ describe('Trajectory conversation Definitions', () => {
       { kind: 'steering', seq: 16 },
     ])
   })
+})
+
+it('renders approval source without claiming a person decided', () => {
+  const current = snapshot(assembler([
+    at(1, 'turn/start', { turn: 1 }),
+    at(2, 'approval/asked', {
+      id: 'approval-1', toolName: 'coordinate_repositories', callId: 'call-1', reason: 'read two repositories',
+    }),
+    at(3, 'approval/decided', { id: 'approval-1', outcome: 'allowed-once', authorization: 'delegated-autonomy' }),
+    at(4, 'approval/asked', { id: 'approval-2', toolName: 'pursue_activity_objective' }),
+    at(5, 'approval/decided', { id: 'approval-2', outcome: 'rejected', authorization: 'policy-never' }),
+    at(6, 'approval/asked', { id: 'approval-3', toolName: 'read' }),
+    at(7, 'approval/decided', { id: 'approval-3', outcome: 'rejected' }),
+  ]))
+
+  expect(current.approvals).toMatchObject([
+    {
+      id: 'approval-1', toolName: 'coordinate_repositories', callId: 'call-1',
+      outcome: 'allowed-once', authorization: 'delegated-autonomy', questionLoaded: true,
+    },
+    { id: 'approval-2', outcome: 'rejected', authorization: 'policy-never' },
+    { id: 'approval-3', outcome: 'rejected', questionLoaded: true },
+  ])
+  const turns = deriveTrajectoryLayout({ ...current, nodes: current.eventNodes }, t)
+  const cells = turns.flatMap(value => value.groups.flatMap(group => group.cells))
+    .filter(cell => cell.kind === 'approval')
+  expect(cells.map(cell => cell.text)).toEqual([
+    expect.stringContaining('Delegated standing grant'),
+    expect.stringContaining('Policy rejection (never)'),
+    expect.stringContaining('Not recorded: answerer, withdrawal, no answerer, or a legacy policy denial'),
+  ])
+  expect(cells[2]?.text).toContain('Not recorded')
+  expect(cells[2]?.text).not.toContain('Delegated standing grant')
+  expect(cells[2]?.text).not.toContain('Policy rejection')
+})
+
+it('marks an approval decided outside the loaded window instead of inventing its question', () => {
+  const current = snapshot(assembler([
+    at(1, 'turn/start', { turn: 1 }),
+    at(2, 'approval/decided', { id: 'approval-4', outcome: 'cancelled' }),
+  ]))
+  expect(current.approvals).toMatchObject([{ id: 'approval-4', outcome: 'cancelled', questionLoaded: false }])
+  const turns = deriveTrajectoryLayout({ ...current, nodes: current.eventNodes }, t)
+  const text = turns.flatMap(value => value.groups.flatMap(group => group.cells))
+    .find(cell => cell.kind === 'approval')?.text
+  expect(text).toContain('question outside loaded window')
+  expect(text).toContain('Cancelled')
+})
+
+it('labels a waiting approval as pending instead of not recorded', () => {
+  const current = snapshot(assembler([
+    at(1, 'turn/start', { turn: 1 }),
+    at(2, 'approval/asked', { id: 'approval-5', toolName: 'coordinate_repositories' }),
+  ]))
+  expect(current.approvals).toMatchObject([{ id: 'approval-5', questionLoaded: true }])
+  const turns = deriveTrajectoryLayout({ ...current, nodes: current.eventNodes }, t)
+  const text = turns.flatMap(value => value.groups.flatMap(group => group.cells))
+    .find(cell => cell.kind === 'approval')?.text
+  expect(text).toContain('Pending')
+  expect(text).not.toContain('Not recorded')
+})
+
+it('pairs interleaved approval ids by identity rather than arrival order', () => {
+  const current = snapshot(assembler([
+    at(1, 'turn/start', { turn: 1 }),
+    at(2, 'approval/asked', { id: 'approval-a', toolName: 'first' }),
+    at(3, 'approval/asked', { id: 'approval-b', toolName: 'second' }),
+    at(4, 'approval/decided', { id: 'approval-b', outcome: 'rejected', authorization: 'policy-never' }),
+    at(5, 'approval/decided', { id: 'approval-a', outcome: 'allowed-once', authorization: 'delegated-autonomy' }),
+  ]))
+  expect(current.approvals).toMatchObject([
+    { id: 'approval-a', toolName: 'first', outcome: 'allowed-once', authorization: 'delegated-autonomy' },
+    { id: 'approval-b', toolName: 'second', outcome: 'rejected', authorization: 'policy-never' },
+  ])
 })

@@ -1,3 +1,5 @@
+/* oxlint-disable typescript/no-unsafe-assignment -- Vitest asymmetric matchers are typed as any. */
+
 import { Context } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
 import type {
@@ -189,6 +191,30 @@ describe('Remote event Host source', () => {
     await ctx.fiber.dispose()
   })
 
+  it('scopes a status-report notification to its Activity, coordinator, target, and Workspace', async () => {
+    const { ctx, gateway, fiber } = await setup()
+    const abort = new AbortController()
+    const stream = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    const notice = {
+      activityId: 'activity-1',
+      responsibilityId: 'responsibility-1',
+      reportId: 'report-1',
+      coordinatingSessionId: 'coordinator-1',
+      targetSessionId: 'target-1',
+      workspaceId: 'workspace-1',
+    }
+    emitRaw(ctx, 'home-activity/responsibility-status-report-available', [notice])
+    const next = await stream.next()
+    if (next.done === true || 'context' in next.value) throw new Error('status report notification was not forwarded')
+    expect(next.value).toMatchObject({ event: 'home-activity/responsibility-status-report-available', args: [notice] })
+    expect(next.value.resources?.['activity']?.(...next.value.args)).toBe(notice.activityId)
+    expect(next.value.resources?.['session']?.(...next.value.args)).toEqual([notice.coordinatingSessionId, notice.targetSessionId])
+    expect(next.value.resources?.['workspace']?.(...next.value.args)).toBe(notice.workspaceId)
+    abort.abort()
+    await fiber.dispose()
+    await ctx.fiber.dispose()
+  })
+
   it('rejects a non-JSON argument without poisoning the stream', async () => {
     const { ctx, gateway } = await setup()
     const abort = new AbortController()
@@ -197,7 +223,9 @@ describe('Remote event Host source', () => {
 
     expect(() => {
       emitRaw(ctx, 'settings/document-updated', ['ui-theme', 1n])
-    }).toThrow('argument 1 is not lossless JSON data')
+    }).toThrow(expect.objectContaining({
+      errors: expect.arrayContaining([expect.objectContaining({ message: expect.stringContaining('argument 1 is not lossless JSON data') })]),
+    }))
     emitRaw(ctx, 'settings/document-updated', ['ui-theme', 2])
     await expect(pending).resolves.toEqual({
       done: false,

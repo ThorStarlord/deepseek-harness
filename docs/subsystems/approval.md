@@ -4,6 +4,8 @@ English | [中文](approval.zh.md)
 
 The user-approval seam of [dsh-user-approval](../../packages/interaction/user-approval) answers one question: may this specific action proceed? It owns the shared request/outcome vocabulary, the `ctx.approval` dispatch service, the `approval/request` answerer waterfall, the log-only audit pair, and the per-session `ask`/`never` policy. UI channels may provide human answerers; the [ACP automation bridge](../../packages/acp/acp) provides one-shot machine decisions for its own agents. Callers such as [dsh-tools](../../packages/core/tools) and [dsh-tool-bash](../../packages/shell/tool-bash) consume the closed outcome and fail closed unless it is `allowed-once`.
 
+`approval/asked` and `approval/decided` may carry an `ApprovalAuthorization` naming a non-interactive source. `delegated-autonomy` marks a configured `delegatedTools` standing grant that answers before any answerer; `policy-never` marks a deterministic policy rejection. Absence means no non-interactive source claims the outcome: an answerer answered, the request was withdrawn, or no answerer was available. Absence does not identify a person and cannot distinguish a historical policy rejection from a human rejection. Delegated grants are deployment-wide and keyed by tool name; a shadowed scoped tool with the same name inherits the grant, and there is no per-session narrowing or revocation beyond the session `never` policy. The shipped Trajectory ledger renders each audit pair with its outcome and recorded source, and labels absence as not recorded rather than as owner approval.
+
 Source: [`packages/interaction/user-approval/src/index.ts`](../../packages/interaction/user-approval/src/index.ts)
 
 ## Identity and outcome
@@ -132,11 +134,36 @@ setPolicy(agent: Agent, policy: ApprovalPolicy): void
 async request(req: ApprovalRequest): Promise<ApprovalOutcome>
 
 /**
+ * The session's effective policy: its projected override, else the
+ * configured default (the schema already defaulted an omitted policy to
+ * `'ask'`; the `??` only narrows the optional-input TYPE).
+ *
+ * Consumer API. A caller that is about to ask, or that reports a denied ask,
+ * reads this to tell a policy denial apart from a human answer: `'never'`
+ * resolves every ask `'rejected'` before any answerer runs, so reporting that
+ * outcome as an owner decision misattributes it. The outcome union is
+ * deliberately unchanged; only the reason becomes knowable.
+ * @param session - the exact accepted session whose policy applies.
+ * @returns the policy every ask for this session resolves under right now.
+ */
+effectivePolicy(session: Session): ApprovalPolicy
+
+/**
  * Read the session override without applying the configured default.
  * @param session - session whose log supplies the override.
  * @returns the last logged policy, or `undefined` without one.
  */
 overrideOf(session: Session): ApprovalPolicy | undefined
+
+/**
+ * Whether the deployment's configured standing grant covers this tool.
+ * Consumer API for callers that record why an allowed outcome happened; it
+ * reads configuration, not a past decision, and does not prove that a
+ * request used the grant.
+ * @param toolName - the tool whose configured delegation to report.
+ * @returns true when `delegatedTools` names the tool.
+ */
+delegatesTo(toolName: string): boolean
 ```
 
 Types: [Agent](core.md) · [Session](session.md)

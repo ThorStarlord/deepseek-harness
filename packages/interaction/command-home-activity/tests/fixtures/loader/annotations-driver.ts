@@ -1,3 +1,4 @@
+import { createTestSession } from '../sessions.ts'
 /** Exercise Home Activity annotation commands through the shipped headless Loader. */
 
 import { randomUUID } from 'node:crypto'
@@ -18,11 +19,14 @@ const contextOptions = {
   overlayPaths: [overlayPath],
   prepare(ctx: Context) {
     ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
+    // Annotation commands never reach the Session Controller; the headless profile composes no
+    // Web Remote stack, so a stub keeps the command plugin activatable for this coverage.
+    ctx.provide('sessionController', {} as never)
   },
 } as const
 
 const firstContext = await bootProductionProfile(contextOptions)
-const firstAgent = createAgent(firstContext)
+const firstAgent = await createAgent(firstContext)
 let invalidInputKind = ''
 const created = await execute(firstContext, firstAgent, '/activity create {"name":"Release review","objective":"Review the reported release state.","boundaries":{"inScope":["Compare current checks."],"outOfScope":["Do not release."]}}')
 if (created.kind !== 'success' || created.text === undefined) throw new Error(`Activity create failed: ${created.text ?? created.kind}`)
@@ -49,7 +53,7 @@ try {
 
 const reopenedContext = await bootProductionProfile(contextOptions)
 try {
-  const reopenedAgent = createAgent(reopenedContext)
+  const reopenedAgent = await createAgent(reopenedContext)
   const opened = await execute(reopenedContext, reopenedAgent, `/activity open ${activityId}`)
   if (opened.kind !== 'success' || opened.text === undefined) throw new Error(`Activity reopen failed: ${opened.text ?? opened.kind}`)
   if (!opened.text.includes('Current annotation (revision 2): Correction: migration validation still blocks the release.')) {
@@ -69,8 +73,8 @@ try {
   await reopenedContext.fiber.dispose()
 }
 
-function createAgent(ctx: Context): Agent {
-  const session = ctx.sessions.create(SessionId(`annotation-loader-${randomUUID()}`))
+async function createAgent(ctx: Context): Promise<Agent> {
+  const session = await createTestSession(ctx, SessionId(`annotation-loader-${randomUUID()}`))
   const inbox = createInboxStub()
   let status: AgentStatus = 'idle'
   const agent: Agent = {

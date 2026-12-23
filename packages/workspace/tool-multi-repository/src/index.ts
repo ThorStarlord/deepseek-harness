@@ -8,13 +8,19 @@ import { HarnessError, type ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SandboxEnforcement, SandboxPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { SandboxProvider } from '@deepseek-ai/dsh-sandbox'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
+import { FsError } from '@deepseek-ai/dsh-fs'
+import {
+  collectSubprocessResult, readOnlyGitEnvironment, readOnlyGitFilterDrivers, readOnlyGitConfigCountSupported,
+} from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition, ToolExecution, JsonSchemaNode, PreToolDecision } from '@deepseek-ai/dsh-tools'
 import type { Workspace, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import type { AgentPresetRegistry } from '@deepseek-ai/dsh-agent-preset-registry'
-import { assertReadOnlyGitCommand, gitNullDevice } from './read-only-git-command.ts'
+import { assertReadOnlyGitCommand } from './read-only-git-command.ts'
 
 /** Cordis plugin name used by Loader composition. */
 export const name = 'tool-multi-repository'
@@ -46,6 +52,62 @@ const MAX_READ_LINES = 400
 const SAFE_PRESET_MODULES = new Set(['@deepseek-ai/dsh-persona'])
 const READ_ONLY_TOOLS = ['repository_list_files', 'repository_read_file', STAGED_READ_TOOL] as const
 
+/**
+ * Read one repository file through the byte-bounded filesystem seam.
+ *
+ * The byte cap belongs to the backend, so a file that grew after a metadata check
+ * cannot be buffered in full. Binary content is rejected before decoding: a NUL
+ * byte or invalid UTF-8 would otherwise reach model context as replacement text.
+ * @param fs - filesystem seam that enforces the byte cap.
+ * @param target - resolved repository file target.
+ * @param signal - aborts the read.
+ * @param overLimit - `throw` reports a bounded-read failure; `skip` omits an unreadable file.
+ * @param maxBytes - inclusive byte cap on the complete content.
+ * @returns decoded UTF-8 content, or undefined when `overLimit` is `skip` and the read does not qualify.
+ */
+async function readBoundedRepositoryText(
+  fs: FileSystem,
+  target: Parameters<FileSystem['readBytes']>[0],
+  signal: AbortSignal,
+  overLimit: 'throw',
+  maxBytes?: number,
+): Promise<string>
+async function readBoundedRepositoryText(
+  fs: FileSystem,
+  target: Parameters<FileSystem['readBytes']>[0],
+  signal: AbortSignal,
+  overLimit: 'skip',
+  maxBytes?: number,
+): Promise<string | undefined>
+async function readBoundedRepositoryText(
+  fs: FileSystem,
+  target: Parameters<FileSystem['readBytes']>[0],
+  signal: AbortSignal,
+  overLimit: 'throw' | 'skip',
+  maxBytes: number = MAX_READ_FILE_BYTES,
+): Promise<string | undefined> {
+  let bytes: Uint8Array
+  try {
+    bytes = await fs.readBytes(target, signal, maxBytes)
+  } catch (error: unknown) {
+    if (error instanceof FsError && error.code === 'FS_TOO_LARGE') {
+      if (overLimit === 'skip') return undefined
+      throw new MultiRepositoryError('file exceeds the repository analysis read limit', 'FILE_TOO_LARGE', { cause: error })
+    }
+    throw error
+  }
+  if (bytes.includes(0)) {
+    if (overLimit === 'skip') return undefined
+    throw new MultiRepositoryError('binary files are excluded from repository analysis', 'BINARY_FILE_DENIED')
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch (error: unknown) {
+    if (overLimit === 'skip') return undefined
+    throw new MultiRepositoryError('repository reads require valid UTF-8 text', 'BINARY_FILE_DENIED', { cause: error })
+  }
+}
+
 interface RegisteredSelection {
   readonly workspace: Workspace
   readonly root: string
@@ -57,6 +119,19 @@ interface ApprovedSelection {
     { readonly workspaceId: string; readonly root: string; readonly title: string },
   ]
   readonly task: string
+  readonly hardTokenEnvelope?: number
+}
+
+interface SessionExpenditureService {
+  authorize(request: {
+    sessionId: string
+    limitTokens: number
+    coordinatorId?: string
+    title?: string
+    activityName?: string
+    activityId?: string
+  }): Promise<void>
+  release(sessionId: string): Promise<void>
 }
 
 interface GitCommandResult {
@@ -115,6 +190,7 @@ interface RepositoryResult {
 interface ToolArgs {
   readonly repositories: readonly [string, string]
   readonly task: string
+  readonly hardTokenEnvelope?: number
 }
 
 /** Structured failure returned by repository inspection. */
@@ -195,17 +271,31 @@ function createCoordinationTool(
       'branch, committed revision, staged, unstaged, untracked and ignored state, child Session and run attribution.',
       'Workers inspect the live working trees; the result reports if source state changed during analysis.',
       'A user must approve the exact repository selection and task before repository contents are inspected.',
+      'Working-tree comparisons require Git 2.31 or newer; older versions stop with an error.',
+      'With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. It disables local clean/process filters found before comparison; concurrent local Git configuration changes are not covered.',
+      'An optional hardTokenEnvelope applies one estimated-hard expenditure envelope to each child Session; it requires the Session expenditure service and refuses to start when that service is unavailable.',
     ].join(' '),
     parameters: {
-      repositories: {
-        type: 'array', required: true, minItems: 2, maxItems: 2,
-        items: { type: 'string', description: 'Absolute root path of one registered Workspace.' },
-        description: 'Exactly two absolute registered Workspace roots, in result order.',
+      type: 'object',
+      properties: {
+        repositories: {
+          type: 'array', minItems: 2, maxItems: 2,
+          items: { type: 'string', description: 'Absolute root path of one registered Workspace.' },
+          description: 'Exactly two absolute registered Workspace roots, in result order.',
+        },
+        task: {
+          type: 'string',
+          description: 'One analysis task to perform independently in each repository.',
+        },
+        hardTokenEnvelope: {
+          type: 'integer',
+          minimum: 1,
+          maximum: 2_000_000,
+          description: 'Optional positive estimated-hard provider-token envelope applied to each child Session; refuses to start if the Session expenditure service is unavailable.',
+        },
       },
-      task: {
-        type: 'string', required: true,
-        description: 'One analysis task to perform independently in each repository.',
-      },
+      required: ['repositories', 'task'],
+      additionalProperties: false,
     },
     output: {
       schema: resultSchema,
@@ -238,8 +328,14 @@ function createCoordinationTool(
       }
       const approved = approvals.get(exec.callId)
       approvals.delete(exec.callId)
-      if (approved === undefined || approved.task !== args.task) {
+      if (approved === undefined || approved.task !== args.task || approved.hardTokenEnvelope !== args.hardTokenEnvelope) {
         throw new MultiRepositoryError('repository coordination requires one-shot approval for this task and repository selection', 'READ_AUTHORIZATION_REQUIRED')
+      }
+      const expenditureService = args.hardTokenEnvelope === undefined
+        ? undefined
+        : ctx.get('sessionExpenditure') as SessionExpenditureService | undefined
+      if (args.hardTokenEnvelope !== undefined && expenditureService === undefined) {
+        throw new MultiRepositoryError('a child hardTokenEnvelope requires the Session expenditure service', 'EXPENDITURE_SERVICE_UNAVAILABLE')
       }
       assertSafeReadOnlyPreset(ctx.agentPresets, config.readOnlyAgentPreset)
 
@@ -268,6 +364,8 @@ function createCoordinationTool(
         exec.signal,
         workerRoots,
         workerRunIds,
+        args.hardTokenEnvelope,
+        expenditureService,
       )))
       const results: RepositoryResult[] = []
       for (const result of settled) {
@@ -288,7 +386,10 @@ function createStagedReadTool(
     name: STAGED_READ_TOOL,
     description: 'Read the staged Git index version of one file without changing the index or working tree.',
     parameters: {
-      path: { type: 'string', required: true, description: 'One repository-relative file path.' },
+      type: 'object',
+      properties: { path: { type: 'string', description: 'One repository-relative file path.' } },
+      required: ['path'],
+      additionalProperties: false,
     },
     output: {
       schema: {
@@ -305,6 +406,7 @@ function createStagedReadTool(
       const root = exec.agent === undefined ? undefined : repositoryWorkerRoot(exec.agent, workerRoots)
       if (root === undefined) throw new MultiRepositoryError('staged file reads are available only to an active repository worker', 'REPOSITORY_WORKER_REQUIRED')
       const gitPath = normalizeRepositoryRelativePath(root, args.path)
+      if (isGitMetadataPath(gitPath)) throw new MultiRepositoryError('Git metadata is excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       if (isSensitivePath(gitPath)) throw new MultiRepositoryError('secret-like files are excluded from repository analysis', 'SECRET_PATH_DENIED')
       if (await isIgnoredPath(ctx, root, gitPath, exec.signal)) throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
       const entries = await runGit(ctx, root, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', gitPath], exec.signal)
@@ -328,7 +430,7 @@ function createListFilesTool(
   return {
     name: 'repository_list_files',
     description: 'List tracked and unignored untracked paths in this selected repository; ignored files are omitted.',
-    parameters: {},
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: {
       schema: {
         type: 'object', additionalProperties: false,
@@ -364,9 +466,14 @@ function createWorkingTreeReadTool(
     name: 'repository_read_file',
     description: 'Read one bounded file from this selected repository working tree.',
     parameters: {
-      path: { type: 'string', required: true, description: 'One path relative to the selected repository root.' },
-      offset: { type: 'number', description: '1-based first line to return; defaults to 1.' },
-      limit: { type: 'number', description: `Maximum lines to return; defaults to ${MAX_READ_LINES}.` },
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'One path relative to the selected repository root.' },
+        offset: { type: 'integer', minimum: 1, description: '1-based first line to return; defaults to 1.' },
+        limit: { type: 'integer', minimum: 1, maximum: MAX_READ_LINES, description: `Maximum lines to return; defaults to ${MAX_READ_LINES}.` },
+      },
+      required: ['path'],
+      additionalProperties: false,
     },
     output: {
       schema: {
@@ -395,23 +502,24 @@ function createWorkingTreeReadTool(
       if (isSensitivePath(requested) || isGitMetadataPath(requested)) {
         throw new MultiRepositoryError('secret files and Git metadata are excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       }
-      if (await isIgnoredPath(ctx, root, requested, exec.signal)) {
-        throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
-      }
       const target = await ctx.fs.resolve(requested, { cwd: root, signal: exec.signal })
       const rootTarget = await ctx.fs.resolve(root, { signal: exec.signal })
       if (!ctx.fs.contains(rootTarget, target)) throw new MultiRepositoryError('repository workers cannot read outside their selected Workspace', 'OUTSIDE_REPOSITORY')
-      const canonicalPath = relative(root, ctx.fs.processPath(target))
+      const canonicalPath = normalizeGitPath(relative(root, ctx.fs.processPath(target)))
       if (isSensitivePath(canonicalPath) || isGitMetadataPath(canonicalPath)) {
         throw new MultiRepositoryError('secret files and Git metadata are excluded from repository analysis', 'PROTECTED_PATH_DENIED')
       }
+      for (const path of new Set([canonicalPath, requested])) {
+        if (await isIgnoredPath(ctx, root, path, exec.signal)) {
+          throw new MultiRepositoryError('ignored files are excluded from repository analysis', 'IGNORED_PATH_DENIED')
+        }
+      }
       const info = await ctx.fs.stat(target, exec.signal)
       if (info?.type !== 'file') throw new MultiRepositoryError('repository read requires one regular file', 'FILE_NOT_FOUND')
-      if (info.size !== undefined && info.size > MAX_READ_FILE_BYTES) throw new MultiRepositoryError('file exceeds the repository analysis read limit', 'FILE_TOO_LARGE')
       const offset = positiveLineNumber(args.offset, 1, 'offset')
       const limit = positiveLineNumber(args.limit, MAX_READ_LINES, 'limit')
       if (limit > MAX_READ_LINES) throw new MultiRepositoryError(`limit must be at most ${MAX_READ_LINES}`, 'INVALID_READ_LIMIT')
-      const content = await ctx.fs.readText(target, exec.signal)
+      const content = await readBoundedRepositoryText(ctx.fs, target, exec.signal, 'throw')
       const allLines = content.split(/\r?\n/u)
       const lines = allLines.slice(offset - 1, offset - 1 + limit).map((text, index) => ({ number: offset + index, text }))
       return { path: normalizeGitPath(canonicalPath), offset, lines, totalLines: allLines.length }
@@ -425,10 +533,23 @@ export function apply(ctx: Context, config: Config): void {
   const workerRoots = new Map<string, string>()
   const workerRunIds = new Map<string, string>()
   ctx.effect(() => ctx.tools.register(createCoordinationTool(ctx, config, approvals, workerRoots, workerRunIds)))
-  const whenWorker = { when: ({ agent }: { readonly agent: NonNullable<ToolExecution['agent']> }) => isRepositoryWorker(agent, workerRoots) }
-  ctx.effect(() => ctx.tools.register(createListFilesTool(ctx, workerRoots), whenWorker))
-  ctx.effect(() => ctx.tools.register(createWorkingTreeReadTool(ctx, workerRoots), whenWorker))
-  ctx.effect(() => ctx.tools.register(createStagedReadTool(ctx, workerRoots), whenWorker))
+  // Worker tools appear only for Agents whose Session id was reserved as a repository worker
+  // before spawn; execute() still re-checks the root, so a stale set fails closed.
+  const workerTools = new AgentToolRegistry()
+  workerTools.register(createListFilesTool(ctx, workerRoots))
+  workerTools.register(createWorkingTreeReadTool(ctx, workerRoots))
+  workerTools.register(createStagedReadTool(ctx, workerRoots))
+  const workerToolNames = ['repository_list_files', 'repository_read_file', STAGED_READ_TOOL]
+  const syncTools = (agent: Agent): void => {
+    workerTools.set(agent, isRepositoryWorker(agent, workerRoots) ? workerToolNames : [])
+  }
+  ctx.on('agent/created', ({ agent }) => { syncTools(agent) })
+  ctx.on('subagent/start', ({ id }) => {
+    const child = ctx.agents.get(id)
+    if (child !== undefined) syncTools(child)
+  })
+  ctx.tools.include(workerTools)
+  for (const agent of ctx.agents.list()) syncTools(agent)
   ctx.effect(() => {
     const stopBeforeExecute = ctx.on('tools/pre-execute', async (execution, next) => {
       if (execution.name === TOOL_NAME) {
@@ -476,6 +597,7 @@ async function repositoryReadApprovalDecision(
       { workspaceId: String(second.workspace.id), root: second.root, title: second.workspace.title },
     ],
     task: args.task,
+    ...(args.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: args.hardTokenEnvelope }),
   }
   approvals.set(execution.callId, approved)
   const selection = approved.repositories.map(repository => `${repository.title} (${repository.workspaceId}; ${repository.root})`)
@@ -485,17 +607,29 @@ async function repositoryReadApprovalDecision(
     reason,
     displayReason: {
       en: [
+        'Warning: With partial sandbox enforcement, DSH runs fixed Git reads in a host process outside the operating-system sandbox. On Git 2.31 or newer, it disables the local clean/process filters found before this comparison; a concurrent local Git configuration change is not covered.',
+        'Working-tree comparisons require Git 2.31 or newer; older versions stop with an error.',
+        'Review both repository roots and the task below before deciding; scroll within the details if needed.',
         'Allow one read-only analysis of these two repositories?',
         `Repository 1: ${selection[0]}`,
         `Repository 2: ${selection[1]}`,
         `Task: ${args.task}`,
+        ...(args.hardTokenEnvelope === undefined
+          ? []
+          : [`Each child Session receives a ${args.hardTokenEnvelope.toLocaleString('en-US')} estimated-hard token envelope; admission is refused if the expenditure service is unavailable.`]),
         'After approval, this starts one read-only DSH child Session per repository. These Sessions have no write, shell, process, further delegation, or sandbox-mode-change capability.',
       ].join('\n'),
       zh: [
+        '警告：沙箱仅部分强制执行时，DSH 会在操作系统沙箱外的主机进程中运行固定的 Git 只读命令。Git 2.31 或更高版本会禁用本次比较前扫描到的仓库本地 clean/process filter；扫描后并发更改本地 Git 配置不在此保护范围内。',
+        '工作树比较需要 Git 2.31 或更高版本；较旧版本会以错误停止。',
         '是否允许只读分析以下两个仓库？',
+        '请在作出决定前检查两个仓库根目录和下方任务；如需查看完整内容，请在详情区域内滚动。',
         `仓库 1：${selection[0]}`,
         `仓库 2：${selection[1]}`,
         `任务：${args.task}`,
+        ...(args.hardTokenEnvelope === undefined
+          ? []
+          : [`每个子 Session 获得 ${args.hardTokenEnvelope.toLocaleString('en-US')} token 的估算硬性信封；支出服务不可用时拒绝准入。`]),
         '批准后，每个仓库会启动一个只读 DSH 子级 Session。这些 Session 不具备写入、Shell、进程、进一步委派或更改沙箱模式的能力。',
       ].join('\n'),
     },
@@ -508,7 +642,14 @@ function readToolArgs(value: unknown): ToolArgs | undefined {
   const second: unknown = value.repositories[1]
   const task: unknown = value.task
   if (typeof first !== 'string' || typeof second !== 'string' || typeof task !== 'string' || task.trim().length === 0) return undefined
-  return { repositories: [first, second], task }
+  if (value.hardTokenEnvelope !== undefined
+    && (typeof value.hardTokenEnvelope !== 'number' || !Number.isSafeInteger(value.hardTokenEnvelope)
+      || value.hardTokenEnvelope <= 0 || value.hardTokenEnvelope > 2_000_000)) return undefined
+  return {
+    repositories: [first, second],
+    task,
+    ...(value.hardTokenEnvelope === undefined ? {} : { hardTokenEnvelope: value.hardTokenEnvelope }),
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -527,7 +668,8 @@ async function resolveRegisteredSelection(
   const workspace = await findRegisteredWorkspace(fs, registry.list(), root, signal)
   if (workspace === undefined) throw new MultiRepositoryError(`path is not a registered Workspace: ${JSON.stringify(requestedPath)}`, 'WORKSPACE_NOT_SELECTED')
   const hostPath = fs.processPathFromHostPath(workspace.path)
-  if (hostPath === undefined || !samePath(hostPath, root)) {
+  const hostTarget = hostPath === undefined ? undefined : await fs.resolve(hostPath, { signal })
+  if (hostTarget === undefined || !samePath(fs.processPath(hostTarget), root)) {
     throw new MultiRepositoryError('repository workers require a local filesystem shared with the subprocess provider', 'LOCAL_FILESYSTEM_REQUIRED')
   }
   const info = await fs.stat(target, signal)
@@ -574,7 +716,7 @@ async function inspectSource(ctx: Context, selection: RegisteredSelection, signa
   const commonDirectory = (await runGit(ctx, root, ['rev-parse', '--git-common-dir'], signal)).stdout.trim()
   const commonAbsolute = isAbsolute(commonDirectory) ? commonDirectory : resolve(root, commonDirectory)
   const commonGitDirectory = await canonicalProcessPath(ctx.fs, commonAbsolute, signal)
-  const state = await captureSourceState(ctx, root, signal)
+  const state = await captureSourceState(ctx, selection, signal)
   return {
     ...selection,
     commonGitDirectory,
@@ -587,7 +729,12 @@ async function canonicalProcessPath(fs: FileSystem, path: string, signal: AbortS
   return fs.processPath(await fs.resolve(path, { signal }))
 }
 
-async function captureSourceState(ctx: Context, root: string, signal: AbortSignal): Promise<SourceState> {
+async function captureSourceState(
+  ctx: Context,
+  selection: Pick<RegisteredSelection, 'root' | 'workspace'>,
+  signal: AbortSignal,
+): Promise<SourceState> {
+  const root = selection.root
   const headResult = await runGit(ctx, root, ['rev-parse', 'HEAD'], signal)
   const head = headResult.stdout.trim()
   const branchText = (await runGit(ctx, root, ['branch', '--show-current'], signal)).stdout.trim()
@@ -599,9 +746,14 @@ async function captureSourceState(ctx: Context, root: string, signal: AbortSigna
     ['diff', '--name-only', '--no-renames', '--no-ext-diff', '--no-textconv', '-z', '--'], signal)).stdout)
   const untrackedAll = splitGitPaths((await runGit(ctx, root, ['ls-files', '--others', '--exclude-standard', '-z', '--'], signal)).stdout)
   if (untrackedAll.length > MAX_UNTRACKED_FILES) {
-    throw new MultiRepositoryError(`repository has more than ${MAX_UNTRACKED_FILES} untracked files`, 'GIT_STATE_TOO_LARGE')
+    throw new MultiRepositoryError(
+      `repository ${JSON.stringify(selection.workspace.title)} at ${JSON.stringify(root)} has more than ${MAX_UNTRACKED_FILES} untracked files`,
+      'GIT_STATE_TOO_LARGE',
+    )
   }
-  const ignored = splitGitPaths((await runGit(ctx, root, ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--'], signal)).stdout)
+  // Collapse ignored directories: a dependency tree or build-output directory is
+  // one ignored location, not tens of thousands of paths that can exceed the read bound.
+  const ignored = splitGitPaths((await runGit(ctx, root, ['ls-files', '--others', '--ignored', '--exclude-standard', '--directory', '-z', '--'], signal)).stdout)
   const workingPaths = [...new Set([...unstagedPaths, ...untrackedAll])]
   const workingVersions = await Promise.all(workingPaths.map(async (path) => {
     const info = await ctx.fs.lstat(path, { cwd: root }, signal)
@@ -642,18 +794,21 @@ function displayPaths(paths: readonly string[]): string[] {
 
 function isSensitivePath(path: string): boolean {
   const normalized = normalizeGitPath(path)
-  return normalized.split('/').some((segment) => {
+  const segments = normalized.split('/')
+  return segments.some((segment, index) => {
     const lowered = segment.toLowerCase()
     return lowered === '.env' || lowered.startsWith('.env.')
       || /\.(?:pem|key|p12|pfx)$/iu.test(lowered)
-      || /^credentials(?:\.|$)/iu.test(lowered)
-      || /^secrets?(?:\.|$)/iu.test(lowered)
-      || /^id_(?:rsa|ed25519)/iu.test(lowered)
+      || ['.git-credentials', '.netrc', '.npmrc', '.pypirc'].includes(lowered)
+      || (lowered === 'config.json' && segments[index - 1]?.toLowerCase() === '.docker')
+      || /^\.?credentials?(?:\.|$)/iu.test(lowered)
+      || /^\.?secrets?(?:\.|$)/iu.test(lowered)
+      || /^id_(?:rsa|ed25519|ecdsa|dsa)/iu.test(lowered)
   })
 }
 
 function isGitMetadataPath(path: string): boolean {
-  return normalizeGitPath(path).split('/')[0]?.toLowerCase() === '.git'
+  return normalizeGitPath(path).split('/').some(segment => segment.toLowerCase() === '.git')
 }
 
 function positiveLineNumber(value: number | undefined, fallback: number, name: string): number {
@@ -665,7 +820,7 @@ function positiveLineNumber(value: number | undefined, fallback: number, name: s
 }
 
 function normalizeGitPath(path: string): string {
-  return path.replaceAll('\\', '/').replace(/^\.\//u, '')
+  return path.split(sep).join('/').replace(/^\.\//u, '')
 }
 
 async function readRootInstructions(
@@ -684,8 +839,9 @@ async function readRootInstructions(
     const target = await fs.resolve(path, { cwd: root, signal })
     if (!fs.contains(rootTarget, target)) continue
     const info = await fs.stat(target, signal)
-    if (info?.type !== 'file' || (info.size !== undefined && info.size > MAX_INSTRUCTION_BYTES)) continue
-    const content = await fs.readText(target, signal)
+    if (info?.type !== 'file') continue
+    const content = await readBoundedRepositoryText(fs, target, signal, 'skip', MAX_INSTRUCTION_BYTES)
+    if (content === undefined) continue
     blocks.push(`### ${name}\n${content.slice(0, MAX_INSTRUCTION_BYTES)}`)
   }
   return blocks.join('\n\n')
@@ -706,6 +862,8 @@ async function runRepositoryWorker(
   signal: AbortSignal,
   workerRoots: Map<string, string>,
   workerRunIds: Map<string, string>,
+  hardTokenEnvelope: number | undefined,
+  expenditureService: SessionExpenditureService | undefined,
 ): Promise<RepositoryResult> {
   const observedAtStart = new Date().toISOString()
   const childId = SessionId(randomUUID())
@@ -716,7 +874,17 @@ async function runRepositoryWorker(
   let assistantOutput = ''
   let runId: string | null = null
   let disposeOnAbort: (() => void) | undefined
+  let expenditureAuthorized = false
   try {
+    if (hardTokenEnvelope !== undefined && expenditureService !== undefined) {
+      await expenditureService.authorize({
+        sessionId: String(childId),
+        limitTokens: hardTokenEnvelope,
+        coordinatorId: String(parent.session.id),
+        title: source.workspace.title,
+      })
+      expenditureAuthorized = true
+    }
     const started = await ctx.subagents.startActivation({
       provider: config.providerName,
       childId,
@@ -754,6 +922,11 @@ async function runRepositoryWorker(
         if (!signal.aborted) assistantOutput += `\nWorker cleanup failed: ${errorMessage(error)}`
       })
     }
+    if (expenditureAuthorized && expenditureService !== undefined) {
+      await expenditureService.release(String(childId)).catch((error: unknown) => {
+        assistantOutput += `\nWorker expenditure cleanup failed: ${errorMessage(error)}`
+      })
+    }
     runId = workerRunIds.get(String(childId)) ?? null
     workerRunIds.delete(String(childId))
     workerRoots.delete(String(childId))
@@ -763,7 +936,7 @@ async function runRepositoryWorker(
   let sourceChanged: boolean | null = null
   let observationError: string | null = null
   try {
-    const finalState = await captureSourceState(ctx, source.root, signal)
+    const finalState = await captureSourceState(ctx, source, signal)
     sourceChanged = finalState.signature !== source.state.signature
   } catch (error: unknown) {
     if (signal.aborted) throw error
@@ -804,7 +977,7 @@ function childPrompt(source: RepositorySource, task: string): string {
     `Staged paths (${source.state.stagedCount}; index version can be read with read_staged_file): ${JSON.stringify(source.state.stagedPaths)}.`,
     `Unstaged paths (${source.state.unstagedCount}): ${JSON.stringify(source.state.unstagedPaths)}.`,
     `Untracked, non-ignored paths (${source.state.untrackedCount}): ${JSON.stringify(source.state.untrackedPaths)}.`,
-    `Ignored untracked files are excluded from automatic inspection (${source.state.ignoredPathCount} present). Secret-like filenames are excluded.`,
+    `Ignored untracked entries are excluded from automatic inspection (${source.state.ignoredPathCount} present; ignored directories count once). Secret-like filenames are excluded.`,
     'repository_read_file inspects the live working tree, not an immutable snapshot; read_staged_file inspects one staged index version. Cite paths and line numbers for each finding, and identify which state supplied the evidence.',
     source.rootInstructions.length === 0 ? 'No root AGENTS.md or CLAUDE.md instructions were found.' : `Repository root instructions:\n${source.rootInstructions}`,
     'Read nested repository instructions relevant to the source files before analyzing them. Never claim to have made changes.',
@@ -895,8 +1068,9 @@ async function isIgnoredPath(
   path: string,
   signal: AbortSignal,
 ): Promise<boolean> {
+  // check-ignore evaluates its parsed match as a path, so preserve literal pathname bytes.
   const result = await runGit(ctx, root,
-    ['check-ignore', '--no-index', '-q', '--', path], signal, { acceptedExitCodes: [0, 1] })
+    ['check-ignore', '--no-index', '-q', '--', `:(top)${path}`], signal, { acceptedExitCodes: [0, 1] })
   return result.exitCode === 0
 }
 
@@ -908,13 +1082,15 @@ async function runGit(
   options: { readonly acceptedExitCodes?: readonly number[]; readonly maxStdoutBytes?: number } = {},
 ): Promise<GitCommandResult> {
   assertReadOnlyGitCommand(args)
+  const filterDrivers = isWorkingTreeComparison(args)
+    ? await readRepositoryFilterDrivers(ctx, root, signal)
+    : []
   const policy: SandboxPolicy = { mode: 'read-only', workspaceRoot: root }
   const confined = await ctx.sandbox.confine(['git', ...args], policy, signal)
   // Windows' restricted token cannot read ordinary user-owned repository files.
   // Keep Git internal: only fixed read verbs run on the host process, and no
   // arbitrary subprocess tool is exposed to the delegated worker.
   const argv = confined.enforcement === 'full' ? confined.argv : ['git', ...args]
-  const windowsNull = gitNullDevice(process.platform)
   const handle = ctx.subprocess.spawn({
     argv,
     cwd: root,
@@ -925,31 +1101,9 @@ async function runGit(
     },
     graceMs: 30_000,
     signal,
-    env: {
-      GIT_OPTIONAL_LOCKS: '0',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: windowsNull,
-      GIT_CONFIG_COUNT: '2',
-      GIT_CONFIG_KEY_0: 'core.fsmonitor',
-      GIT_CONFIG_VALUE_0: 'false',
-      GIT_CONFIG_KEY_1: 'core.hooksPath',
-      GIT_CONFIG_VALUE_1: windowsNull,
-      GIT_DIR: undefined,
-      GIT_WORK_TREE: undefined,
-      GIT_INDEX_FILE: undefined,
-      GIT_COMMON_DIR: undefined,
-      GIT_PREFIX: undefined,
-      GIT_OBJECT_DIRECTORY: undefined,
-      GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
-      GIT_NO_REPLACE_OBJECTS: '1',
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_PAGER: windowsNull,
-    },
+    env: readOnlyGitEnvironment(process.platform, filterDrivers),
   })
-  const outcome = await handle.done
-  await handle.waitForExit(signal)
-  const stdout = handle.collected.stdout?.readFrom(0)
-  const stderr = handle.collected.stderr?.readFrom(0)
+  const { outcome, stdout, stderr } = await collectSubprocessResult(handle, signal)
   if (stdout?.lossy === true || stderr?.lossy === true) {
     throw new MultiRepositoryError('Git output exceeded the bounded read limit', 'GIT_OUTPUT_TRUNCATED')
   }
@@ -961,6 +1115,26 @@ async function runGit(
     )
   }
   return { stdout: stdout?.text ?? '', stderr: stderr?.text ?? '', exitCode: outcome.exitCode, enforcement: confined.enforcement }
+}
+
+async function readRepositoryFilterDrivers(
+  ctx: Context & { sandbox: SandboxProvider; subprocess: SubprocessRuntime },
+  root: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const version = await runGit(ctx, root, ['version'], signal)
+  if (!readOnlyGitConfigCountSupported(version.stdout)) {
+    throw new MultiRepositoryError('Read-only Git inspection requires Git 2.31 or newer to apply required configuration overrides.', 'GIT_FILTER_CONFIG_UNSUPPORTED')
+  }
+  const result = await runGit(ctx, root,
+    ['config', '--null', '--name-only', '--get-regexp', '^filter\\.'], signal, { acceptedExitCodes: [0, 1] })
+  const drivers = readOnlyGitFilterDrivers(result.stdout)
+  return drivers
+}
+
+function isWorkingTreeComparison(args: readonly string[]): boolean {
+  const verb = args.find(argument => argument !== '--' && !argument.startsWith('-'))
+  return verb === 'diff' || verb === 'status'
 }
 
 function repositoryWorkerRoot(
@@ -983,7 +1157,7 @@ function renderRepositoryResults(value: unknown): string {
     `${row.workspaceTitle} (${row.root}; Workspace ${row.workspaceId}) — ${row.execution}`,
     `Git command enforcement: ${row.gitCommandEnforcement}; partial enforcement uses fixed read-only Git commands without exposing subprocess access to the worker.`,
     `Git ${row.gitIdentity}; branch ${row.branch ?? '(detached)'}; committed HEAD ${row.head}.`,
-    `Staged paths (${row.stagedCount}): ${JSON.stringify(row.stagedPaths)}; unstaged paths (${row.unstagedCount}): ${JSON.stringify(row.unstagedPaths)}; untracked non-ignored paths (${row.untrackedCount}): ${JSON.stringify(row.untrackedPaths)}; ignored untracked files excluded: ${row.ignoredPathCount}.`,
+    `Staged paths (${row.stagedCount}): ${JSON.stringify(row.stagedPaths)}; unstaged paths (${row.unstagedCount}): ${JSON.stringify(row.unstagedPaths)}; untracked non-ignored paths (${row.untrackedCount}): ${JSON.stringify(row.untrackedPaths)}; ignored untracked entries excluded: ${row.ignoredPathCount}.`,
     `Child Session ${row.childSessionId ?? 'not started'}; run ${row.runId ?? 'not started'}; stop ${row.stopReason}.`,
     `Source changed during analysis: ${row.sourceChanged === null ? 'unknown' : String(row.sourceChanged)}; observation ${row.observedAtStart} to ${row.observedAtEnd ?? 'unfinished'}.`,
     row.sourceChanged === true || row.observationError !== null
