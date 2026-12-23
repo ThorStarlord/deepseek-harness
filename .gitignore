@@ -46,6 +46,7 @@ apps/web/dist/
 .worktrees/
 worktrees/
 .agents/worktrees/
+.agents/inbox/
 .typert-*/
 native/system/test/bin/
 
