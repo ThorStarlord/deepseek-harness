@@ -4,18 +4,17 @@
  * `AGENTS.md` rule or `.agents/skills/<name>/SKILL.md` proposals via `ctx.llm`,
  * stages them under `.agents/inbox/`, and exposes `/inbox` commands plus the
  * `ctx.continuousDocs` service for review, promotion, and future hook triggers.
- * @module @deepseek-ai/dsh-experimental-continuous-docs
+ * @module @deepseek-ai/dsh-continuous-docs
  */
 
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type {} from '@deepseek-ai/dsh-agent'
-import { CommandDefinitionId } from '@deepseek-ai/dsh-commands/brand'
-import type { CommandInvocation, CommandResult } from '@deepseek-ai/dsh-commands'
-import type {} from '@deepseek-ai/dsh-llm'
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import { CommandDefinitionId, type CommandInvocation, type CommandResult } from '@deepseek-ai/dsh-commands'
+import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-skill'
 import { extractProposal, hasUserCorrectionCandidate } from './extractor.ts'
 import {
@@ -48,18 +47,18 @@ export {
 export { extractProposal, hasUserCorrectionCandidate, parseExtractionResponse } from './extractor.ts'
 
 /** Stable Cordis plugin name. */
-export const name = 'experimental-continuous-docs'
+export const name = 'continuous-docs'
 
 /** Required Cordis services. */
 export const inject = ['llm', 'commands']
 
 /** Schemastery schema for {@link ContinuousDocsConfig}. */
 export const Config: z<ContinuousDocsConfig> = z.object({
-  inboxDir: z.string().default('.agents/inbox'),
-  provider: z.string().optional(),
-  model: z.string().optional(),
-  maxExcerptMessages: z.number().default(8),
-  maxMessageChars: z.number().default(1_500),
+  inboxDir: z.string().min(1).default('.agents/inbox'),
+  provider: z.string().required(false),
+  model: z.string().required(false),
+  maxExcerptMessages: z.number().step(1).min(1).default(8),
+  maxMessageChars: z.number().step(1).min(1).default(1_500),
   autoCapture: z.boolean().default(true),
 })
 
@@ -71,17 +70,8 @@ declare module '@deepseek-ai/cordis' {
 
 const INBOX_USAGE = 'Usage: /inbox [list | apply <id> | dismiss <id> | capture]'
 
-function extractTextFromContent(content: unknown): string {
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  const parts: string[] = []
-  for (const part of content) {
-    if (typeof part === 'object' && part !== null && 'type' in part && (part as { type: unknown }).type === 'text') {
-      const text = (part as { text?: unknown }).text
-      if (typeof text === 'string') parts.push(text)
-    }
-  }
-  return parts.join('\n')
+function extractTextFromContent(content: readonly ContentBlock[]): string {
+  return content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
 }
 
 function collectExcerpt(
@@ -92,13 +82,13 @@ function collectExcerpt(
   const collected: TurnExcerptMessage[] = []
   for (const event of events) {
     if (event.type === 'user/message') {
-      const text = extractTextFromContent((event.payload as { content?: unknown }).content).trim()
+      if (event.data.source.kind !== 'user') continue
+      const text = extractTextFromContent(event.data.content).trim()
       if (text.length > 0) {
         collected.push({ role: 'user', text: text.slice(0, maxChars) })
       }
     } else if (event.type === 'assistant/message') {
-      const payload = event.payload as { content?: unknown }
-      const text = extractTextFromContent(payload.content).trim()
+      const text = extractTextFromContent(event.data.message.content).trim()
       if (text.length > 0) {
         collected.push({ role: 'assistant', text: text.slice(0, maxChars) })
       }
@@ -112,22 +102,24 @@ async function readDocHeadings(workspaceRoot: string): Promise<string[]> {
     const raw = await readFile(resolve(workspaceRoot, 'AGENTS.md'), 'utf8')
     return raw
       .split(/\r?\n/)
-      .filter((line) => /^#{1,3}\s+/.test(line))
-      .map((line) => line.trim())
-  } catch {
-    // Missing AGENTS.md is normal in repositories without a root guide yet.
-    return []
+      .filter(line => /^#{1,3}\s+/.test(line))
+      .map(line => line.trim())
+  } catch (error: unknown) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
   }
 }
 
 function resolveModelRouting(
-  session: Session,
+  agent: Agent,
   config: ContinuousDocsConfig,
 ): { provider?: string; model?: string } {
-  const header = session.header as { provider?: string; model?: string }
+  const current = agent.model.current()
+  const provider = config.provider ?? current?.provider
+  const model = config.model ?? current?.model
   return {
-    provider: config.provider ?? header.provider,
-    model: config.model ?? header.model,
+    ...(provider === undefined ? {} : { provider }),
+    ...(model === undefined ? {} : { model }),
   }
 }
 
@@ -150,21 +142,24 @@ export class ContinuousDocsService extends Service {
   /**
    * Inspect a session's recent messages and stage a proposal in `.agents/inbox/`
    * when a durable doc rule or skill is detected.
-   * @param session - live session to inspect.
+   * @param agent - live agent whose session is inspected.
    * @param trigger - signal that initiated extraction.
    * @param signal - optional cancellation signal.
    * @returns the staged proposal and file path, or `undefined` when nothing was suggested.
    */
   async proposeFromSession(
-    session: Session,
+    agent: Agent,
     trigger: ProposalTrigger,
     signal?: AbortSignal,
   ): Promise<{ proposal: DocProposal; filePath: string } | undefined> {
+    const session = agent.session
     const cwd = session.header.cwd
     if (!cwd) return undefined
 
+    const events = await session.readEvents()
+    signal?.throwIfAborted()
     const messages = collectExcerpt(
-      session.events,
+      events,
       this.#config.maxExcerptMessages,
       this.#config.maxMessageChars,
     )
@@ -173,11 +168,16 @@ export class ContinuousDocsService extends Service {
       return undefined
     }
 
-    const { provider, model } = resolveModelRouting(session, this.#config)
+    const { provider, model } = resolveModelRouting(agent, this.#config)
     const existingDocHeadings = await readDocHeadings(cwd)
-    const existingSkills = this.ctx.skills
-      ? (await this.ctx.skills.list({ cwd, signal })).skills.map((s) => s.name)
-      : []
+    const skillRegistry = this.ctx.get('skills')
+    const existingSkills = skillRegistry === undefined
+      ? []
+      : (await skillRegistry.list({
+        scope: agent,
+        cwd,
+        ...(signal === undefined ? {} : { signal }),
+      })).map(skill => skill.name)
 
     const result = await extractProposal(this.ctx, {
       sessionId: session.id,
@@ -185,9 +185,9 @@ export class ContinuousDocsService extends Service {
       existingSkills,
       existingDocHeadings,
       trigger,
-      provider,
-      model,
-      signal,
+      ...(provider === undefined ? {} : { provider }),
+      ...(model === undefined ? {} : { model }),
+      ...(signal === undefined ? {} : { signal }),
     })
     if (!result.shouldSuggest) return undefined
 
@@ -251,7 +251,7 @@ async function handleInboxCommand(
     if (proposals.length === 0) {
       return { kind: 'success', text: 'No pending documentation or skill proposals in .agents/inbox/.' }
     }
-    const lines = proposals.map((p) => `- ${p.id} [${p.kind}] -> ${p.target}: ${p.rationale}`)
+    const lines = proposals.map(p => `- ${p.id} [${p.kind}] -> ${p.target}: ${p.rationale}`)
     return { kind: 'success', text: `Pending proposals (${proposals.length}):\n${lines.join('\n')}` }
   }
 
@@ -272,7 +272,7 @@ async function handleInboxCommand(
   }
 
   if (subcommand === 'capture') {
-    const staged = await service.proposeFromSession(invocation.agent.session, 'manual', invocation.signal)
+    const staged = await service.proposeFromSession(invocation.agent, 'manual', invocation.signal)
     if (!staged) {
       return { kind: 'success', text: 'No durable documentation rule or skill was detected in this session.' }
     }
@@ -298,20 +298,20 @@ export function apply(ctx: Context, config: ContinuousDocsConfig): void {
     ctx.on('agent/turn-stopping', async ({ agent, signal }) => {
       if (agent.session.header.origin === 'subagent') return
       try {
-        await service.proposeFromSession(agent.session, 'user-correction', signal)
+        await service.proposeFromSession(agent, 'user-correction', signal)
       } catch (err) {
-        // Proposal capture is best-effort and must never fail or block turn completion.
-        ctx.logger('continuous-docs').warn('Failed to capture continuous-docs proposal: %s', String(err))
+        // Proposal capture is best-effort; an extraction failure never fails the turn.
+        ctx.logger.warn('Failed to capture continuous-docs proposal: %s', String(err))
       }
     })
   }
 
-  ctx.commands.register({
-    definitionId: CommandDefinitionId('@deepseek-ai/dsh-experimental-continuous-docs'),
+  ctx.effect(() => ctx.commands.register({
+    definitionId: CommandDefinitionId('@deepseek-ai/dsh-continuous-docs'),
     name: 'inbox',
     description: 'List, capture, apply, or dismiss staged doc and skill proposals in .agents/inbox/',
     input: { hint: '[list | apply <id> | dismiss <id> | capture]' },
     recordInput: false,
-    handler: (invocation) => handleInboxCommand(service, invocation),
-  })
+    handler: invocation => handleInboxCommand(service, invocation),
+  }))
 }

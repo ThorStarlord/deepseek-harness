@@ -2,11 +2,22 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
+import LlmRuntime, {
+  LlmAdapter,
+  type GenerateOptions,
+  type LlmResolvedModelInfo,
+  type StreamChunk,
+} from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import * as continuousDocs from '../src/index.ts'
 import {
   applyProposal,
   buildProposalId,
   dismissProposal,
+  extractProposal,
   getProposal,
   hasUserCorrectionCandidate,
   listProposals,
@@ -34,6 +45,7 @@ describe('continuous-docs inbox store', () => {
     expect(() => resolveWithinWorkspace(workspaceRoot, '../outside.md')).toThrow(/escapes workspace root/)
     expect(() => resolveWithinWorkspace(workspaceRoot, '/etc/passwd')).toThrow(/workspace-relative/)
     expect(resolveWithinWorkspace(workspaceRoot, 'AGENTS.md')).toBe(join(workspaceRoot, 'AGENTS.md'))
+    expect(resolveWithinWorkspace(workspaceRoot, '..notes.md')).toBe(join(workspaceRoot, '..notes.md'))
   })
 
   it('sanitizes slugs and builds dated proposal ids', () => {
@@ -63,7 +75,7 @@ describe('continuous-docs inbox store', () => {
     expect(second.proposal.id).toBe('2026-12-23-use-build-artifacts-2')
 
     const listed = await listProposals(workspaceRoot, '.agents/inbox')
-    expect(listed.map((p) => p.id)).toEqual([
+    expect(listed.map(p => p.id)).toEqual([
       '2026-12-23-use-build-artifacts',
       '2026-12-23-use-build-artifacts-2',
     ])
@@ -116,7 +128,46 @@ describe('continuous-docs inbox store', () => {
   })
 })
 
+describe('continuous-docs plugin', () => {
+  it('registers its service and command and releases both on disposal', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(CommandRuntime)
+      const config = { inboxDir: '.agents/inbox', maxExcerptMessages: 8, maxMessageChars: 1500, autoCapture: false }
+      const first = await ctx.plugin(continuousDocs, config)
+      expect(ctx.get('continuousDocs')).toBeDefined()
+      const agent = { id: 'test-agent' as SessionId } as Agent
+      expect(ctx.commands.find(agent, 'inbox')?.name).toBe('inbox')
+
+      await first.dispose()
+      expect(ctx.get('continuousDocs')).toBeUndefined()
+      expect(ctx.commands.find(agent, 'inbox')).toBeUndefined()
+
+      const second = await ctx.plugin(continuousDocs, config)
+      expect(ctx.get('continuousDocs')).toBeDefined()
+      await second.dispose()
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
 describe('continuous-docs extractor', () => {
+  class ExtractionAdapter extends LlmAdapter {
+    constructor(private readonly chunks: readonly StreamChunk[]) {
+      super()
+    }
+
+    override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+      return Promise.resolve({ provider, id: model, name: model })
+    }
+
+    override async * stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
+      yield * this.chunks
+    }
+  }
+
   it('detects user correction candidates only after an assistant turn', () => {
     expect(hasUserCorrectionCandidate([{ role: 'user', text: 'No, do not do that' }])).toBe(false)
     expect(hasUserCorrectionCandidate([
@@ -128,6 +179,10 @@ describe('continuous-docs extractor', () => {
       { role: 'user', text: 'Build the project' },
       { role: 'assistant', text: 'Running pnpm run build...' },
       { role: 'user', text: 'No, always use pnpm run build:artifacts instead.' },
+    ])).toBe(true)
+    expect(hasUserCorrectionCandidate([
+      { role: 'assistant', text: 'Ran the full build.' },
+      { role: 'user', text: 'No, do that differently.' },
     ])).toBe(true)
   })
 
@@ -146,5 +201,46 @@ describe('continuous-docs extractor', () => {
       rationale: 'Faster builds.',
       content: '- Use build:artifacts',
     })
+  })
+
+  it('reads the terminal text block from the LLM stream', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      ctx.llm.registerAdapter(['extraction-route'], new ExtractionAdapter([
+        {
+          type: 'text-delta',
+          index: 0,
+          text: '{"shouldSuggest":true,"kind":"skill","target":".agents/skills/check/SKILL.md",',
+        },
+        {
+          type: 'text-delta',
+          index: 0,
+          text: '"slug":"check","rationale":"Reusable check.","content":"Run the check."}',
+        },
+        { type: 'finish', reason: { kind: 'stop' } },
+      ]))
+
+      const result = await extractProposal(ctx, {
+        sessionId: 'sess-stream' as SessionId,
+        messages: [{ role: 'user', text: 'Run the checks before release.' }],
+        existingSkills: [],
+        existingDocHeadings: [],
+        trigger: 'manual',
+        provider: 'extraction-route',
+        model: 'fixture-model',
+      })
+
+      expect(result).toEqual({
+        shouldSuggest: true,
+        kind: 'skill',
+        target: '.agents/skills/check/SKILL.md',
+        slug: 'check',
+        rationale: 'Reusable check.',
+        content: 'Run the check.',
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })

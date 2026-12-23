@@ -1,7 +1,7 @@
 {
-  "name": "@deepseek-ai/dsh-experimental-continuous-docs",
-  "description": "Continuous documentation and skill-capture plugin that stages doc/skill proposals from user corrections into .agents/inbox/",
-  "version": "0.2.2-rc.1",
+  "name": "@deepseek-ai/dsh-continuous-docs",
+  "description": "Stages AGENTS.md rule and skill proposals from user corrections in .agents/inbox/ for review",
+  "version": "0.3.0-rc.4",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
@@ -15,14 +15,19 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./locale/*.json": "./locale/*.json",
     "./src/*": "./src/*",
     "./package.json": "./package.json",
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
   "files": [
+    "locale/*.json",
     "lib/index.js",
     "cordis.patch.yml",
-    "lib/types/**/*.d.ts"
+    "lib/types/**/*.d.ts",
+    "lib/types/**/*.d.ts.map",
+    "lib/**/*.js.map",
+    "src"
   ],
   "license": "MIT",
   "peerDependencies": {

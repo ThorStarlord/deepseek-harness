@@ -1,22 +1,125 @@
 ---
-description: "Experimental continuous-documentation plugin that stages AGENTS.md rules and skills from user corrections into .agents/inbox/."
-kind: "package-reference"
+description: "Stages AGENTS.md rule and skill proposals from user corrections in .agents/inbox/ for review."
+kind: "package-bundle"
 ---
 
-# @deepseek-ai/dsh-experimental-continuous-docs
+# @deepseek-ai/dsh-continuous-docs
+
+English | [中文](README.zh.md)
 
 ## Summary
 
-Observes `agent/turn-stopping` for user corrections, drafts structured `AGENTS.md` rule updates or `.agents/skills/<name>/SKILL.md` workflows via `ctx.llm`, and stages them in `.agents/inbox/` for review. Use `/inbox list`, `/inbox apply <id>`, `/inbox dismiss <id>`, or `/inbox capture` to manage staged proposals.
+`dsh-continuous-docs` watches completed turns for likely user corrections and asks the active model to turn durable lessons into staged `AGENTS.md` rules or skills. Proposals live as Markdown files in `.agents/inbox/` and change nothing until you run `/inbox apply <id>` or `/inbox dismiss <id>`. Automatic capture adds a separate model request for likely corrections and awaits it at turn stop.
 
-## Mount and configure
+## Table of Contents
 
-Mount the plugin in a profile's `cordis.patch.yml`:
+- [Use this package](#use-this-package)
+- [Understand the implementation](#understand-the-implementation)
+- [Further Exploration](#further-exploration)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## Use this package
+
+Mount the plugin when you want reviewable documentation and skill suggestions without allowing the model to edit instruction files automatically.
+
+### Commands
+
+- `/inbox` or `/inbox list` lists pending proposals in the session workspace.
+- `/inbox capture` runs extraction on the current session without waiting for an automatic trigger.
+- `/inbox apply <id>` appends a `doc-rule` to its target file or writes a `skill` to its target path, then removes the proposal.
+- `/inbox dismiss <id>` deletes a pending proposal without changing its target.
+
+### Automatic capture
+
+`autoCapture` is enabled by default. With it enabled, the plugin listens to `agent/turn-stopping` for ordinary (non-subagent) sessions, checks recent user and assistant messages for correction cues, and sends candidate excerpts, `AGENTS.md` headings, skill names, and the trigger to the configured LLM provider through the agent's current route or configured override. Extraction is awaited before the turn boundary; an extraction failure is logged and never fails the turn. Disabling `autoCapture` stops these automatic requests; `/inbox capture` still sends an excerpt when you run it explicitly.
+
+### Configuration
+
+`inboxDir` defaults to `.agents/inbox`, `maxExcerptMessages` to 8, `maxMessageChars` to 1500, and `autoCapture` to `true`. `provider` and `model` optionally override the active model selection independently. The generated [configuration catalog](../../../docs/config-catalog.md) lists accepted fields and constraints.
 
 ```yaml
-- id: experimental-continuous-docs
-  name: '@deepseek-ai/dsh-experimental-continuous-docs'
+- id: continuous-docs
+  name: '@deepseek-ai/dsh-continuous-docs'
   config:
-    inboxDir: .agents/inbox
     autoCapture: true
 ```
+
+The package also declares a bundle patch for profile installation; installing that bundle inserts the same `continuous-docs` row.
+
+-----
+
+<a id="understand-the-implementation"></a>
+## Understand the implementation
+
+<details>
+<summary>Implementation internals — click to expand</summary>
+
+The plugin registers the `continuousDocs` service and `/inbox` command. The service reads recent session events, pre-filters likely corrections, asks the LLM for one validated JSON suggestion, and stores the result through the file-backed inbox helpers. Applying a proposal is an explicit user action.
+
+### Source map
+
+| File | Role |
+|---|---|
+| [`src/index.ts`](src/index.ts) | Plugin entry, config schema, service, turn listener, and `/inbox` command |
+| [`src/extractor.ts`](src/extractor.ts) | Correction pre-filter, LLM request, response validation |
+| [`src/inbox.ts`](src/inbox.ts) | Workspace-confined proposal files, apply, list, and dismiss operations |
+| [`src/types.ts`](src/types.ts) | Proposal, extraction, and configuration types |
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## Further Exploration
+
+Read these pages for the harness interfaces this package uses.
+
+- [Architecture overview](../../../docs/architecture.md) — the plugin composition model.
+- [Cordis primer](../../../docs/cordis-primer.md) — services, events, and commands.
+- [Experimental packages](README.md) — the rest of this package group.
+
+-----
+
+<a id="model-experience"></a>
+## Model Experience
+
+### Correction extraction request
+
+#### What the model sees
+
+The extractor receives the fixed instructions in `EXTRACTOR_SYSTEM_PROMPT` plus a user message containing the trigger, existing skill names, `AGENTS.md` headings at levels 1–3, and at most `maxExcerptMessages` direct user and assistant messages, each truncated to `maxMessageChars`. Synthetic user messages and tool messages are excluded.
+
+#### Token effect
+
+One auxiliary request may follow a candidate turn, and `/inbox capture` starts one explicitly. With defaults, the excerpt is capped at eight messages of 1500 characters plus prompt and metadata text. The main conversation request gains no tokens.
+
+#### KV Cache effect
+
+This is an independent request and does not modify the main conversation prefix. The excerpt changes between turns, so it has no cross-request cache guarantee.
+
+## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
+
+These constraints define the first version of the capture workflow.
+
+- **Awaited capture** — extraction runs inside `agent/turn-stopping`, so a slow model delays the turn boundary; an extraction failure is logged rather than failing the turn.
+- **Heuristic trigger** — automatic capture requires correction cue words after an earlier assistant message and can miss paraphrases or examine non-corrections.
+- **Model-dependent extraction** — malformed JSON, missing route details, or an unsupported provider/model produces no proposal.
+- **No automatic promotion** — proposals never change instruction or skill files until `/inbox apply <id>`.
+- **Session scope** — automatic capture uses recent session text and does not observe external edits or other hook sources.
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+None.
+
+</details>

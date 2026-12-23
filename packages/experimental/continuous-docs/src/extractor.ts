@@ -1,9 +1,19 @@
+declare module '@deepseek-ai/dsh-llm/types' {
+  interface LlmRequestPurposeMap {
+    'continuous-docs-extract': true
+  }
+}
+
 import type { Context } from '@deepseek-ai/cordis'
-import type { GenerateOptions, Message } from '@deepseek-ai/dsh-llm'
-import type { ExtractionInput, ExtractionResult, ProposalKind, TurnExcerptMessage } from './types.ts'
+import { BlockAssembler } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
+import type { ExtractionInput, ExtractionResult, TurnExcerptMessage } from './types.ts'
 import { sanitizeSlug } from './inbox.ts'
 
-const CORRECTION_HINT_PATTERN = /\b(no,|nope|don'?t|do not|never|instead|wrong|mistake|actually|remember|always use|prefer|stop doing|should have|not like that)\b/i
+const CORRECTION_HINT_PATTERN = new RegExp([
+  String.raw`\b(?:no|nope|don'?t|do not|never|instead|wrong|mistake|actually|remember`,
+  String.raw`|always use|prefer|stop doing|should have|not like that)\b`,
+].join(''), 'i')
 
 const EXTRACTOR_SYSTEM_PROMPT = [
   'You are a continuous-documentation analyzer for a coding agent harness.',
@@ -74,7 +84,7 @@ export function parseExtractionResponse(raw: string): ExtractionResult {
 
   return {
     shouldSuggest: true,
-    kind: kind as ProposalKind,
+    kind,
     target: target.trim(),
     slug: sanitizeSlug(slug),
     rationale: rationale.trim(),
@@ -97,7 +107,7 @@ export async function extractProposal(
   }
 
   const excerptText = input.messages
-    .map((m) => `[${m.role.toUpperCase()}]\n${m.text}`)
+    .map(m => `[${m.role.toUpperCase()}]\n${m.text}`)
     .join('\n\n')
 
   const userPrompt = [
@@ -109,7 +119,10 @@ export async function extractProposal(
     excerptText,
   ].join('\n')
 
-  const messages: Message[] = [{ role: 'user', content: userPrompt }]
+  const messages: GenerateOptions['messages'] = [{
+    role: 'user',
+    content: [{ type: 'text', text: userPrompt }],
+  }]
   const options: GenerateOptions = {
     provider: input.provider,
     model: input.model,
@@ -117,15 +130,29 @@ export async function extractProposal(
     messages,
     temperature: 0,
     sessionId: input.sessionId,
-    purpose: 'continuous-docs-extract',
+    purpose: 'continuous-docs-extract' as const,
     ...(input.signal ? { signal: input.signal } : {}),
   }
 
-  let output = ''
+  const assembler = new BlockAssembler()
+  let finished = false
   for await (const chunk of ctx.llm.stream(options)) {
-    if (chunk.type === 'text') {
-      output += chunk.text
+    if (finished) throw new Error('continuous-docs: extractor emitted data after its terminal finish')
+    assembler.push(chunk)
+    if (chunk.type === 'finish') {
+      finished = true
+      if (chunk.reason.kind === 'error' || chunk.reason.kind === 'aborted') {
+        const { code, message } = chunk.reason.failure
+        throw new Error(`continuous-docs: extractor failed with ${code}: ${message}`)
+      }
+      if (chunk.reason.kind !== 'stop') {
+        throw new Error(`continuous-docs: extractor ended with ${chunk.reason.kind}`)
+      }
     }
   }
+  if (!finished) throw new Error('continuous-docs: extractor emitted no terminal finish')
+  const output = assembler.blocks()
+    .flatMap(block => block.type === 'text' ? [block.text] : [])
+    .join('\n')
   return parseExtractionResponse(output)
 }

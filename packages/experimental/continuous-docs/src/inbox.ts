@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { DocProposal, ProposalKind, ProposalTrigger } from './types.ts'
+import type { DocProposal } from './types.ts'
 
 const SAFE_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
 
@@ -18,7 +18,7 @@ export function resolveWithinWorkspace(workspaceRoot: string, relPath: string): 
   const root = resolve(workspaceRoot)
   const resolved = resolve(root, relPath)
   const rel = relative(root, resolved)
-  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error(`Path "${relPath}" escapes workspace root`)
   }
   return resolved
@@ -89,7 +89,8 @@ export function parseProposal(raw: string): DocProposal | undefined {
   if (!match) return undefined
 
   const frontmatter = new Map<string, string>()
-  for (const line of match[1]!.split('\n')) {
+  const [, rawFrontmatter = '', body = ''] = match
+  for (const line of rawFrontmatter.split('\n')) {
     const colon = line.indexOf(':')
     if (colon <= 0) continue
     const key = line.slice(0, colon).trim()
@@ -111,20 +112,22 @@ export function parseProposal(raw: string): DocProposal | undefined {
   if (trigger !== 'user-correction' && trigger !== 'manual') return undefined
   if (status !== 'pending') return undefined
 
-  const body = match[2]!
   const whyMatch = /## Why\n+([\s\S]*?)\n+## Proposed Change\n+([\s\S]*)$/.exec(body.trim())
   if (!whyMatch) return undefined
 
-  const rationale = whyMatch[1]!.trim()
-  const content = whyMatch[2]!.trim()
+  const rawRationale = whyMatch[1]
+  const rawContent = whyMatch[2]
+  if (rawRationale === undefined || rawContent === undefined) return undefined
+  const rationale = rawRationale.trim()
+  const content = rawContent.trim()
   if (rationale.length === 0 || content.length === 0) return undefined
 
   return {
     id,
-    kind: kind as ProposalKind,
+    kind,
     target,
     sessionId: sessionId as SessionId,
-    trigger: trigger as ProposalTrigger,
+    trigger,
     status: 'pending',
     rationale,
     content,
@@ -178,12 +181,12 @@ export async function listProposals(workspaceRoot: string, inboxDir: string): Pr
   }
 
   const proposals: DocProposal[] = []
-  for (const name of entries.filter((entry) => entry.endsWith('.md')).sort()) {
+  for (const name of entries.filter(entry => entry.endsWith('.md')).sort()) {
     const raw = await readFile(resolve(dirPath, name), 'utf8')
     const parsed = parseProposal(raw)
     if (parsed) proposals.push(parsed)
   }
-  return proposals
+  return proposals.sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
 }
 
 /**

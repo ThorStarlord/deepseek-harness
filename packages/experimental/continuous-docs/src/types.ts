@@ -69,7 +69,7 @@ export type ExtractionResult =
     content: string
   }
 
-/** Validated configuration for `@deepseek-ai/dsh-experimental-continuous-docs`. */
+/** Validated configuration for `@deepseek-ai/dsh-continuous-docs`. */
 export interface ContinuousDocsConfig {
   /** Workspace-relative staging directory for pending proposals. */
   inboxDir: string

@@ -1,3 +1,3 @@
-- id: experimental-continuous-docs
-  name: '@deepseek-ai/dsh-experimental-continuous-docs'
+- id: continuous-docs
+  name: '@deepseek-ai/dsh-continuous-docs'
   config: {}
