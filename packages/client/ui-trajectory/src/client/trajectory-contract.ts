@@ -3,7 +3,7 @@ import type {
   ConversationViewNode, MessageImagesOwnerProps, PartialAssistant, RequestPromptChange,
   RequestView, RunningToolCall, SystemPromptNode, ToolCallBlock,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots'
+import type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** Request-header facts retained by the Trajectory target. */
 export interface TrajectoryRequestHeaderState {
@@ -50,6 +50,10 @@ export type TrajectoryContribution =
     readonly time: number
   }
   | {
+    readonly kind: 'approval'
+    readonly approval: TrajectoryApproval
+  }
+  | {
     readonly kind: 'turn-end'
     readonly turn: number
     readonly time: number
@@ -57,6 +61,21 @@ export type TrajectoryContribution =
     readonly errorCode?: string
   }
 
+/** One approval audit pair rendered as a ledger record. */
+export interface TrajectoryApproval {
+  readonly id: string
+  readonly seq: number
+  readonly time: number
+  /** Sequence of the decision when it is later than the ask. */
+  readonly decidedSeq?: number
+  readonly toolName?: string
+  readonly callId?: string
+  readonly reason?: string
+  readonly outcome?: 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable'
+  readonly authorization?: 'delegated-autonomy' | 'policy-never'
+  /** Whether the matching approval/asked event was inside the loaded window. */
+  readonly questionLoaded: boolean
+}
 /** Target envelope consumed by the Trajectory snapshot builder. */
 export interface TrajectoryConversationViewNode extends ConversationViewNode {
   readonly target: 'trajectory'
@@ -72,6 +91,7 @@ export interface TrajectorySnapshot {
   readonly eventNodes: readonly ConversationNode[]
   readonly eventLocations: ReadonlyMap<number, ConversationLocation>
   readonly requests: readonly RequestView[]
+  readonly approvals?: readonly TrajectoryApproval[]
   readonly callSchemas: ReadonlyMap<string, ConversationPromptSnapshot['tools'][number]>
   readonly partial: TrajectoryPartialAssistant | null
   readonly runningCalls: readonly RunningToolCall[]
@@ -87,7 +107,7 @@ declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
   }
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SessionStandardProps {
     /** Selector hook over the current Conversation binding's Trajectory target. */
     useTrajectory: UseTrajectory

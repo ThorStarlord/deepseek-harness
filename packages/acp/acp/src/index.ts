@@ -70,6 +70,47 @@ function internalError(detail: string): RequestError {
   return RequestError.internalError(undefined, detail)
 }
 
+const SESSION_EXPENDITURE_META_KEY = 'deepseek-harness/expenditure'
+const SESSION_EXPENDITURE_SERVICE = 'defaultSessionExpenditure'
+
+/** Authorization and accounting fields carried through ACP `_meta`. */
+interface SessionExpenditure {
+  limitTokens: number
+  consumedTokens: number
+  unknownUsage: boolean
+  exhausted: boolean
+}
+
+interface SessionExpenditureService {
+  authorize(sessionId: string, limitTokens: number): Promise<SessionExpenditure>
+  status(sessionId: string): Promise<SessionExpenditure | undefined>
+  release?(sessionId: string): void
+}
+
+/**
+ * Read the optional session-carried envelope from ACP metadata.
+ * @param meta - the ACP request's reserved `_meta` object.
+ * @returns the authorized limit, or undefined when the client sent no envelope.
+ */
+function sessionExpenditureLimit(meta: unknown): number | undefined {
+  if (meta === undefined || meta === null) return undefined
+  if (typeof meta !== 'object' || Array.isArray(meta)) throw invalidParams('session _meta must be an object')
+  const raw = (meta as Record<string, unknown>)[SESSION_EXPENDITURE_META_KEY]
+  if (raw === undefined) return undefined
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw invalidParams('session expenditure metadata must be an object')
+  const value = raw as Record<string, unknown>
+  const limit = value.limitTokens
+  if (value.version !== 1 || typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 2_000_000) {
+    throw invalidParams('session expenditure metadata needs version 1 and an integer limitTokens from 1 to 2,000,000')
+  }
+  return limit
+}
+
+/** Build the response metadata for a known session expenditure state. */
+function sessionExpenditureMeta(value: SessionExpenditure | undefined): Record<string, SessionExpenditure> | undefined {
+  return value === undefined ? undefined : { [SESSION_EXPENDITURE_META_KEY]: value }
+}
+
 /** Plugin config: the provider/model selection used for each ACP-created agent. */
 export interface AcpConfig {
   /** Provider route for created agents. */
@@ -199,6 +240,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
     async newSession(params: NewSessionRequest, signal: AbortSignal): Promise<NewSessionResponse> {
       assertOpen()
       validateWorkspaceParams(params)
+      const envelopeLimit = sessionExpenditureLimit(params._meta)
       const sessionId = brandString<SessionId>(randomUUID())
       // No preset composition: the ACP bundle keeps the model-facing rows in
       // the host plane, so this agent reads them from the global layer. A
@@ -225,15 +267,23 @@ export function apply(ctx: Context, config: AcpConfig): void {
       }
       sessions.set(sessionId, record)
       try {
+        const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+        if (envelopeLimit !== undefined) {
+          if (expenditureService === undefined) throw internalError('session expenditure service is unavailable')
+          await expenditureService.authorize(sessionId, envelopeLimit)
+        }
         const configOptions = await record.configOptions(signal)
         assertOpen()
         // The attached log writer's flush materializes an empty session durably.
         await ctx.sessions.flush(record.agent.session)
         assertOpen()
-        return { sessionId, configOptions }
+        const meta = sessionExpenditureMeta(expenditureService === undefined ? undefined : await expenditureService.status(sessionId))
+        return { sessionId, configOptions, ...(meta === undefined ? {} : { _meta: meta }) }
       } catch (error: unknown) {
         sessions.delete(sessionId)
         await record.close('session/new activation failed')
+        const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+        expenditureService?.release?.(sessionId)
         throw error
       }
     },
@@ -241,6 +291,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
     async resumeSession(params: ResumeSessionRequest, signal: AbortSignal): Promise<ResumeSessionResponse> {
       assertOpen()
       validateWorkspaceParams(params)
+      const envelopeLimit = sessionExpenditureLimit(params._meta)
       const sessionId = brandString<SessionId>(params.sessionId)
       if (sessions.has(sessionId) || activating.has(sessionId) || ctx.sessions.get(sessionId) !== undefined) {
         throw invalidParams(`session is already active: ${sessionId}`)
@@ -281,10 +332,19 @@ export function apply(ctx: Context, config: AcpConfig): void {
         }
         sessions.set(sessionId, record)
         try {
-          return { configOptions: await record.configOptions(signal) }
+          const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+          if (envelopeLimit !== undefined) {
+            if (expenditureService === undefined) throw internalError('session expenditure service is unavailable')
+            await expenditureService.authorize(sessionId, envelopeLimit)
+          }
+          const configOptions = await record.configOptions(signal)
+          const meta = sessionExpenditureMeta(expenditureService === undefined ? undefined : await expenditureService.status(sessionId))
+          return { configOptions, ...(meta === undefined ? {} : { _meta: meta }) }
         } catch (error: unknown) {
           sessions.delete(sessionId)
           await record.close('session/resume option discovery failed')
+          const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+          expenditureService?.release?.(sessionId)
           throw error
         }
       })().finally(() => { activating.delete(sessionId) })
@@ -354,6 +414,8 @@ export function apply(ctx: Context, config: AcpConfig): void {
         throw internalError(`session close failed: ${errorChain(error)}`)
       } finally {
         if (sessions.get(sessionId) === record) sessions.delete(sessionId)
+        const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+        expenditureService?.release?.(sessionId)
       }
       return {}
     },
@@ -367,6 +429,22 @@ export function apply(ctx: Context, config: AcpConfig): void {
     cancel(params: CancelNotification): Promise<void> {
       sessions.get(brandString<SessionId>(params.sessionId))?.cancel()
       return Promise.resolve()
+    },
+
+    async sessionExpenditureStatus(params: { sessionId?: unknown }): Promise<Record<string, unknown>> {
+      if (typeof params.sessionId !== 'string' || params.sessionId.length === 0) {
+        throw invalidParams('sessionId must be a non-empty string')
+      }
+      const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
+      if (expenditureService === undefined) throw internalError('session expenditure service is unavailable')
+      const status = await expenditureService.status(params.sessionId)
+      if (status === undefined) return { recorded: false, sessionId: params.sessionId }
+      return {
+        recorded: true,
+        sessionId: params.sessionId,
+        ...status,
+        remainingTokens: Math.max(0, status.limitTokens - status.consumedTokens),
+      }
     },
   }
 
@@ -387,6 +465,11 @@ export function apply(ctx: Context, config: AcpConfig): void {
     .onRequest(methods.agent.session.close, ({ params }) => implementation.closeSession(params))
     .onRequest(methods.agent.session.setConfigOption, ({ params, signal }) => implementation.setSessionConfigOption(params, signal))
     .onRequest(methods.agent.session.prompt, ({ params, signal }) => implementation.prompt(params, signal))
+    .onRequest(
+      '_deepseek-harness/expenditure/status',
+      (params: unknown) => params as { sessionId?: unknown },
+      ({ params }) => implementation.sessionExpenditureStatus(params),
+    )
     .onNotification(methods.agent.session.cancel, ({ params }) => implementation.cancel(params))
   const connection = app.connect(stream)
   const conn: AgentContext = connection.client
@@ -400,9 +483,11 @@ export function apply(ctx: Context, config: AcpConfig): void {
     // prompt stops before any descendant or persistence drain can block.
     quiescing = (async () => {
       const disposals = await Promise.allSettled(records.map(record => record.close('ACP bridge disposed')))
+      const expenditureService = ctx.get(SESSION_EXPENDITURE_SERVICE) as SessionExpenditureService | undefined
       for (const record of records) {
         /* v8 ignore next -- closed blocks concurrent handlers; each captured record remains mapped until this loop. */
         if (sessions.get(record.agent.session.id) === record) sessions.delete(record.agent.session.id)
+        expenditureService?.release?.(String(record.agent.session.id))
       }
       const failures: unknown[] = []
       for (const result of disposals) {

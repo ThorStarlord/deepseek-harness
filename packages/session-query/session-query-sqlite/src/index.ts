@@ -8,6 +8,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { DatabaseSync } from 'node:sqlite'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import z from '@deepseek-ai/schemastery'
 import type { Session, SessionEvent, SessionHeader, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type SessionPersistence from '@deepseek-ai/dsh-session-persistence'
@@ -20,7 +21,6 @@ import SessionQueryEngine, {
   SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
   SESSION_QUERY_READ_WINDOW_MAX,
   SessionQueryError,
-  SessionSearchCursor,
   assertSessionHeadersCompatible,
   buildSessionEventSearchDocuments,
   readColdSessionLog,
@@ -54,6 +54,7 @@ import {
   normalizeEventRequest,
   normalizeSessionRequest,
   quoteFtsData,
+  quoteFtsTerms,
   requestFingerprint,
   sanitizeFtsText,
   SQLITE_MAX_PAGE_LIMIT,
@@ -201,7 +202,7 @@ interface CursorPayload {
 
 /** Concrete SQLite owner of the combined `ctx.sessionQuery` service. */
 export class SqliteSessionQueryEngine extends SessionQueryEngine {
-  static override inject = ['sessions']
+  static override inject = ['sessions', 'sessionProjections']
 
   static Config: z<Config> = z.object({
     path: z.string().required(),
@@ -261,7 +262,8 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
   }
 
   /** Open eagerly only when activation owns the configured readiness boundary. */
-  protected async [Service.init](): Promise<void> {
+  protected override async [Service.init](): Promise<void> {
+    await super[Service.init]()
     if (this.config.openAt === 'startup') await this._ensureReady(undefined)
   }
 
@@ -349,7 +351,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     if (this._ready !== undefined) {
       try {
         await this._ready
-      } catch {
+      } catch (_openFailed) {
         // Opening already closed a partially-created handle; disposal only waits.
       }
     }
@@ -382,25 +384,24 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
 
   private async _serialized<T>(signal: AbortSignal | undefined, operation: () => Promise<T>): Promise<T> {
     if (this._isClosed()) throw indexClosed()
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => { release = resolve })
+    const gate = Promise.withResolvers<void>()
     const prior = this._tail
-    this._tail = prior.then(() => gate)
+    this._tail = prior.then(() => gate.promise)
     try {
       await waitWithAbort(prior, signal)
     } catch (error: unknown) {
-      release()
+      gate.resolve()
       throw error
     }
     if (this._isClosed()) {
-      release()
+      gate.resolve()
       throw indexClosed()
     }
     try {
       assertNotAborted(signal)
       return await operation()
     } finally {
-      release()
+      gate.resolve()
     }
   }
 
@@ -473,7 +474,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
           /* v8 ignore next 5 -- ROLLBACK failure requires a SQLite double fault; the original failure remains actionable. */
           try {
             db.exec('ROLLBACK')
-          } catch {
+          } catch (_rollbackFailed) {
             // The original SQLite failure remains the actionable cause.
           }
         }
@@ -655,7 +656,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     assertFts5OuterPredicateCount(sessionWhere.predicateCount + eventWhere.predicateCount)
     const where = [sessionWhere.sql, eventWhere.sql].filter(Boolean).join(' AND ')
     const bindings = [
-      ...selectedDocumentsParams(request.query, persistenceBinding.service !== undefined),
+      ...selectedDocumentsParams(request.query, request.queryMode, persistenceBinding.service !== undefined),
       ...sessionWhere.params,
       ...eventWhere.params,
       request.limit + 1,
@@ -691,7 +692,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     assertFts5OuterPredicateCount(1 + eventWhere.predicateCount)
     const where = ['session_id = ?', eventWhere.sql].filter(Boolean).join(' AND ')
     const bindings = [
-      ...selectedDocumentsParams(request.query, persistenceBinding.service !== undefined),
+      ...selectedDocumentsParams(request.query, request.queryMode, persistenceBinding.service !== undefined),
       request.sessionId,
       ...eventWhere.params,
       request.limit + 1,
@@ -851,8 +852,8 @@ function selectedDocumentsSql(): { sql: string } {
   }
 }
 
-function selectedDocumentsParams(query: string, persistenceVisible: boolean): Array<string | number> {
-  const expression = quoteFtsData(query)
+function selectedDocumentsParams(query: string, queryMode: 'terms' | undefined, persistenceVisible: boolean): Array<string | number> {
+  const expression = queryMode === 'terms' ? quoteFtsTerms(query) : quoteFtsData(query)
   const visible = persistenceVisible ? 1 : 0
   return [
     FTS_HIGHLIGHT_START,
@@ -973,7 +974,7 @@ function page<Row, Item>(
 }
 
 function encodeCursor(payload: CursorPayload): SessionSearchCursorValue {
-  return SessionSearchCursor(Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url'))
+  return brandString<SessionSearchCursorValue>(Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url'))
 }
 
 function decodeCursor(

@@ -8,9 +8,8 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
-import { dump } from 'js-yaml'
 import { expect, it, onTestFailed, onTestFinished } from 'vitest'
-import { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
+import { stringifyEntryYaml } from '@deepseek-ai/cordis-plugin-include'
 import { bundlePatchPaths, composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import {
   connectFreshWorkspace, REPO_ROOT, newEnglishPage, saveFailureShot, writeComposerDraft,
@@ -34,10 +33,10 @@ async function writeActivityRecoveryOverlay(root: string): Promise<string> {
   const config = row.config as { readonly plugins: readonly Record<string, unknown>[] }
   const fixture = pathToFileURL(fileURLToPath(new URL('./fixtures/restart-home-activity-codex.js', import.meta.url))).href
   const patch = join(root, 'activity-recovery-test-preset.patch.yml')
-  await writeFile(patch, dump([{
+  await writeFile(patch, stringifyEntryYaml([{
     id: 'preset-standard',
     config: { ...config, plugins: [...config.plugins, { id: 'restart-home-activity-codex', name: fixture }] },
-  }], { schema: entryListSchema, noRefs: true, lineWidth: -1 }), 'utf8')
+  }], { lineWidth: -1 }), 'utf8')
   return patch
 }
 
@@ -206,18 +205,20 @@ it.each([false, true])('keeps the same revision, Session and page across a serve
     })
     socket.on('framereceived', ({ payload }) => {
       if (typeof payload !== 'string') return
-      const message = JSON.parse(payload) as { type?: string; streamId: string; value?: { type?: string }; error?: unknown }
+      const message = JSON.parse(payload) as {
+        type?: string
+        streamId: string
+        value?: { type?: string; graph?: typeof graphs[number] }
+        error?: unknown
+      }
       if (message.type === 'error') streamErrors.push(message.error)
-      if (message.type === 'item' && message.value?.type === 'ready') readyFrames++
-      if (message.type === 'item' && endpoints.get(message.streamId) === 'session/follow'
-        && message.value?.type === 'snapshot') sessionBaselines++
+      if (message.type !== 'item') return
+      const endpoint = endpoints.get(message.streamId)
+      if (message.value?.type === 'ready') readyFrames++
+      if (endpoint === 'session/follow' && message.value?.type === 'snapshot') sessionBaselines++
+      // Every plugin-events stream generation opens with a baseline graph; later graph changes arrive as `graph`.
+      if (endpoint === 'pluginEvents/follow' && message.value?.graph !== undefined) graphs.push(message.value.graph)
     })
-  })
-  const network = await page.context().newCDPSession(page)
-  await network.send('Network.enable')
-  network.on('Network.eventSourceMessageReceived', (event) => {
-    const message = JSON.parse(event.data) as { type?: string; graph: typeof graphs[number] }
-    if (message.type === 'graph') graphs.push(message.graph)
   })
   onTestFailed(async () => {
     await saveFailureShot(page, 'web-server-restart-' + scenarioId)

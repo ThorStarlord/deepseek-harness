@@ -38,6 +38,9 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../core/session-store"
+    },
+    {
       "path": "../../extensions/cordis-host-runner"
     },
     {
@@ -83,6 +86,9 @@
       "path": "../session-controller/tsconfig.client.json"
     },
     {
+      "path": "../../home/activity"
+    },
+    {
       "path": "../workspace-files/tsconfig.client.json"
     },
     {
@@ -110,13 +116,16 @@
       "path": "../../boot/plugin-market"
     },
     {
-      "path": "../../document/office-to-pdf"
+      "path": "../../interaction/action-cards"
     },
     {
-      "path": "../account-controller"
+      "path": "../../extensions/plugin-recommendations"
     },
     {
-      "path": "../../credentials/deepseek-account"
+      "path": "../../document/office-kit"
+    },
+    {
+      "path": "../../account/deepseek-account"
     },
     {
       "path": "../../web/web"

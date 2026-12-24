@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "programs": [
+    {
+      "id": "example",
+      "label": "Example development program",
+      "root": "fixtures",
+      "source": "owner-approved example report",
+      "maxBytes": 262144,
+      "reports": [
+        {
+          "id": "sample-review",
+          "title": "Sample historical review",
+          "path": "sample-review.md",
+          "revision": "000000000000",
+          "sha256": "50f83fb674a795bc9f41257a21c528062054bc419a2a8cf08322e78f4910e9af",
+          "bytes": 661,
+          "summary": "A completed historical review of a product candidate boundary; it records verified improvements, an unresolved dependency and a separate owner question."
+        },
+        {
+          "id": "sample-brief",
+          "title": "Sample developmental brief",
+          "path": "sample-developmental-brief.md",
+          "revision": "000000000000",
+          "sha256": "8bab03d55f99f29ce6a44282eb07c818dca3bca6d683fe1df628209b160ed371",
+          "bytes": 1954,
+          "summary": "A compact, source-linked recovery aid for the example program; its source identities are verified against the approved report pins without importing the full report."
+        }
+      ]
+    }
+  ]
+}

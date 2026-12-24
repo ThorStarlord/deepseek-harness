@@ -1,4 +1,5 @@
 // Keyless rendered coverage for pointers across independent Activity Workspace contexts.
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { mkdir, realpath, writeFile } from 'node:fs/promises'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -139,7 +140,7 @@ describe('web e2e: Home Activity artifact pointers', () => {
     )
     expect(firstRepository.root).not.toBe(secondRepository.root)
     expect(secondRepository.revision).toMatch(/^[0-9a-f]{40}$/u)
-    const { sessionId: secondParentSessionId } = await hostRpc<{ sessionId: string }>(
+    const { sessionId: secondParentSessionId } = await hostRpc<{ sessionId: SessionId }>(
       scaffold, 'session/create', { request: { workspaceId: secondWorkspace.workspaceId } },
     )
     const secondSessionSnapshot = await scaffold.ctx.sessionPersistence.stat(secondParentSessionId)
@@ -323,7 +324,7 @@ describe('web e2e: Home Activity artifact pointers', () => {
     expect(reportedSnapshot).not.toContain('Status: accepted.')
     await page.reload({ waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
-    const { sessionId: recoveryParentSessionId } = await hostRpc<{ sessionId: string }>(
+    const { sessionId: recoveryParentSessionId } = await hostRpc<{ sessionId: SessionId }>(
       scaffold, 'session/create', { request: { workspaceId: firstWorkspaceId } },
     )
     expect(recoveryParentSessionId).not.toBe(parentSessionId)

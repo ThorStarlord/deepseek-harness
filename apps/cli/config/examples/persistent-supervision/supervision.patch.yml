@@ -1,0 +1,12 @@
+# Optional, owner-trusted portable supervision Skill. Set
+# DSH_PERSISTENT_SUPERVISION_SKILLS to this pack's absolute skills directory
+# before loading this patch. Native project and preset providers remain intact.
+# No default profile changes.
+- insert:
+    - id: persistent-supervision-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: persistent-supervision
+        includeDefaultRoots: false
+        watch: false
+        bundledSkillDir: !!js "(() => { const root = process.env.DSH_PERSISTENT_SUPERVISION_SKILLS; const path = process.getBuiltinModule('node:path'); const fs = process.getBuiltinModule('node:fs'); if (!root || !path.isAbsolute(root) || !fs.statSync(root, { throwIfNoEntry: false })?.isDirectory()) throw new Error('DSH_PERSISTENT_SUPERVISION_SKILLS must name an existing absolute skill directory'); return root })()"

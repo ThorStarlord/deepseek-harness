@@ -33,6 +33,7 @@ function workspace(id: string, title: string): Workspace {
     updatedAt: '2026-11-17T00:00:00.000Z',
     sessionIds: [],
     setTitle: async (_title: string) => {},
+    getSessionHeaders: () => [],
     attachSession: async (_sessionId: SessionId) => {},
     insertSessionBefore: async (_sessionId: SessionId, _beforeSessionId?: SessionId) => {},
     detachSession: async (_sessionId: SessionId) => {},

@@ -44,7 +44,15 @@ Status: proposed
 | [Dark Factory](https://github.com/ThorStarlord/dark-factory)，当前比较见[本 fork 基础文档](../../../../docs/fork-foundation.zh.md) | 持久任务权限、Campaign 转移、有界委派、证据接纳与协调、受保护集成和恢复。 | DSH 有相邻的 Goal、Workflow、Team、Session 和 sandbox 能力，但语义并不等同。保持 Dark Factory 独立。未来若要建立关系，必须在独立 Harness、类型化分层适配器或逐项能力整合中明确选择。 | 仓库为私有，检查过的源码元数据没有声明公开许可证。未经所有者授权不得复用源码。不得假定共用数据库、Goal 等同、权限继承或迁移授权。 |
 | [Sensemaking Skills](https://github.com/ThorStarlord/sensemaking-skills) 的 [README](https://github.com/ThorStarlord/sensemaking-skills/blob/main/README.md) 与 [MIT 许可证](https://github.com/ThorStarlord/sensemaking-skills/blob/main/LICENSE) | 通过可复用 Skill 进行本地仓库理解、带来源的知识、前瞻推理和可选构建指导。 | DSH 可加载 Skill，并提供 Session 查询、上下文、反馈和遥测。这些集成有用，但不等同于持久语义仓库模型。先将 Skill 或参考资料作为可选能力；只有验证出持久能力需求后，才考虑 DSH 插件。 | 源码将其描述为本地优先的 Python 工具和 Skill。跨项目迁移、长期知识质量、写入权限、保留策略和维护成本都需要直接评估；默认不将其作为核心依赖。 |
 | [Pi](https://github.com/earendil-works/pi) 的 [README](https://github.com/earendil-works/pi/blob/main/README.md) 与 [MIT 许可证](https://github.com/earendil-works/pi/blob/main/LICENSE) | 精简 agent 运行时、多 provider 模型 API、Skill、package 和扩展/插件机制。 | DSH 已在 [Pi 模型适配器](../../../../packages/llm/llm-pi-ai/README.zh.md)中使用 pi-ai。[Pi 扩展](2026-10-03-pi-extensions-bridge.zh.md)和 [Pi 插件](2026-10-03-pi-plugins-compatibility.zh.md)提案记录了兼容性差距，但都不是已发布的 bridge。只有在用户有实际需求时，才评估特定适配器或兼容级别。 | Pi 的 README 声明 Harness 没有内置权限系统，且部分 agent 能力不属于其核心。DSH 必须保留自身执行与权限控制。Pi 扩展和插件 API 的成熟度及 host 行为不同；使用前应重新检查具体版本并逐项测试支持能力。 |
-| [OpenCode](https://github.com/anomalyco/opencode)，DSH 的[请求恢复决策记录](../../implemented/architecture/2026-06-21-bounded-llm-request-recovery.zh.md)仅记录了有限比较 | 仅作有界请求恢复的比较来源。 | DSH 已自行管理 provider 失败、可见的重试尝试和持久重试状态。此前比较可辅助未来的特定评审；它没有发现 DSH 子系统缺口，也没有选定集成方案。 | 本文未记录对 OpenCode 的全面能力或许可证评估。若用于新决策，应先核验固定版本的上游源码及其许可证。 |
+| [OpenCode](https://github.com/anomalyco/opencode)，DSH 的[请求恢复决策记录](../../archived/architecture/2026-06-21-bounded-llm-request-recovery.md)仅记录了有限比较 | 仅作有界请求恢复的比较来源。 | DSH 已自行管理 provider 失败、可见的重试尝试和持久重试状态。此前比较可辅助未来的特定评审；它没有发现 DSH 子系统缺口，也没有选定集成方案。 | 本文未记录对 OpenCode 的全面能力或许可证评估。若用于新决策，应先核验固定版本的上游源码及其许可证。 |
+
+### sync/rc4 上的当前实现状态
+
+以下记录 `dsh-v0.3.0-rc.4` 合并后 `sync/rc4` 上已有的内容。若此状态与代码不一致，以 package README 和源码为准。
+
+- **Superagent Home 是实验性可选包，默认关闭。** 该可选 bundle 现以原生方式提供选定的 Hermes Agent 能力：[`MEMORY.md`/`USER.md` 记忆与需所有者批准的 `memory_propose` 提案](../../../../packages/experimental/superagent-memory/README.zh.md)；通过 [`activity_session_search`](../../../../packages/experimental/tool-activity-recall/README.zh.md) 提供按 Activity 范围的 SQLite FTS5 词项召回；需所有者批准的 [`skill_manage`/`skill_curation`](../../../../packages/experimental/tool-skill-authoring/README.zh.md)；以及 [`dsh-superagent-home`](../../../../packages/experimental/superagent-home/README.zh.md) 中需显式启用的仅提案 curator。只有单独启用 curator 行后它才会运行；它使用隔离的 reviewer，仅可调用 `curator_memory_propose` 与 `curator_skill_manage`，限制提案数与 transcript 输入，并通过 token-meter 支出防护执行估算性硬 token 包络（包括每个请求的输出额度）。额度耗尽或用量未知时拒绝后续请求；暂存提案保持待处理状态，绝不会被自动接受。启用该行后，所有者发起的 `/curator pending`、`/curator accept <id>` 与 `/curator reject <id>` 命令可按 id 查看并决定这些已存的记忆与技能提案；接受会复用各存储的摘要、文件哈希与冲突检查，且不会暴露面向模型的接受工具。Hermes Agent 的自主无预算后台循环和消息网关尚未提取。
+- **原生 `dsh-v0.3.0-rc.4` 树提供原先被这些提案视为缺失的基础能力。** 它提供 Change requests & worktrees（[可选 bundle](../../../../packages/experimental/forge-bundle/README.zh.md)）、Connectors（[可选 UI bundle 与需单独安装的官方 connector](../../../../packages/util/official-bundles/README.zh.md)）、Auto review（[实验性 bundle](../../../../packages/experimental/auto-review/README.zh.md)）、Timeline（[可选 bundle](../../../../packages/experimental/timeline/README.zh.md)）、Session auto-resume（[可选 bundle](../../../../packages/experimental/session-auto-resume/README.zh.md)）、Codex 与 Claude Code [按需 subagent bundle](../../../../packages/util/official-bundles/README.zh.md)，以及 [Computer use](../../../../docs/user/guide/computer-use.zh.md)。可选 bundle 默认关闭；Connectors 和原生 subagent bundle 需单独安装；Computer use 默认开启。这些功能不提供 Superagent 的责任协调、证据对账、跨运行时权限或持续任务连续性。
+- **其他来源仍保持原有范围。** ECC 在一个可选的示例包中提供六个改编 Skill；ECC2、hooks 与 Memory Vault 集成仍属提案。Sensemaking 有一个固定版本的 opt-in Skill 示例，Agent 范围的 provider 选择仍未解决。Superpowers、DSH Superagent Prototype、Pi、OpenCode、Mnemosyne、SkillOpt 与 Harness² 仍是选择性参考或提案，在此没有已发布集成。Dark Factory 保持独立。已知 Generation 5 基线不变：四个协调者 Session 花费 1,587,395 tokens，且完成零次目标派发。
 
 ### 暂定构建优先级
 
@@ -90,6 +98,24 @@ Status: proposed
 
 **依赖与有意义的完成标准：**分别确认每种可选能力的用户价值及数据/权限模型。采用 Sensemaking 时须验证输出质量、来源和生命周期行为。若要与 Dark Factory 建立关系，须先由所有者作出新的明确决定，选定 A/B/C 关系，并在实现前定义类型化权限与证据交换。继续保持独立也是有效结果。
 
+### 按用户结果组织的开发里程碑
+
+以上五组优先事项描述的是能力类别。应按完整用户流程安排构建顺序，而非孤立地完成每类能力。拟议产品是以持久 Home Activity 为中心的可扩展开发工作区，使用户能够跨 Session 和运行时指导仓库开发，同时保留对受保护状态转移的权限。
+
+**1. 集成协调。** 协调 PR #59、#61、#70、#71 和 #73 中的跨 Session 协调与报告转交候选实现；集成前评估 PR #58、#66 和 #65 中相互重叠的评估 guard 与只读仓库检查修复。将 PR #68 的 runner 适配与产品行为区分开。完成标准是受支持的应用可以分别向两个既有根 Session 发送经确认的有界责任，将有明确归属的报告恢复到协调者，并在重启后恢复历史而不重复派发。报告并不等同于独立验证或验收。
+
+**2. 连贯的 Activity 工作区。** 利用现有 Activity、Workspace、Session 和责任记录的所属服务组成完整流程，消除对提案及报告的手动转录。保留准确确认和授权界限。完成标准是用户无需在 Session 之间复制任务或报告文本即可完成协调流程，且重复、不确定、拒绝和过时状态仍能区分。
+
+**3. 策略连续性。** 将 PR #57 与选定的评估生命周期修复协调起来。在后续 Session 中有意识地恢复指定的历史简报，区分历史陈述与当前观测，提出范围明确的下一项责任而不隐式启动执行。完成标准是用户可以跨 Session 恢复策略判断，同时保留来源标识、不确定性以及建议与授权之间的区别。
+
+**4. 经评审的开发。** 将现有 Skill registry、agent preset、subagent 和评审工作流与权威来源中的 Sensemaking Development Strategy Review Skill 组合。先使用现有只读评审者组合；保留发现、裁决、修正和验证结果，不进行递归评审或虚构审批。完成标准是真实开发过程产生实现、必要时的独立评审、经裁决的发现和经过验证的修正，而无需用户手动安排每项智力活动。
+
+**5. 远程监督。** 复用 Web 应用和已认证的 Gateway，构建适合手机屏幕的监督流程。在开放 host 访问前验证安全传输、访问界限、重连和明确的操作准入。完成标准是用户可通过手机启动范围明确的责任，断开并重新连接，查看结果并作出获授权的决定。响应式界面的回放本身不能证明远程连接或 host 安全。
+
+**6. 自适应开发自主性。** 仅在明确限定的权限范围内扩展续行。优先复用既有 Goal、工作流和委派机制；只有经证实的限制确有必要时才增加运行时行为。完成标准是在持续的真实仓库开发过程中选择合适的方法与 agent，恢复有明确归属的证据，修正不充分的工作，并在真正的权限或证据界限处停止，不自动执行受保护的状态转移。
+
+这些里程碑可调整，不构成全面合并或发布授权。应区分候选实现、已集成实现、已观测结果、已验证结果和已验收结果。保持 Dark Factory 独立以及 Sensemaking Skill 的单一权威来源。投入新协调基础设施前，先对照真实用户流程；资格验证步骤受阻既不构成绕过安全要求的理由，也不应阻止有独立依据的工作。
+
 ### 架构界限与待决选择
 
 选择工作时应保留以下区别：
@@ -107,6 +133,16 @@ Status: proposed
 ### 如何选择下一项范围明确的责任
 
 仅在仓库证据支持时，才从本路线图选择一项用户或维护者结果。先检查当前 package 所有者及其文档行为。若涉及外部材料，检查候选来源与许可证。区分已有机制和实际缺口，并在选择设计前写明集成、权限和来源追踪要求。定义小而可观察的验收结果以及相关的仓库规定检查。若权限、依赖或用户价值仍不明确，应记录决策界限，而不是实现未经确认的假设。
+
+### 后续产品与能力集成
+
+所有者认可在保持 Superagent v1 为主要构建路径的同时规划[个人 agentic 开发环境](2026-12-09-personal-agentic-development-environment.zh.md)及[ECC 与 ECC2 能力集成计划](2026-12-09-ecc-ecc2-capability-integration.zh.md)。这些提案细化现有能力分类及路线图候选（[PR #74](https://github.com/ThorStarlord/deepseek-harness/pull/74)、[PR #81](https://github.com/ThorStarlord/deepseek-harness/pull/81)），不替代这些候选或增加 v1 完成条件。工程智力、开发运营、知识与学习、异构监督以及持续任务或产品组合工作是可调整的后续成果。优先采用原生组合和选择性适配，外部权属确有需要时考虑可选联邦式集成。认可规划不等于实施、合并、发布或扩大执行权限。
+
+所有者同时认可[自适应开发智力计划](2026-12-12-adaptive-developmental-intelligence.zh.md)。该计划增加 Hermes Agent、Harness²、SkillOpt 和 Mnemosyne，分别作为经验学习、harness 优化、Skill 演进与记忆的候选来源。Sensemaking 智力集成与 ECC 工程集成仍互为补充。新说明负责扩展后的能力组合、发展活动区分、后续顺序及有界实现标准；保留现有路线图能力分类和基于成果的里程碑，不将新顺序视为替代方案或强制流程。
+
+所有者同时认可[异构执行环境编排提案](2026-12-12-heterogeneous-execution-environment-orchestration.zh.md)，即自适应开发智力计划 H。它区分临时云工作区、持久远程 Host 与本地专门执行，并增加 Godot 无头验证、Ren'Py CLI 和 Superagent 云运行的独立可行性试点。环境感知放置、产物传输、混合证据及连续性属于后续机会，而非当前保证或新的 v1 前提。优先现有执行提供者及显式外部权限界限。
+
+所有者认可的[发展伙伴关系重构](2026-12-16-developmental-partnership-reconception.zh.md)依据 Generation 5 证据协调这些提案。它把个人发展伙伴关系确立为产品身份、持续监督为其当前实现、协调为组成能力，并记录八个发展问题、A/B/C 方案、来源关联理解恢复及负面的比较经济发现。Generation 5 仍是候选基线；该重构不启动 Generation 6，也不替代现有路线图能力分类。
 
 ## Alternatives considered
 

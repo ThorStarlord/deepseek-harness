@@ -66,6 +66,20 @@ describe('TrajectoryCell', () => {
     expect(screen.getByText('5,000 ms')).toBeTruthy()
   })
 
+  it('renders an approval source row with its own tag', () => {
+    render(
+      <TrajectoryCell
+        index={7}
+        kind="approval"
+        text="coordinate_repositories: Allowed once — Delegated standing grant"
+        timeSeconds={0}
+      />,
+    )
+    expect(screen.getByText('#7')).toBeTruthy()
+    expect(screen.getByText('APPROVAL')).toBeTruthy()
+    expect(screen.getByText('coordinate_repositories: Allowed once — Delegated standing grant')).toBeTruthy()
+  })
+
   it('Message rows expose Input / Output / Think metric columns before time', () => {
     const { container } = render(
       <TrajectoryCell

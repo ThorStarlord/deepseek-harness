@@ -1,0 +1,22 @@
+# Bilingual-pair consistency record for using-ecc-engineering-pack.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/cookbook/using-ecc-engineering-pack.md
+/using-the-optional-ecc-engineering-pack:
+  en: d0992e67e690003e
+  zh: 3fbc532d6c9fcce6
+/using-the-optional-ecc-engineering-pack/summary:
+  en: 362f3e1364fb893f
+  zh: abe132bbe614ff4e
+/using-the-optional-ecc-engineering-pack/enable-a-local-web-profile:
+  en: 57b0fd7081e197ff
+  zh: 0345ae053a4ca532
+/using-the-optional-ecc-engineering-pack/use-the-selected-capabilities:
+  en: 3d38ec31ff6e937f
+  zh: 7ad54b7e1a06e619
+/using-the-optional-ecc-engineering-pack/verify-and-disable:
+  en: b2c1a9adb3588649
+  zh: 9858d0369ab8d2e8
+/using-the-optional-ecc-engineering-pack/source-and-scope:
+  en: 6aaa5e2c9c5491f6
+  zh: 51b6a3798bcbbae9

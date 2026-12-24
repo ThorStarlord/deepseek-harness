@@ -66,6 +66,8 @@ export interface QueryLimits {
 /** Normalized cross-session request. */
 export interface NormalizedSessionRequest {
   query: string
+  /** Present only for the non-default every-term matching mode. */
+  queryMode?: 'terms'
   sessionFilters: readonly SessionResultFilter[]
   eventFilters: readonly SessionEventMetadataFilter[]
   limit: number
@@ -76,6 +78,8 @@ export interface NormalizedSessionRequest {
 export interface NormalizedEventRequest {
   sessionId: SessionEventSearchRequest['sessionId']
   query: string
+  /** Present only for the non-default every-term matching mode. */
+  queryMode?: 'terms'
   filters: readonly SessionEventMetadataFilter[]
   limit: number
   cursor?: SessionSearchCursor
@@ -104,8 +108,10 @@ export function normalizeSessionRequest(
   const sessionFilters = materializeSessionResultFilters(request.sessionFilters ?? [])
   const eventFilters = materializeMetadataFilters(request.eventFilters ?? [])
   const cursor = materializeCursor(request.cursor)
+  const queryMode = normalizeQueryMode(request.queryMode)
   return {
     query: normalizeQuery(request.query),
+    ...queryMode === undefined ? {} : { queryMode },
     sessionFilters,
     eventFilters,
     limit: normalizeLimit(request.limit, limits),
@@ -128,9 +134,11 @@ export function normalizeEventRequest(
   }
   const filters = materializeMetadataFilters(request.filters ?? [])
   const cursor = materializeCursor(request.cursor)
+  const queryMode = normalizeQueryMode(request.queryMode)
   return {
     sessionId: request.sessionId,
     query: normalizeQuery(request.query),
+    ...queryMode === undefined ? {} : { queryMode },
     filters,
     limit: normalizeLimit(request.limit, limits),
     ...cursor === undefined ? {} : { cursor },
@@ -225,6 +233,16 @@ export function quoteFtsData(query: string): string {
 }
 
 /**
+ * Quote every whitespace-separated caller term and require all of them in one
+ * FTS5 event. The terms remain literal data; none can contribute FTS syntax.
+ * @param query - normalized caller query.
+ * @returns FTS5 expression of escaped literal terms joined by AND.
+ */
+export function quoteFtsTerms(query: string): string {
+  return query.split(' ').map(term => quoteFtsData(term)).join(' AND ')
+}
+
+/**
  * Remove reserved marker collisions before text enters FTS5 or MATCH.
  * @param text - extracted document text or normalized caller query.
  * @returns text with reserved noncharacters mapped to replacement characters.
@@ -247,6 +265,7 @@ export function requestFingerprint(request: NormalizedSessionRequest | Normalize
       scope: 'events',
       sessionId: request.sessionId,
       query: request.query,
+      ...request.queryMode === undefined ? {} : { queryMode: request.queryMode },
       filters: canonicalFilters(request.filters),
       limit: request.limit,
     })
@@ -254,6 +273,7 @@ export function requestFingerprint(request: NormalizedSessionRequest | Normalize
   return JSON.stringify({
     scope: 'sessions',
     query: request.query,
+    ...request.queryMode === undefined ? {} : { queryMode: request.queryMode },
     sessionFilters: canonicalFilters(request.sessionFilters),
     eventFilters: canonicalFilters(request.eventFilters),
     limit: request.limit,
@@ -333,6 +353,15 @@ function normalizeQuery(value: string): string {
     )
   }
   return sanitizeFtsText(query)
+}
+
+function normalizeQueryMode(value: unknown): 'terms' | undefined {
+  if (value === undefined || value === 'phrase') return undefined
+  if (value === 'terms') return 'terms'
+  throw new SessionQueryError(
+    'session-search queryMode must be "phrase" or "terms"',
+    'SESSION_QUERY_INVALID_QUERY',
+  )
 }
 
 function materializeCursor(cursor: SessionSearchCursor | undefined): SessionSearchCursor | undefined {

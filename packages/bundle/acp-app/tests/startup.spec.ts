@@ -27,7 +27,10 @@ afterEach(() => {
 })
 
 /** Run the provider with captured command output and exit requests. */
-function start(args: string[]): { ctx: Context; exits: number[]; out: () => string; stdin: TestStdin } {
+function start(
+  args: string[],
+  config: { defaultHardTokenEnvelope?: number; requireHardTokenEnvelope?: boolean } = {},
+): { ctx: Context; exits: number[]; out: () => string; stdin: TestStdin } {
   const ctx = new Context()
   const exits: number[] = []
   const stdin = new TestStdin()
@@ -41,7 +44,7 @@ function start(args: string[]): { ctx: Context; exits: number[]; out: () => stri
     exit: code => void exits.push(code),
     ready: { onReady: (listener) => { listener(); return () => {} } },
   })
-  apply(ctx)
+  apply(ctx, { requireHardTokenEnvelope: false, ...config })
   return { ctx, exits, out: () => out, stdin }
 }
 
@@ -51,6 +54,20 @@ describe('ACP app startup', () => {
     expect(ctx.get(ACP_APP_STARTUP_SERVICE)).toEqual({ accepted: true })
     stdin.end()
     expect(exits).toEqual([0])
+    await ctx.fiber.dispose()
+  })
+
+  it('accepts an optional composition default expenditure envelope', async () => {
+    const { ctx, exits } = start([], { defaultHardTokenEnvelope: 100 })
+    expect(ctx.get(ACP_APP_STARTUP_SERVICE)).toEqual({ accepted: true })
+    expect(exits).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
+  it('accepts a required envelope policy without a default', async () => {
+    const { ctx, exits } = start([], { requireHardTokenEnvelope: true })
+    expect(ctx.get(ACP_APP_STARTUP_SERVICE)).toEqual({ accepted: true })
+    expect(exits).toEqual([])
     await ctx.fiber.dispose()
   })
 

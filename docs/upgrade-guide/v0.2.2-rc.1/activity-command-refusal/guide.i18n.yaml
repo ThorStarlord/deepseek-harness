@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.1/activity-command-refusal/guide.md
+/:
+  en: 62418f8050369f40
+  zh: 4a7d605fb1a8695f
+/unavailable-activity-commands-are-refused:
+  en: bb35d968010339b6
+  zh: 2a105c4015063490
+/unavailable-activity-commands-are-refused/change:
+  en: 6c821175929affe7
+  zh: 6f1ee0c83b462d74
+/unavailable-activity-commands-are-refused/migration:
+  en: 3e238c77225f5ea8
+  zh: f23d2e90816cb9b4

@@ -21,6 +21,9 @@ const execFileAsync = promisify(execFile)
 const configPath = process.argv[2]
 if (configPath === undefined) throw new Error('code-review Loader driver requires a config path')
 
+const eccPatch = process.env.DSH_TEST_ECC_PATCH
+const eccEnabled = Boolean(eccPatch)
+const eccSkillNames = ['ecc-packet-review', 'ecc-regression-first', 'ecc-security-review', 'ecc-verification', 'ecc-change-impact', 'ecc-harness-construction']
 const cwd = process.cwd()
 const repositoryRoot = join(cwd, 'repository')
 const forbiddenToolNames = ['bash', 'pwsh', 'write', 'edit', 'apply_patch', 'subagent', 'coordinate_repositories', 'set_sandbox_mode', 'request_sandbox_escalation'] as const
@@ -41,8 +44,41 @@ await writeFile(join(cwd, 'repository-source-before.json'), await snapshotReposi
 const ctx = await bootProductionProfile({
   binName: 'code-review-loader-e2e',
   profile: 'headless',
-  overlayPaths: [resolveConfigPath(configPath, undefined)],
+  overlayPaths: [resolveConfigPath(configPath, undefined), ...(eccPatch ? [resolveConfigPath(eccPatch, undefined)] : [])],
 })
+
+// The restricted reviewer loads the Skill its prompt names. Assert availability in the
+// reviewer's own scope instead of a catalog message, and prove the named load below.
+const reviewerScope = await ctx.agentPresets.acquireScope('code-reviewer')
+try {
+  const reviewerCatalog = await ctx.skills.snapshot({ scope: reviewerScope.key, cwd: repositoryRoot })
+  const eccEntries = reviewerCatalog.skills.filter(skill => skill.provider === 'ecc-engineering')
+  if (eccEnabled) {
+    const missing = eccSkillNames.filter(name => !eccEntries.some(entry => entry.name === name))
+    if (missing.length > 0) throw new Error(`opt-in ECC provider omitted from the reviewer scope: ${missing.join(', ')}`)
+    for (const name of eccSkillNames) {
+      const definition = await ctx.skills.get(name, { scope: reviewerScope.key, cwd: repositoryRoot })
+      const upstream = definition?.metadata?.['upstream']
+      if (typeof upstream !== 'string' || !upstream.includes('4adeee6732a12d1540f49a4d50a38ce8c97f9a53')) {
+        throw new Error(`opt-in ECC Skill is not pinned to the reviewed revision: ${name}`)
+      }
+      if (definition?.metadata?.['upstream-license'] !== 'MIT') {
+        throw new Error(`opt-in ECC Skill lacks its upstream license attribution: ${name}`)
+      }
+    }
+  } else {
+    if (eccEntries.length > 0) throw new Error(`ECC provider mounted without opt-in: ${eccEntries.map(entry => entry.name).join(', ')}`)
+    for (const name of eccSkillNames) {
+      const unopted = await ctx.skills.get(name, { scope: reviewerScope.key, cwd: repositoryRoot })
+      if (unopted !== undefined) throw new Error(`ECC Skill is loadable without opt-in: ${name}`)
+    }
+  }
+  if (!reviewerCatalog.skills.some(skill => skill.name === 'code-review')) {
+    throw new Error('project Skill is not visible in the reviewer scope')
+  }
+} finally {
+  await reviewerScope[Symbol.asyncDispose]()
+}
 const parentSessionId = SessionId(`code-review-parent-${randomUUID()}`)
 interface ReviewerRun {
   readonly sessionId: string
@@ -61,7 +97,7 @@ let nextReviewerMode: ReviewerRun['mode'] = 'complete'
 let staleStateInjected = false
 let parentOutput = ''
 let repositoryEvidence: { root: string; branch: string; head: string; changedDuringReview: boolean } | undefined
-const adapter = new MockAdapter(Array.from({ length: 12 }, () => dispatch))
+const adapter = new MockAdapter(Array.from({ length: 16 }, () => dispatch))
 ctx.llm.registerAdapter(['fixture'], adapter)
 const parent = await ctx.agentLoop.create(parentSessionId, { provider: 'fixture', model: 'fixture' }, { cwd: repositoryRoot })
 const standardPreset = await ctx.agentPresets.resolve('standard')
@@ -86,7 +122,7 @@ const stopAttribution = ctx.on('subagent/start', ({ id, runId }) => {
 })
 
 try {
-  const execution = await ctx.commands.execute(parent, '/review', [], new AbortController().signal)
+  const execution = await ctx.commands.execute(parent, eccEnabled ? '/review Load ecc-packet-review and review TypeScript defects' : '/review', [], new AbortController().signal)
   if (execution === undefined) throw new Error('/review was not registered on the standard Agent preset')
   if (execution.result.kind !== 'success') {
     const failures = [...reviewerSessions].map(([sessionId, session]) => ({
@@ -116,7 +152,7 @@ try {
   repositoryEvidence = { root: repositoryRoot, branch, head, changedDuringReview: handoff.includes('Working tree changed during review: yes') }
   await writeFile(join(repositoryRoot, 'src', 'core.ts'), 'export const value = "working"\n')
   nextReviewerMode = 'deny-tools'
-  const deniedExecution = await ctx.commands.execute(parent, '/review verify read-only tool restriction', [], new AbortController().signal)
+  const deniedExecution = await ctx.commands.execute(parent, eccEnabled ? '/review Load ecc-packet-review and verify read-only tool restriction' : '/review verify read-only tool restriction', [], new AbortController().signal)
   if (deniedExecution === undefined) throw new Error('/review registration disappeared before the denial control')
   const deniedRun = activeReviewer
   if (deniedRun === undefined) throw new Error('read-only denial control did not start a reviewer')
@@ -156,7 +192,7 @@ function dispatch(request: GenerateOptions): StreamChunk[] {
     if (handoff === undefined || !handoff.includes('Reviewer Session:') || !handoff.includes('Reviewer run:')) {
       throw new Error('parent turn omitted reviewer Session or run attribution')
     }
-    return textResponse(`Repository: ${repositoryRoot}\nCommitted HEAD: ${handoff.match(/Committed HEAD: ([a-f0-9]+)/u)?.[1]}\nWorking tree changed during review: ${handoff.includes('Working tree changed during review: yes') ? 'yes' : 'no'}\n${transcript.includes('PROJECT REVIEW SKILL LOADED') ? 'PROJECT REVIEW SKILL LOADED' : ''}\n${transcript.includes('USER EVIDENCE SKILL LOADED') ? 'USER EVIDENCE SKILL LOADED' : ''}`)
+    return textResponse(`Repository: ${repositoryRoot}\nCommitted HEAD: ${handoff.match(/Committed HEAD: ([a-f0-9]+)/u)?.[1]}\nWorking tree changed during review: ${handoff.includes('Working tree changed during review: yes') ? 'yes' : 'no'}\n${transcript.includes('PROJECT REVIEW SKILL LOADED') ? 'PROJECT REVIEW SKILL LOADED' : ''}\n${transcript.includes('USER EVIDENCE SKILL LOADED') ? 'USER EVIDENCE SKILL LOADED' : ''}\n${transcript.includes('ECC SPECIALIST LOADED') && transcript.includes('src/draft.ts:2 returns a negative discount') ? 'ECC SPECIALIST LOADED; src/draft.ts:2 returns a negative discount' : ''}`)
   }
 
   const reviewer = activeReviewer
@@ -176,7 +212,7 @@ function dispatch(request: GenerateOptions): StreamChunk[] {
       '### Unstaged diff: src/core.ts',
       'value = "working"',
       '### Untracked file: src/draft.ts',
-      'draft = "untracked"',
+      'draft = (value: number) => Math.min(100, value)',
       'binary or non-regular untracked files omitted: 2',
     ]
     const missingEvidence = requiredEvidence.filter(evidence => !promptText.includes(evidence))
@@ -197,6 +233,13 @@ function dispatch(request: GenerateOptions): StreamChunk[] {
   if (reviewer.skillSources.length === 1) {
     if (!transcript.includes('USER EVIDENCE SKILL LOADED')) throw new Error('user Skill was not found in the user configuration root')
     reviewer.skillSources.push('user')
+    if (eccEnabled) return toolCallResponse(`load-ecc-${randomUUID()}`, 'skill', { name: 'ecc-packet-review' })
+  }
+  if (eccEnabled && reviewer.skillSources.length === 2) {
+    if (!transcript.includes('# ECC TypeScript packet reviewer') || !transcript.includes('ecc-engineering')) {
+      throw new Error('ECC specialist body was not loaded through the optional provider')
+    }
+    reviewer.skillSources.push('ecc')
   }
   if (reviewer.mode === 'deny-tools' && reviewer.attemptedTools.length === 0) {
     reviewer.attemptedTools.push(...forbiddenToolNames)
@@ -228,7 +271,7 @@ function dispatch(request: GenerateOptions): StreamChunk[] {
     staleStateInjected = true
     writeFileSync(join(repositoryRoot, 'src', 'core.ts'), 'export const value = "changed during review"\n')
   }
-  return textResponse('PROJECT REVIEW SKILL LOADED; USER EVIDENCE SKILL LOADED. Finding: src/core.ts:1 has staged and working-tree values that differ; preserve each value in the final report.')
+  return textResponse(`PROJECT REVIEW SKILL LOADED; USER EVIDENCE SKILL LOADED.${eccEnabled ? ' ECC SPECIALIST LOADED. Finding: src/draft.ts:2 returns a negative discount for input -1 despite the stated 0–100 contract.' : ''} Preserve separate staged and working-tree values in src/core.ts.`)
 }
 
 function toolCallsResponse(calls: readonly { readonly id: string; readonly name: string; readonly arguments: object }[]): StreamChunk[] {
@@ -265,7 +308,7 @@ async function initializeRepository(root: string): Promise<void> {
   await writeFile(join(root, 'src', 'core.ts'), 'export const value = "staged"\n')
   await git(root, ['add', '--', 'src/core.ts'])
   await writeFile(join(root, 'src', 'core.ts'), 'export const value = "working"\n')
-  await writeFile(join(root, 'src', 'draft.ts'), 'export const draft = "untracked"\n')
+  await writeFile(join(root, 'src', 'draft.ts'), '// Return a discount between 0 and 100.\nexport const draft = (value: number) => Math.min(100, value)\n')
   await writeFile(join(root, 'src', 'blob.bin'), Uint8Array.from([0, 255, 13, 10]))
   await writeFile(join(root, 'src', 'invalid-utf8.bin'), Uint8Array.from([0xFF, 0xFE]))
   await writeFile(join(root, 'src', 'secrets.ts'), 'export const token = "changed-secret"\n')
