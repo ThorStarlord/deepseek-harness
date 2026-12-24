@@ -432,6 +432,7 @@
     { "path": "./packages/experimental/hook-protocol" },
     { "path": "./packages/experimental/hooks-claude-code" },
     { "path": "./packages/experimental/hooks-codex" },
+    { "path": "./packages/experimental/hooks" },
     { "path": "./packages/mcp/mcp-client" },
     { "path": "./packages/mcp/mcp-manager" },
     { "path": "./packages/mcp/mcp-account" },
