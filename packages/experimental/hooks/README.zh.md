@@ -63,7 +63,7 @@ hooks:
     skill: dsh-doc
 ```
 
-schedule 规则必须省略 `match`。加载规则时，插件会为每条启用的规则创建标题为 `Hook: <id>` 的 Schedule 任务，并以工作区根目录下的一个单次新建会话为目标。该任务投递带有工作区和规则标记的提示词；`agent/pre-step` 识别该投递并调用规则的动作。必须挂载 Schedule 服务，否则插件会记录警告并跳过 schedule 规则。加载变更后的规则文件或运行 `/hooks reload` 会替换钩子拥有的 Schedule 任务，插件卸载会删除这些任务。已禁用的 schedule 规则不会注册。
+schedule 规则必须省略 `match`。加载规则时，插件会为每条启用的规则创建标题为 `Hook: <id>` 的 Schedule 任务：当调用会话属于工作区时，以该工作区中的一个单次新建会话为目标；否则以工作区目录中一个未分组会话为目标。该任务投递带有工作区和规则标记的提示词；`agent/pre-step` 识别该投递并调用规则的动作。必须挂载 Schedule 服务，否则插件会记录警告并跳过 schedule 规则。加载变更后的规则文件或运行 `/hooks reload` 会替换钩子拥有的 Schedule 任务，插件卸载会删除这些任务。已禁用的 schedule 规则不会注册。
 
 ### 命令与配置
 

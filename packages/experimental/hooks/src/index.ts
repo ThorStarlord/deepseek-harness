@@ -14,7 +14,7 @@ import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { CommandDefinitionId, type CommandInvocation, type CommandResult } from '@deepseek-ai/dsh-commands'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
-import type { ScheduleService } from '@deepseek-ai/dsh-schedule'
+import type { ScheduleService, ScheduleSessionCreateSpec } from '@deepseek-ai/dsh-schedule'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -61,6 +61,19 @@ function isContinuousDocsService(value: unknown): value is OptionalContinuousDoc
     && value !== null
     && 'proposeFromSession' in value
     && typeof value.proposeFromSession === 'function'
+}
+
+type HookWorkspaceId = NonNullable<ScheduleSessionCreateSpec['workspaceId']>
+
+interface OptionalWorkspaceRegistry {
+  resolveBySession(sessionId: Agent['session']['id']): { readonly id: HookWorkspaceId } | undefined
+}
+
+function isWorkspaceRegistry(value: unknown): value is OptionalWorkspaceRegistry {
+  return typeof value === 'object'
+    && value !== null
+    && 'resolveBySession' in value
+    && typeof value.resolveBySession === 'function'
 }
 
 function originalService(value: object): object {
@@ -171,14 +184,15 @@ export class HooksService extends Service {
   /**
    * Return the cached hook rules for `workspaceRoot`, loading `.agents/hooks.yml` on first access.
    * @param workspaceRoot - absolute workspace directory.
+   * @param agent - optional session whose workspace receives scheduled sessions.
    * @returns validated hook rules.
    */
-  async list(workspaceRoot: string): Promise<HookRule[]> {
+  async list(workspaceRoot: string, agent?: Agent): Promise<HookRule[]> {
     const cached = this.#cache.get(workspaceRoot)
     if (cached) return cached
     const pending = this.#loading.get(workspaceRoot)
     if (pending) return pending
-    const loading = this.#loadWorkspace(workspaceRoot)
+    const loading = this.#loadWorkspace(workspaceRoot, agent)
     this.#loading.set(workspaceRoot, loading)
     try {
       return await loading
@@ -190,24 +204,25 @@ export class HooksService extends Service {
   /**
    * Force-reload `.agents/hooks.yml` for `workspaceRoot`.
    * @param workspaceRoot - absolute workspace directory.
+   * @param agent - optional session whose workspace receives scheduled sessions.
    * @returns freshly loaded hook rules.
    */
-  async reload(workspaceRoot: string): Promise<HookRule[]> {
+  async reload(workspaceRoot: string, agent?: Agent): Promise<HookRule[]> {
     const pending = this.#loading.get(workspaceRoot)
     if (pending) await pending.catch(() => undefined)
     this.#cache.delete(workspaceRoot)
-    return this.list(workspaceRoot)
+    return this.list(workspaceRoot, agent)
   }
 
-  async #loadWorkspace(workspaceRoot: string): Promise<HookRule[]> {
+  async #loadWorkspace(workspaceRoot: string, agent?: Agent): Promise<HookRule[]> {
     const loaded = await loadHooksFile(workspaceRoot, this.#config.hooksFile)
-    await this.#replaceSchedules(workspaceRoot, loaded)
+    await this.#replaceSchedules(workspaceRoot, loaded, agent)
     this.#cache.set(workspaceRoot, loaded)
     this.#workspaces.add(workspaceRoot)
     return loaded
   }
 
-  async #replaceSchedules(workspaceRoot: string, rules: readonly HookRule[]): Promise<void> {
+  async #replaceSchedules(workspaceRoot: string, rules: readonly HookRule[], agent?: Agent): Promise<void> {
     const scheduledRules = rules.filter(rule => rule.on === 'schedule')
     const schedule = this.ctx.get('schedule')
     if (schedule === undefined) {
@@ -218,6 +233,11 @@ export class HooksService extends Service {
     }
 
     await this.#deleteSchedulesForWorkspace(workspaceRoot, schedule)
+    const workspaceRegistry: unknown = this.ctx.get('workspaceRegistry')
+    const workspaceId = agent !== undefined && isWorkspaceRegistry(workspaceRegistry)
+      ? workspaceRegistry.resolveBySession(agent.session.id)?.id
+      : undefined
+    const targetCreate = workspaceId === undefined ? { cwd: workspaceRoot } : { workspaceId }
     for (const rule of scheduledRules) {
       if (!rule.enabled || rule.schedule === undefined) continue
       try {
@@ -225,7 +245,7 @@ export class HooksService extends Service {
           title: `Hook: ${rule.id}`.slice(0, 120),
           prompt: scheduledRulePrompt(workspaceRoot, rule.id),
           timing: rule.schedule,
-          target: { kind: 'new_once', create: { cwd: workspaceRoot } },
+          target: { kind: 'new_once', create: targetCreate },
         })
       } catch (error) {
         this.ctx.logger.warn('hooks: failed to register schedule rule "%s": %s', rule.id, String(error))
@@ -301,7 +321,7 @@ export class HooksService extends Service {
     if (!cwd) return []
 
     const isSubagent = agent.session.header.origin === 'subagent'
-    const rules = await this.list(cwd)
+    const rules = await this.list(cwd, agent)
     const fired: string[] = []
 
     for (const rule of rules) {
@@ -376,7 +396,7 @@ async function handleHooksCommand(
   const subcommand = parts[0] ?? 'list'
 
   if (subcommand === 'list') {
-    const rules = await service.list(cwd)
+    const rules = await service.list(cwd, invocation.agent)
     if (rules.length === 0) {
       return { kind: 'success', text: 'No hooks configured in .agents/hooks.yml.' }
     }
@@ -385,7 +405,7 @@ async function handleHooksCommand(
   }
 
   if (subcommand === 'reload') {
-    const rules = await service.reload(cwd)
+    const rules = await service.reload(cwd, invocation.agent)
     return { kind: 'success', text: `Reloaded ${rules.length} hook(s) from .agents/hooks.yml.` }
   }
 

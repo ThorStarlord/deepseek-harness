@@ -402,6 +402,19 @@ describe('hooks schedule lifecycle', () => {
     try {
       const schedule = createFakeSchedule()
       ctx.provide('schedule', schedule.service as never)
+      const workspaceAgent = {
+        id: 'session-reload' as SessionId,
+        session: {
+          id: 'session-reload' as SessionId,
+          header: { cwd: workspaceRoot },
+        },
+        inject(_message: UserMessage) {},
+      } as Agent
+      ctx.provide('workspaceRegistry', {
+        resolveBySession: (sessionId: SessionId) => sessionId === workspaceAgent.session.id
+          ? { id: 'workspace-reload' }
+          : undefined,
+      } as never)
       const mounted = await mountHooks(ctx, {
         hooksFile: '.agents/hooks.yml',
         maxHooksPerTurn: 5,
@@ -416,12 +429,12 @@ describe('hooks schedule lifecycle', () => {
         schedule: { kind: 'every', every_seconds: 60 },
         action: { type: 'capture-docs' },
       }])
-      expect(await service.list(workspaceRoot)).toHaveLength(1)
+      expect(await service.list(workspaceRoot, workspaceAgent)).toHaveLength(1)
       expect(schedule.create).toHaveBeenCalledTimes(1)
       expect(schedule.create.mock.calls[0]?.[0]).toMatchObject({
         title: 'Hook: first-scheduled',
         timing: { kind: 'every', every_seconds: 60 },
-        target: { kind: 'new_once', create: { cwd: workspaceRoot } },
+        target: { kind: 'new_once', create: { workspaceId: 'workspace-reload' } },
       })
       const firstId = schedule.tasks[0]?.id
       if (firstId === undefined) throw new Error('expected first schedule task')
@@ -441,7 +454,7 @@ describe('hooks schedule lifecycle', () => {
           action: { type: 'capture-docs' },
         },
       ])
-      expect(await service.reload(workspaceRoot)).toHaveLength(2)
+      expect(await service.reload(workspaceRoot, workspaceAgent)).toHaveLength(2)
       expect(schedule.edit).toHaveBeenCalledWith({ id: firstId, action: 'delete' })
       expect(schedule.create).toHaveBeenCalledTimes(2)
       expect(schedule.tasks).toHaveLength(1)

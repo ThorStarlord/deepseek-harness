@@ -63,7 +63,7 @@ Set `on: schedule` and provide a recurring timing object in the Schedule service
     skill: dsh-doc
 ```
 
-A schedule rule must omit `match`. When rules load, the plugin creates a Schedule task titled `Hook: <id>` for each enabled rule and targets one new-once session in the workspace root. The task delivers a prompt marked for that workspace and rule; `agent/pre-step` recognizes the delivery and calls the rule's action. The Schedule service must be mounted, or the plugin logs a warning and skips schedule rules. Loading a changed rule file or running `/hooks reload` replaces the hook-owned Schedule tasks, and plugin disposal removes them. Disabled schedule rules are not registered.
+A schedule rule must omit `match`. When rules load, the plugin creates a Schedule task titled `Hook: <id>` for each enabled rule and targets one new-once session in the calling session's workspace when it belongs to one, otherwise in the workspace directory as an ungrouped session. The task delivers a prompt marked for that workspace and rule; `agent/pre-step` recognizes the delivery and calls the rule's action. The Schedule service must be mounted, or the plugin logs a warning and skips schedule rules. Loading a changed rule file or running `/hooks reload` replaces the hook-owned Schedule tasks, and plugin disposal removes them. Disabled schedule rules are not registered.
 
 ### Commands and configuration
 

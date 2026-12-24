@@ -1,7 +1,7 @@
 {
   "name": "@deepseek-ai/dsh-continuous-docs",
   "description": "Stages AGENTS.md rule and skill proposals from user corrections in .agents/inbox/ for review",
-  "version": "0.3.0-rc.4",
+  "version": "0.4.0-alpha.1",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
