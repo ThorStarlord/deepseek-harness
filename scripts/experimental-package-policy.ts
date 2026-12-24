@@ -23,6 +23,7 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/hook-protocol': '@deepseek-ai/dsh-hook-protocol',
   'packages/experimental/hooks-claude-code': '@deepseek-ai/dsh-hooks-claude-code',
   'packages/experimental/hooks-codex': '@deepseek-ai/dsh-hooks-codex',
+  'packages/experimental/hooks': '@deepseek-ai/dsh-hooks',
   'packages/experimental/webhook': '@deepseek-ai/dsh-webhook',
   'packages/experimental/webhook-github': '@deepseek-ai/dsh-webhook-github',
   'packages/experimental/forge-gitlab': '@deepseek-ai/dsh-forge-gitlab',

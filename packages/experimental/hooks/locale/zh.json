@@ -1,4 +1,6 @@
 {
-  "title": "钩子",
-  "description": "基于 .agents/hooks.yml 的声明式生命周期钩子，用于触发技能注入和持续文档捕获。"
+  "meta": {
+    "title": "钩子",
+    "description": "基于 .agents/hooks.yml 的声明式生命周期钩子，用于触发技能注入和持续文档捕获。"
+  }
 }

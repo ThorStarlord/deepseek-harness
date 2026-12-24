@@ -2,8 +2,14 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import type { SessionId } from '@deepseek-ai/dsh-session'
+import SkillRegistry from '@deepseek-ai/dsh-skill'
 import {
   HookExecutionTracker,
+  HooksService,
   loadHooksFile,
   matchesHookRule,
   parseHooksDocument,
@@ -67,6 +73,84 @@ describe('hooks loader', () => {
         ],
       }),
     ).toThrow(/Duplicate hook id/)
+  })
+})
+
+describe('hooks actions', () => {
+  it('loads a skill with the current skill API and injects a user message once', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-hooks-action-'))
+    const ctx = new Context()
+    try {
+      await ctx.plugin(SkillRegistry)
+      await mkdir(join(workspaceRoot, '.agents'), { recursive: true })
+      await writeFile(
+        join(workspaceRoot, '.agents/hooks.yml'),
+        [
+          'version: 1',
+          'hooks:',
+          '  - id: inject-doc',
+          '    on: agent/pre-step',
+          '    match:',
+          '      userMessagePattern: "hooks-e2e-7f3a"',
+          '    oncePerSession: true',
+          '    action:',
+          '      type: inject-skill',
+          '      skill: dsh-doc',
+        ].join('\n'),
+        'utf8',
+      )
+      ctx.skills.register({
+        name: 'dsh-doc',
+        description: 'Documentation workflow for the test.',
+        source: 'runtime',
+        path: join(workspaceRoot, '.agents/skills/dsh-doc/SKILL.md'),
+        content: 'Use runtime inspection first.',
+      })
+      const service = new HooksService(ctx, {
+        hooksFile: '.agents/hooks.yml',
+        maxHooksPerTurn: 5,
+        enabled: true,
+      })
+      const injected: UserMessage[] = []
+      const agent = {
+        id: 'session-hooks-action' as SessionId,
+        session: {
+          id: 'session-hooks-action' as SessionId,
+          header: { cwd: workspaceRoot },
+        },
+        inject(message: UserMessage) {
+          injected.push(message)
+        },
+      } as Agent
+      const rule = parseHooksDocument({
+        version: 1,
+        hooks: [{
+          id: 'inject-doc',
+          on: 'agent/pre-step',
+          match: { userMessagePattern: 'hooks-e2e-7f3a' },
+          oncePerSession: true,
+          action: { type: 'inject-skill', skill: 'dsh-doc' },
+        }],
+      })[0]
+      if (rule === undefined) throw new Error('expected parsed rule')
+
+      const fired = await service.evaluate(agent, 1, {
+        event: 'agent/pre-step',
+        latestUserMessage: 'Trigger hooks-e2e-7f3a.',
+      })
+
+      expect(fired).toEqual(['inject-doc'])
+      expect(injected).toHaveLength(1)
+      expect(injected[0]?.source).toEqual({ kind: 'hooks', ruleId: 'inject-doc', skill: 'dsh-doc' })
+      expect(injected[0]?.content[0]).toMatchObject({ type: 'text' })
+      if (injected[0]?.content[0]?.type === 'text') {
+        expect(injected[0].content[0].text).toContain('Skill base directory:')
+        expect(injected[0].content[0].text).toContain('Use runtime inspection first.')
+      }
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(workspaceRoot, { recursive: true, force: true })
+    }
   })
 })
 

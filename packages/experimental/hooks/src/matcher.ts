@@ -21,7 +21,7 @@ export function matchesHookRule(rule: HookRule, eventCtx: HookEventContext): boo
   if (match.pathPrefix !== undefined) {
     const prefix = normalizePath(match.pathPrefix)
     const paths = eventCtx.toolPaths ?? []
-    const matched = paths.some(p => {
+    const matched = paths.some((p) => {
       const normalized = normalizePath(p)
       return normalized.startsWith(prefix) || normalized.includes(`/${prefix}`)
     })

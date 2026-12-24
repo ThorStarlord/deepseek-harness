@@ -94,6 +94,7 @@
     { "path": "./packages/experimental/tool-activity-recall" },
     { "path": "./packages/experimental/tool-skill-authoring" },
     { "path": "./packages/experimental/superagent-home" },
+    { "path": "./packages/experimental/hooks" },
     { "path": "./packages/experimental/ralph-bundle" },
     { "path": "./packages/experimental/terminal-bundle" },
     { "path": "./packages/experimental/badge-skill-bundle" },

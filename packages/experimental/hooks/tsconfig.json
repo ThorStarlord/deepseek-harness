@@ -30,6 +30,9 @@
       "path": "../../interaction/commands"
     },
     {
+      "path": "../../llm/llm"
+    },
+    {
       "path": "../../skill/skill"
     }
   ]

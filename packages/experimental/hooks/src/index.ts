@@ -7,20 +7,29 @@
  * @module @deepseek-ai/dsh-hooks
  */
 
+import { dirname } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { CommandDefinitionId, type CommandInvocation, type CommandResult } from '@deepseek-ai/dsh-commands'
+import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
 import { loadHooksFile } from './loader.ts'
 import { HookExecutionTracker, matchesHookRule } from './matcher.ts'
-import type { HookAction, HookEventContext, HookRule, HooksConfig } from './types.ts'
+import type { HookEventContext, HookRule, HooksConfig } from './types.ts'
 
 export type * from './types.ts'
 export { loadHooksFile, parseHooksDocument, resolveWithinWorkspace } from './loader.ts'
 export { HookExecutionTracker, matchesHookRule } from './matcher.ts'
+
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    /** Skill instructions injected by a declarative hook rule. */
+    hooks: { kind: 'hooks'; ruleId: string; skill: string }
+  }
+}
 
 /** Stable Cordis plugin name. */
 export const name = 'hooks'
@@ -45,6 +54,13 @@ interface OptionalContinuousDocs {
   proposeFromSession(agent: Agent, trigger: 'manual' | 'user-correction', signal?: AbortSignal): Promise<unknown>
 }
 
+function isContinuousDocsService(value: unknown): value is OptionalContinuousDocs {
+  return typeof value === 'object'
+    && value !== null
+    && 'proposeFromSession' in value
+    && typeof value.proposeFromSession === 'function'
+}
+
 const HOOKS_USAGE = 'Usage: /hooks [list | reload]'
 
 function extractPathsFromArgs(args: unknown): string[] {
@@ -60,19 +76,40 @@ function extractPathsFromArgs(args: unknown): string[] {
   return paths
 }
 
-function extractLatestUserMessage(events: readonly SessionEvent[]): string | undefined {
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    const event = events[i]!
-    if (event.type !== 'user/message') continue
-    const data = (event as { data?: { source?: { kind?: string }; content?: readonly { type: string; text?: string }[] } }).data
-    if (data?.source?.kind !== 'user') continue
-    const text = (data.content ?? [])
-      .flatMap(b => (b.type === 'text' && typeof b.text === 'string' ? [b.text] : []))
-      .join('\n')
-      .trim()
+function userMessageText(message: UserMessage): string {
+  if (message.source.kind !== 'user') return ''
+  return message.content
+    .flatMap(block => block.type === 'text' ? [block.text] : [])
+    .join('\n')
+    .trim()
+}
+
+function latestUserMessageFromMessages(messages: readonly UserMessage[]): string | undefined {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (message === undefined) continue
+    const text = userMessageText(message)
     if (text.length > 0) return text
   }
   return undefined
+}
+
+function latestUserMessageFromEvents(events: readonly SessionEvent[]): string | undefined {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]
+    if (event?.type !== 'user/message') continue
+    const text = userMessageText(event.data)
+    if (text.length > 0) return text
+  }
+  return undefined
+}
+
+function currentTurnFromEvents(events: readonly SessionEvent[]): number {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i]
+    if (event?.type === 'turn/start' || event?.type === 'turn/end') return event.data.turn
+  }
+  return 0
 }
 
 /**
@@ -162,7 +199,7 @@ export class HooksService extends Service {
       if (!matchesHookRule(rule, eventCtx)) continue
       if (!this.#tracker.canFire(agent.session.id, turn, rule, this.#config.maxHooksPerTurn)) continue
 
-      await this.runAction(agent, rule.action, signal)
+      if (!await this.runAction(agent, rule, signal)) continue
       this.#tracker.markFired(agent.session.id, turn, rule.id)
       fired.push(rule.id)
     }
@@ -171,33 +208,45 @@ export class HooksService extends Service {
   }
 
   /**
-   * Execute a single {@link HookAction} against `agent`.
+   * Execute a single {@link HookRule}'s action against `agent`.
    * @param agent - live agent.
-   * @param action - hook action to execute.
+   * @param rule - rule whose action should execute.
    * @param signal - optional cancellation signal.
+   * @returns whether the action executed.
    */
-  async runAction(agent: Agent, action: HookAction, signal?: AbortSignal): Promise<void> {
+  async runAction(agent: Agent, rule: HookRule, signal?: AbortSignal): Promise<boolean> {
     const cwd = agent.session.header.cwd
-    if (!cwd) return
+    if (!cwd) return false
+    const { action } = rule
 
     if (action.type === 'inject-skill') {
-      const skill = await this.ctx.skills.get(action.skill, { cwd, signal })
+      const skill = await this.ctx.skills.get(action.skill, {
+        scope: agent,
+        cwd,
+        ...(signal === undefined ? {} : { signal }),
+      })
       if (!skill) {
-        this.ctx.logger('hooks').warn('Hook skill "%s" not found in ctx.skills', action.skill)
-        return
+        this.ctx.logger.warn('hooks: skill "%s" not found in ctx.skills', action.skill)
+        return false
       }
-      agent.inject(`[Hook activated skill: ${skill.name}]\n\n${skill.body}`)
-      return
+      const location = skill.path === undefined ? '' : `\nSkill base directory: ${dirname(skill.path)}`
+      agent.inject(createUserMessage({
+        content: [{
+          type: 'text',
+          text: `[Hook rule "${rule.id}" activated skill "${skill.name}"]${location}\n\n${skill.content}`,
+        }],
+        source: { kind: 'hooks', ruleId: rule.id, skill: skill.name },
+      }))
+      return true
     }
 
-    if (action.type === 'capture-docs') {
-      const continuousDocs = (this.ctx as unknown as { continuousDocs?: OptionalContinuousDocs }).continuousDocs
-      if (!continuousDocs) {
-        this.ctx.logger('hooks').warn('Hook action capture-docs skipped: continuousDocs service not mounted')
-        return
-      }
-      await continuousDocs.proposeFromSession(agent, 'manual', signal)
+    const continuousDocs: unknown = this.ctx.get('continuousDocs')
+    if (!isContinuousDocsService(continuousDocs)) {
+      this.ctx.logger.warn('hooks: capture-docs skipped because the continuousDocs service is not mounted')
+      return false
     }
+    await continuousDocs.proposeFromSession(agent, 'manual', signal)
+    return true
   }
 }
 
@@ -241,65 +290,66 @@ export function apply(ctx: Context, config: HooksConfig): void {
 
   ctx.on('agent/pre-step', async (payload, next) => {
     try {
-      const events = await payload.agent.session.readEvents()
-      const latestUserMessage = extractLatestUserMessage(events)
+      const latestUserMessage = latestUserMessageFromMessages(payload.messages)
       await service.evaluate(
         payload.agent,
         payload.turn,
-        { event: 'agent/pre-step', latestUserMessage },
+        {
+          event: 'agent/pre-step',
+          ...(latestUserMessage === undefined ? {} : { latestUserMessage }),
+        },
         payload.signal,
       )
     } catch (error) {
-      ctx.logger('hooks').warn('Hook evaluation failed on agent/pre-step: %s', String(error))
+      ctx.logger.warn('hooks: evaluation failed on agent/pre-step: %s', String(error))
     }
     return next()
   })
 
-  ctx.on('tools/post-execute', async (payload, next) => {
-    const result = await next()
+  ctx.on('tools/post-execute', async (exec, result, next) => {
+    const decision = await next()
     try {
-      const exec = payload as {
-        agent?: Agent
-        turn?: number
-        name?: string
-        args?: unknown
-        signal?: AbortSignal
-      }
       if (exec.agent) {
-        const turn = exec.turn ?? 0
-        const succeeded = !(result && typeof result === 'object' && 'isError' in result && Boolean((result as { isError?: unknown }).isError))
+        const events = await exec.agent.session.readEvents()
+        const turn = currentTurnFromEvents(events)
+        const succeeded = !result.isError
         const priorFailuresInTurn = service.recordToolOutcome(exec.agent.session.id, turn, succeeded)
+        const latestUserMessage = latestUserMessageFromEvents(events)
         await service.evaluate(
           exec.agent,
           turn,
           {
             event: 'tools/post-execute',
             toolName: exec.name,
-            toolPaths: extractPathsFromArgs(exec.args),
+            toolPaths: extractPathsFromArgs(exec.arguments),
             succeeded,
             priorFailuresInTurn,
+            ...(latestUserMessage === undefined ? {} : { latestUserMessage }),
           },
           exec.signal,
         )
       }
     } catch (error) {
-      ctx.logger('hooks').warn('Hook evaluation failed on tools/post-execute: %s', String(error))
+      ctx.logger.warn('hooks: evaluation failed on tools/post-execute: %s', String(error))
     }
-    return result
+    return decision
   })
 
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {
     try {
       const events = await agent.session.readEvents()
-      const latestUserMessage = extractLatestUserMessage(events)
+      const latestUserMessage = latestUserMessageFromEvents(events)
       await service.evaluate(
         agent,
         turn,
-        { event: 'agent/turn-stopping', latestUserMessage },
+        {
+          event: 'agent/turn-stopping',
+          ...(latestUserMessage === undefined ? {} : { latestUserMessage }),
+        },
         signal,
       )
     } catch (error) {
-      ctx.logger('hooks').warn('Hook evaluation failed on agent/turn-stopping: %s', String(error))
+      ctx.logger.warn('hooks: evaluation failed on agent/turn-stopping: %s', String(error))
     }
   })
 

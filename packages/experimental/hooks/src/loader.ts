@@ -37,16 +37,21 @@ function asRecord(value: unknown, label: string): Record<string, unknown> {
   return value as Record<string, unknown>
 }
 
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value)
+}
+
 function parseMatcher(raw: unknown, ruleId: string): HookMatcher {
   if (raw === undefined) return {}
   const obj = asRecord(raw, `hook "${ruleId}".match`)
   const matcher: HookMatcher = {}
 
   if (obj.tool !== undefined) {
-    if (typeof obj.tool === 'string' && obj.tool.trim().length > 0) {
-      matcher.tool = [obj.tool.trim()]
-    } else if (Array.isArray(obj.tool) && obj.tool.every(t => typeof t === 'string' && t.trim().length > 0)) {
-      matcher.tool = obj.tool.map(t => t.trim())
+    const rawTools = obj.tool
+    if (typeof rawTools === 'string' && rawTools.trim().length > 0) {
+      matcher.tool = [rawTools.trim()]
+    } else if (isUnknownArray(rawTools) && rawTools.every(tool => typeof tool === 'string' && tool.trim().length > 0)) {
+      matcher.tool = rawTools.flatMap(tool => typeof tool === 'string' ? [tool.trim()] : [])
     } else {
       throw new Error(`hook "${ruleId}".match.tool must be a non-empty string or string[]`)
     }
@@ -101,8 +106,13 @@ function parseAction(raw: unknown, ruleId: string): HookAction {
     return { type: 'inject-skill', skill: obj.skill.trim() }
   }
   if (obj.type === 'capture-docs') {
-    const trigger = obj.trigger === undefined ? undefined : String(obj.trigger).trim()
-    return { type: 'capture-docs', ...(trigger ? { trigger } : {}) }
+    if (obj.trigger !== undefined) {
+      if (typeof obj.trigger !== 'string' || obj.trigger.trim().length === 0) {
+        throw new Error(`hook "${ruleId}".action.trigger must be a non-empty string`)
+      }
+      return { type: 'capture-docs', trigger: obj.trigger.trim() }
+    }
+    return { type: 'capture-docs' }
   }
   throw new Error(`hook "${ruleId}".action.type must be "inject-skill" or "capture-docs"`)
 }
