@@ -1,5 +1,20 @@
 from .api import DeepSeekHarness, DeepSeekHarnessConfig, RunResult, Session
 from .client import HarnessClient, HarnessConfig, UserQuestionHandler
+from .continuity import (
+    CHECKPOINT_SCHEMA_VERSION,
+    CheckpointError,
+    CheckpointFormatError,
+    CheckpointVersionError,
+    InterruptionRecord,
+    RecoveryRecord,
+    SessionCheckpoint,
+    SessionInspection,
+    inspect_checkpoint,
+    load_checkpoint,
+    recover_checkpoint,
+    save_checkpoint,
+    summarize_checkpoint,
+)
 from .errors import SdkProtocolError
 from .models import (
     ApprovalRequestParams, ApprovalRequestResult, IncomingRequest, InitializeResponse,
@@ -25,4 +40,17 @@ __all__ = [
     "JsonObject",
     "Notification",
     "ServerInfo",
+    "CHECKPOINT_SCHEMA_VERSION",
+    "CheckpointError",
+    "CheckpointFormatError",
+    "CheckpointVersionError",
+    "InterruptionRecord",
+    "RecoveryRecord",
+    "SessionCheckpoint",
+    "SessionInspection",
+    "inspect_checkpoint",
+    "load_checkpoint",
+    "recover_checkpoint",
+    "save_checkpoint",
+    "summarize_checkpoint",
 ]
