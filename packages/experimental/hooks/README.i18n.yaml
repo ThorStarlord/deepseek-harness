@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/hooks/README.md
 /:
-  en: 0518bbc224e1301e
-  zh: ce00a4ba2a3c160a
+  en: b684d361478823fd
+  zh: 0996621e37824bb6
 /deepseek-ai-dsh-hooks:
   en: cb3798ff315bcadd
   zh: 48b982776cda7425
 /deepseek-ai-dsh-hooks/summary:
-  en: 9515c84cfd1e3f95
-  zh: 94653b312b67f1eb
+  en: e52bc6f36263c838
+  zh: c8b6c60ab003108f
 /deepseek-ai-dsh-hooks/table-of-contents:
   en: d152484eb41ac6b4
   zh: 64b87b678c2e29a2
@@ -23,15 +23,18 @@
 /deepseek-ai-dsh-hooks/use-this-package/write-hook-rules:
   en: efe6df076d414f20
   zh: 97c9dc6111ed7583
+/deepseek-ai-dsh-hooks/use-this-package/schedule-recurring-hooks:
+  en: 60e8b81c66ea17fc
+  zh: e7d467feb5852eda
 /deepseek-ai-dsh-hooks/use-this-package/commands-and-configuration:
   en: fd9d1e7ffcd531fa
   zh: 7429f230fc52dc6f
 /deepseek-ai-dsh-hooks/understand-the-implementation:
-  en: 61062ca346057e72
-  zh: 4b1d04e5ec316b52
+  en: 2e18099b0db8b0ca
+  zh: 7dd4fad4aeab509f
 /deepseek-ai-dsh-hooks/understand-the-implementation/source-map:
-  en: f6f387690a5072bb
-  zh: 4545d6ca128911d6
+  en: 76838888dbd1a623
+  zh: a0fef61d5fb51593
 /deepseek-ai-dsh-hooks/further-exploration:
   en: 88e7679efa0c5d97
   zh: 399685625199bb0f
@@ -50,9 +53,21 @@
 /deepseek-ai-dsh-hooks/model-experience/hook-skill-injection/kv-cache-effect:
   en: 018deb4fc873a7ec
   zh: 5de57b23f86f88db
+/deepseek-ai-dsh-hooks/model-experience/scheduled-hook-delivery:
+  en: a060541259a54f13
+  zh: 3a402d4215dbb271
+/deepseek-ai-dsh-hooks/model-experience/scheduled-hook-delivery/what-the-model-sees:
+  en: 082454d1d33c69cd
+  zh: 26d0b8d3e13e0f2a
+/deepseek-ai-dsh-hooks/model-experience/scheduled-hook-delivery/token-effect:
+  en: 756201a68fb4748c
+  zh: 01a812b65a15b0dc
+/deepseek-ai-dsh-hooks/model-experience/scheduled-hook-delivery/kv-cache-effect:
+  en: 843633c3f6c9e549
+  zh: bf1e1aac93bcd7b8
 /deepseek-ai-dsh-hooks/known-limitations-and-deferred-work:
-  en: bc6491359dd9fe31
-  zh: f1505030cebaff19
+  en: f9a753b41d886fb4
+  zh: 56443ef3e08d8c74
 /deepseek-ai-dsh-hooks/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

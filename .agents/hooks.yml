@@ -1,0 +1,27 @@
+version: 1
+hooks:
+  - id: capture-after-tool-recovery
+    on: tools/post-execute
+    match:
+      minPriorFailuresInTurn: 2
+      succeeded: true
+    oncePerTurn: true
+    action:
+      type: capture-docs
+      trigger: tool-recovery
+  - id: inject-pr-description
+    on: agent/pre-step
+    match:
+      userMessagePattern: "\\b(open|create|update|write)\\s+(a\\s+|the\\s+)?pr\\b"
+    oncePerSession: true
+    action:
+      type: inject-skill
+      skill: dsh-pr-description
+  - id: inject-pre-push-checks
+    on: agent/pre-step
+    match:
+      userMessagePattern: "\\b(push|force-push|ready for review)\\b"
+    oncePerSession: true
+    action:
+      type: inject-skill
+      skill: dsh-pre-push-checks

@@ -12,6 +12,7 @@ function normalizePath(value: string): string {
  */
 export function matchesHookRule(rule: HookRule, eventCtx: HookEventContext): boolean {
   if (!rule.enabled || rule.on !== eventCtx.event) return false
+  if (eventCtx.event === 'schedule') return eventCtx.scheduleRuleId === rule.id
   const { match } = rule
 
   if (match.tool !== undefined) {

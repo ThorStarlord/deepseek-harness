@@ -1,8 +1,17 @@
+import type { ScheduleTiming } from '@deepseek-ai/dsh-schedule'
+
+/** Recurring timing accepted by the Schedule service and supported by hook rules. */
+export type HookScheduleTiming = Extract<
+  ScheduleTiming,
+  { kind: 'every' | 'daily' | 'weekly' | 'cron' }
+>
+
 /** Supported Cordis lifecycle events that a declarative hook can bind to. */
 export type HookEventName =
   | 'agent/pre-step'
   | 'tools/post-execute'
   | 'agent/turn-stopping'
+  | 'schedule'
 
 /** Declarative match criteria evaluated when an event fires. */
 export interface HookMatcher {
@@ -33,6 +42,8 @@ export interface HookRule {
   enabled: boolean
   /** Lifecycle event that triggers this rule. */
   on: HookEventName
+  /** Recurring timing for an `on: schedule` rule. */
+  schedule?: HookScheduleTiming
   /** Match criteria. */
   match: HookMatcher
   /** Fire at most once per turn per session (default `true`). */
@@ -51,6 +62,8 @@ export interface HookRule {
 export interface HookEventContext {
   /** Lifecycle event being evaluated. */
   event: HookEventName
+  /** Rule selected by a scheduled delivery marker. */
+  scheduleRuleId?: string
   /** Tool name when `event === 'tools/post-execute'`. */
   toolName?: string
   /** Candidate file paths extracted from tool arguments. */

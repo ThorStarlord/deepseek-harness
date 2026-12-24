@@ -1,18 +1,20 @@
 /**
  * Declarative lifecycle hook engine (`@deepseek-ai/dsh-hooks`).
  * Loads rules from `.agents/hooks.yml` and evaluates them on `agent/pre-step`,
- * `tools/post-execute`, and `agent/turn-stopping`, supporting `inject-skill`
+ * `tools/post-execute`, `agent/turn-stopping`, and scheduled deliveries, supporting `inject-skill`
  * (via `ctx.skills` + `agent.inject()`) and `capture-docs` (via optional
- * `ctx.continuousDocs`).
+ * `ctx.continuousDocs`). Schedule rules are registered through optional `ctx.schedule`.
  * @module @deepseek-ai/dsh-hooks
  */
 
+import { createHash } from 'node:crypto'
 import { dirname } from 'node:path'
-import { Service, type Context } from '@deepseek-ai/cordis'
+import { Service, symbols, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { CommandDefinitionId, type CommandInvocation, type CommandResult } from '@deepseek-ai/dsh-commands'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
+import type { ScheduleService } from '@deepseek-ai/dsh-schedule'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-tools'
@@ -61,7 +63,40 @@ function isContinuousDocsService(value: unknown): value is OptionalContinuousDoc
     && typeof value.proposeFromSession === 'function'
 }
 
+function originalService(value: object): object {
+  // Cordis wraps services for context tracking; ECMAScript private fields require the original receiver.
+  const original: unknown = Reflect.get(value, symbols.original)
+  return typeof original === 'object' && original !== null ? original : value
+}
+
 const HOOKS_USAGE = 'Usage: /hooks [list | reload]'
+
+function scheduleMarkerPrefix(workspaceRoot: string): string {
+  const workspaceTag = createHash('sha256').update(workspaceRoot).digest('hex').slice(0, 16)
+  return `[dsh-hooks:${workspaceTag}:`
+}
+
+function scheduledRulePrompt(workspaceRoot: string, ruleId: string): string {
+  return `${scheduleMarkerPrefix(workspaceRoot)}${ruleId}]\nScheduled invocation of hooks rule "${ruleId}".`
+}
+
+function scheduledRuleIdFromMessages(messages: readonly UserMessage[], workspaceRoot: string): string | undefined {
+  const prefix = scheduleMarkerPrefix(workspaceRoot)
+  for (const message of messages) {
+    const source: { kind: string } = message.source
+    if (source.kind !== 'schedule') continue
+    const text = message.content
+      .flatMap(block => block.type === 'text' ? [block.text] : [])
+      .join('\n')
+    const start = text.indexOf(prefix)
+    if (start < 0) continue
+    const end = text.indexOf(']', start + prefix.length)
+    if (end < 0) continue
+    const ruleId = text.slice(start + prefix.length, end)
+    if (ruleId.length > 0) return ruleId
+  }
+  return undefined
+}
 
 function extractPathsFromArgs(args: unknown): string[] {
   if (typeof args !== 'object' || args === null) return []
@@ -113,12 +148,14 @@ function currentTurnFromEvents(events: readonly SessionEvent[]): number {
 }
 
 /**
- * Service owning `.agents/hooks.yml` caching, rule evaluation, and action dispatch
- * so lifecycle listeners, `/hooks` commands, and future `ctx.schedule` adapters share one seam.
+ * Service owning `.agents/hooks.yml` caching, rule evaluation, scheduled-task
+ * ownership, and action dispatch for listeners and `/hooks` commands.
  */
 export class HooksService extends Service {
   readonly #config: HooksConfig
   readonly #cache = new Map<string, HookRule[]>()
+  readonly #loading = new Map<string, Promise<HookRule[]>>()
+  readonly #workspaces = new Set<string>()
   readonly #tracker = new HookExecutionTracker()
 
   /**
@@ -128,6 +165,7 @@ export class HooksService extends Service {
   constructor(ctx: Context, config: HooksConfig) {
     super(ctx, 'hooks')
     this.#config = config
+    ctx.effect(() => () => this.#disposeSchedules())
   }
 
   /**
@@ -138,9 +176,15 @@ export class HooksService extends Service {
   async list(workspaceRoot: string): Promise<HookRule[]> {
     const cached = this.#cache.get(workspaceRoot)
     if (cached) return cached
-    const loaded = await loadHooksFile(workspaceRoot, this.#config.hooksFile)
-    this.#cache.set(workspaceRoot, loaded)
-    return loaded
+    const pending = this.#loading.get(workspaceRoot)
+    if (pending) return pending
+    const loading = this.#loadWorkspace(workspaceRoot)
+    this.#loading.set(workspaceRoot, loading)
+    try {
+      return await loading
+    } finally {
+      this.#loading.delete(workspaceRoot)
+    }
   }
 
   /**
@@ -149,8 +193,74 @@ export class HooksService extends Service {
    * @returns freshly loaded hook rules.
    */
   async reload(workspaceRoot: string): Promise<HookRule[]> {
+    const pending = this.#loading.get(workspaceRoot)
+    if (pending) await pending.catch(() => undefined)
     this.#cache.delete(workspaceRoot)
     return this.list(workspaceRoot)
+  }
+
+  async #loadWorkspace(workspaceRoot: string): Promise<HookRule[]> {
+    const loaded = await loadHooksFile(workspaceRoot, this.#config.hooksFile)
+    await this.#replaceSchedules(workspaceRoot, loaded)
+    this.#cache.set(workspaceRoot, loaded)
+    this.#workspaces.add(workspaceRoot)
+    return loaded
+  }
+
+  async #replaceSchedules(workspaceRoot: string, rules: readonly HookRule[]): Promise<void> {
+    const scheduledRules = rules.filter(rule => rule.on === 'schedule')
+    const schedule = this.ctx.get('schedule')
+    if (schedule === undefined) {
+      if (scheduledRules.length > 0) {
+        this.ctx.logger.warn('hooks: schedule rules skipped because the schedule service is not mounted')
+      }
+      return
+    }
+
+    await this.#deleteSchedulesForWorkspace(workspaceRoot, schedule)
+    for (const rule of scheduledRules) {
+      if (!rule.enabled || rule.schedule === undefined) continue
+      try {
+        await schedule.create({
+          title: `Hook: ${rule.id}`.slice(0, 120),
+          prompt: scheduledRulePrompt(workspaceRoot, rule.id),
+          timing: rule.schedule,
+          target: { kind: 'new_once', create: { cwd: workspaceRoot } },
+        })
+      } catch (error) {
+        this.ctx.logger.warn('hooks: failed to register schedule rule "%s": %s', rule.id, String(error))
+      }
+    }
+  }
+
+  async #deleteSchedulesForWorkspace(workspaceRoot: string, schedule: ScheduleService): Promise<void> {
+    const prefix = scheduleMarkerPrefix(workspaceRoot)
+    let tasks: Awaited<ReturnType<ScheduleService['catalog']>>
+    try {
+      tasks = await schedule.catalog()
+    } catch (error) {
+      this.ctx.logger.warn('hooks: could not inspect schedules for cleanup: %s', String(error))
+      return
+    }
+    for (const task of tasks) {
+      if (!task.prompt.startsWith(prefix)) continue
+      try {
+        const result = await schedule.edit({ id: task.id, action: 'delete' })
+        if ('code' in result) {
+          this.ctx.logger.warn('hooks: could not delete scheduled task %s (%s)', task.id, result.code)
+        }
+      } catch (error) {
+        this.ctx.logger.warn('hooks: failed to delete scheduled task %s: %s', task.id, String(error))
+      }
+    }
+  }
+
+  async #disposeSchedules(): Promise<void> {
+    const schedule = this.ctx.get('schedule')
+    if (schedule === undefined) return
+    for (const workspaceRoot of this.#workspaces) {
+      await this.#deleteSchedulesForWorkspace(workspaceRoot, schedule)
+    }
   }
 
   /**
@@ -240,7 +350,10 @@ export class HooksService extends Service {
       return true
     }
 
-    const continuousDocs: unknown = this.ctx.get('continuousDocs')
+    const continuousDocsValue: unknown = this.ctx.get('continuousDocs')
+    const continuousDocs = typeof continuousDocsValue === 'object' && continuousDocsValue !== null
+      ? originalService(continuousDocsValue)
+      : undefined
     if (!isContinuousDocsService(continuousDocs)) {
       this.ctx.logger.warn('hooks: capture-docs skipped because the continuousDocs service is not mounted')
       return false
@@ -280,8 +393,8 @@ async function handleHooksCommand(
 }
 
 /**
- * Mount `HooksService`, wire `agent/pre-step`, `tools/post-execute`, and
- * `agent/turn-stopping` listeners, and register `/hooks`.
+ * Mount `HooksService`, wire `agent/pre-step`, `tools/post-execute`,
+ * `agent/turn-stopping`, and scheduled-rule delivery listeners, and register `/hooks`.
  * @param ctx - Cordis context.
  * @param config - validated plugin configuration.
  */
@@ -300,6 +413,18 @@ export function apply(ctx: Context, config: HooksConfig): void {
         },
         payload.signal,
       )
+      const cwd = payload.agent.session.header.cwd
+      const scheduledRuleId = cwd === undefined
+        ? undefined
+        : scheduledRuleIdFromMessages(payload.messages, cwd)
+      if (scheduledRuleId !== undefined) {
+        await service.evaluate(
+          payload.agent,
+          payload.turn,
+          { event: 'schedule', scheduleRuleId: scheduledRuleId },
+          payload.signal,
+        )
+      }
     } catch (error) {
       ctx.logger.warn('hooks: evaluation failed on agent/pre-step: %s', String(error))
     }
