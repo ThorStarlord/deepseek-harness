@@ -1,0 +1,4 @@
+{
+  "title": "Hooks",
+  "description": "Declarative lifecycle hooks that trigger skill injections and continuous-docs capture from .agents/hooks.yml."
+}
