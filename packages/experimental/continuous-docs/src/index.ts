@@ -59,6 +59,7 @@ export const Config: z<ContinuousDocsConfig> = z.object({
   model: z.string().required(false),
   maxExcerptMessages: z.number().step(1).min(1).default(8),
   maxMessageChars: z.number().step(1).min(1).default(1_500),
+  maxDocChars: z.number().step(1).min(1).default(24_000),
   autoCapture: z.boolean().default(true),
 })
 
@@ -97,15 +98,18 @@ function collectExcerpt(
   return collected.slice(-maxMessages)
 }
 
-async function readDocHeadings(workspaceRoot: string): Promise<string[]> {
+/**
+ * Read the workspace root `AGENTS.md` content up to a character bound.
+ * @param workspaceRoot - absolute workspace directory.
+ * @param maxChars - maximum characters of trimmed content to return.
+ * @returns trimmed content prefix, or an empty string when the file is absent.
+ */
+export async function readAgentsDocContent(workspaceRoot: string, maxChars: number): Promise<string> {
   try {
     const raw = await readFile(resolve(workspaceRoot, 'AGENTS.md'), 'utf8')
-    return raw
-      .split(/\r?\n/)
-      .filter(line => /^#{1,3}\s+/.test(line))
-      .map(line => line.trim())
+    return raw.trim().slice(0, maxChars)
   } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
     throw error
   }
 }
@@ -169,7 +173,7 @@ export class ContinuousDocsService extends Service {
     }
 
     const { provider, model } = resolveModelRouting(agent, this.#config)
-    const existingDocHeadings = await readDocHeadings(cwd)
+    const existingDocContent = await readAgentsDocContent(cwd, this.#config.maxDocChars)
     const skillRegistry = this.ctx.get('skills')
     const existingSkills = skillRegistry === undefined
       ? []
@@ -183,7 +187,7 @@ export class ContinuousDocsService extends Service {
       sessionId: session.id,
       messages,
       existingSkills,
-      existingDocHeadings,
+      existingDocContent,
       trigger,
       ...(provider === undefined ? {} : { provider }),
       ...(model === undefined ? {} : { model }),

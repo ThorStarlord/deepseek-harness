@@ -23,6 +23,7 @@ import {
   listProposals,
   parseExtractionResponse,
   parseProposal,
+  readAgentsDocContent,
   resolveWithinWorkspace,
   sanitizeSlug,
   serializeProposal,
@@ -52,6 +53,12 @@ describe('continuous-docs inbox store', () => {
     expect(sanitizeSlug('Use pnpm build:artifacts!')).toBe('use-pnpm-build-artifacts')
     expect(sanitizeSlug('   ')).toBe('proposal')
     expect(buildProposalId('Test Rule', new Date('2026-12-23T12:00:00Z'))).toBe('2026-12-23-test-rule')
+  })
+
+  it('reads bounded AGENTS.md content and treats a missing file as empty', async () => {
+    await writeFile(join(workspaceRoot, 'AGENTS.md'), '  # Rules\n\n- Use build:artifacts.\n', 'utf8')
+    expect(await readAgentsDocContent(workspaceRoot, 16)).toBe('# Rules\n\n- Use b')
+    expect(await readAgentsDocContent(join(workspaceRoot, 'missing'), 16)).toBe('')
   })
 
   it('round-trips proposals through Markdown serialization and disambiguates id collisions', async () => {
@@ -134,7 +141,13 @@ describe('continuous-docs plugin', () => {
     try {
       await ctx.plugin(LlmRuntime)
       await ctx.plugin(CommandRuntime)
-      const config = { inboxDir: '.agents/inbox', maxExcerptMessages: 8, maxMessageChars: 1500, autoCapture: false }
+      const config = {
+        inboxDir: '.agents/inbox',
+        maxExcerptMessages: 8,
+        maxMessageChars: 1500,
+        maxDocChars: 24_000,
+        autoCapture: false,
+      }
       const first = await ctx.plugin(continuousDocs, config)
       expect(ctx.get('continuousDocs')).toBeDefined()
       const agent = { id: 'test-agent' as SessionId } as Agent
@@ -155,6 +168,8 @@ describe('continuous-docs plugin', () => {
 
 describe('continuous-docs extractor', () => {
   class ExtractionAdapter extends LlmAdapter {
+    readonly requests: GenerateOptions[] = []
+
     constructor(private readonly chunks: readonly StreamChunk[]) {
       super()
     }
@@ -163,7 +178,8 @@ describe('continuous-docs extractor', () => {
       return Promise.resolve({ provider, id: model, name: model })
     }
 
-    override async * stream(_options: GenerateOptions): AsyncIterable<StreamChunk> {
+    override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+      this.requests.push(options)
       yield * this.chunks
     }
   }
@@ -183,6 +199,14 @@ describe('continuous-docs extractor', () => {
     expect(hasUserCorrectionCandidate([
       { role: 'assistant', text: 'Ran the full build.' },
       { role: 'user', text: 'No, do that differently.' },
+    ])).toBe(true)
+    expect(hasUserCorrectionCandidate([
+      { role: 'assistant', text: 'The inbox validates and stores proposals.' },
+      { role: 'user', text: 'Thanks, no worries, that makes sense.' },
+    ])).toBe(false)
+    expect(hasUserCorrectionCandidate([
+      { role: 'assistant', text: 'I ran a full build.' },
+      { role: 'user', text: 'No, always use build:artifacts.' },
     ])).toBe(true)
   })
 
@@ -225,7 +249,7 @@ describe('continuous-docs extractor', () => {
         sessionId: 'sess-stream' as SessionId,
         messages: [{ role: 'user', text: 'Run the checks before release.' }],
         existingSkills: [],
-        existingDocHeadings: [],
+        existingDocContent: '',
         trigger: 'manual',
         provider: 'extraction-route',
         model: 'fixture-model',
@@ -239,6 +263,40 @@ describe('continuous-docs extractor', () => {
         rationale: 'Reusable check.',
         content: 'Run the check.',
       })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('includes existing AGENTS.md content and the no-expansion rule in the extractor request', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      const adapter = new ExtractionAdapter([{ type: 'finish', reason: { kind: 'stop' } }])
+      ctx.llm.registerAdapter(['extraction-route'], adapter)
+      const existingDocContent = '# Rules\n\n- Use `pnpm run build:artifacts`.'
+
+      await extractProposal(ctx, {
+        sessionId: 'sess-docs' as SessionId,
+        messages: [{ role: 'user', text: 'Remember this convention.' }],
+        existingSkills: [],
+        existingDocContent,
+        trigger: 'manual',
+        provider: 'extraction-route',
+        model: 'fixture-model',
+      })
+
+      const request = adapter.requests[0]
+      expect(request).toBeDefined()
+      if (request === undefined) return
+      expect(request.system).toContain('Record only the correction or workflow the user explicitly stated')
+      const prompt = request.messages
+        .flatMap(message => message.content)
+        .filter(block => block.type === 'text')
+        .map(block => block.text)
+        .join('\n')
+      expect(prompt).toContain(existingDocContent)
+      expect(prompt).toContain('Existing AGENTS.md content')
     } finally {
       await ctx.fiber.dispose()
     }

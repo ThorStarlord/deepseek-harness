@@ -11,7 +11,7 @@ import type { ExtractionInput, ExtractionResult, TurnExcerptMessage } from './ty
 import { sanitizeSlug } from './inbox.ts'
 
 const CORRECTION_HINT_PATTERN = new RegExp([
-  String.raw`\b(?:no|nope|don'?t|do not|never|instead|wrong|mistake|actually|remember`,
+  String.raw`\b(?:no(?=\s*[,:;.!?])|nope|don'?t|do not|never|instead|wrong|mistake|actually|remember`,
   String.raw`|always use|prefer|stop doing|should have|not like that)\b`,
 ].join(''), 'i')
 
@@ -24,7 +24,8 @@ const EXTRACTOR_SYSTEM_PROMPT = [
   'Rules:',
   '- Choose "doc-rule" (target: "AGENTS.md" or a package-local AGENTS.md) for concise invariants, commands, or conventions.',
   '- Choose "skill" (target: ".agents/skills/<slug>/SKILL.md") for reusable multi-step workflows; include YAML frontmatter with name and description.',
-  '- Return {"shouldSuggest": false} for one-off task instructions, typos, or anything already covered by existing skills or doc headings.',
+  '- Return {"shouldSuggest": false} for one-off task instructions, typos, or anything already covered by the existing AGENTS.md content or skills.',
+  '- Record only the correction or workflow the user explicitly stated; do not add unrequested extra guidance, examples, or adjacent rules.',
 ].join('\n')
 
 /**
@@ -113,7 +114,8 @@ export async function extractProposal(
   const userPrompt = [
     `Trigger: ${input.trigger}`,
     `Existing skills: ${input.existingSkills.length > 0 ? input.existingSkills.join(', ') : '(none)'}`,
-    `Existing AGENTS.md headings: ${input.existingDocHeadings.length > 0 ? input.existingDocHeadings.join(', ') : '(none)'}`,
+    'Existing AGENTS.md content (bounded; may be truncated):',
+    input.existingDocContent.length > 0 ? input.existingDocContent : '(not present)',
     '',
     'Conversation excerpt:',
     excerptText,

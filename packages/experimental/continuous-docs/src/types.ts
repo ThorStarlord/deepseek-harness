@@ -45,8 +45,8 @@ export interface ExtractionInput {
   messages: readonly TurnExcerptMessage[]
   /** Existing skill names from `ctx.skills` to help avoid duplicates. */
   existingSkills: readonly string[]
-  /** Top-level headings from `AGENTS.md` when present. */
-  existingDocHeadings: readonly string[]
+  /** Bounded content of the workspace root `AGENTS.md`, or an empty string when absent. */
+  existingDocContent: string
   /** Signal that initiated extraction. */
   trigger: ProposalTrigger
   /** Provider to use for extraction. */
@@ -81,6 +81,8 @@ export interface ContinuousDocsConfig {
   maxExcerptMessages: number
   /** Maximum characters retained per excerpt message. */
   maxMessageChars: number
+  /** Maximum characters of workspace root `AGENTS.md` included in the extraction prompt. */
+  maxDocChars: number
   /** Whether to automatically inspect turns on `agent/turn-stopping`. */
   autoCapture: boolean
 }
