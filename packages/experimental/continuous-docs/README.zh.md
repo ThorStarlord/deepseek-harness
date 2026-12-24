@@ -1,5 +1,5 @@
 ---
-description: "将用户纠正中提炼的 AGENTS.md 规则和技能建议暂存到 .agents/inbox/ 供审核。"
+description: "将 AGENTS.md 规则和技能建议暂存到 .agents/inbox/ 供审核。"
 kind: "package-bundle"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-`dsh-continuous-docs` 在已完成的轮次中寻找可能的用户纠正，并让当前模型把可长期保留的经验整理为 `AGENTS.md` 规则或技能建议。建议以 Markdown 文件形式存放在 `.agents/inbox/`；只有运行 `/inbox apply <id>` 或 `/inbox dismiss <id>` 才会处理它们。自动捕获会为可能的纠正新增一次模型请求，并在轮次停止时等待该请求完成。
+`dsh-continuous-docs` 在已完成的轮次中寻找可能的用户纠正，并让配置好的辅助模型路由把可长期保留的经验整理为 `AGENTS.md` 规则或技能建议。建议以 Markdown 文件形式存放在 `.agents/inbox/`；只有运行 `/inbox apply <id>` 或 `/inbox dismiss <id>` 才会处理它们。自动捕获会为可能的纠正新增一次模型请求，并在轮次停止时等待该请求完成。
 
 ## 目录
 
@@ -36,11 +36,11 @@ kind: "package-bundle"
 
 ### 自动捕获
 
-`autoCapture` 默认启用。启用时，插件为普通（非子代理）会话监听 `agent/turn-stopping`，检查近期用户与助手消息中的纠正线索，并通过智能体的当前路由或配置的覆盖项，将候选摘录、受大小限制的 `AGENTS.md` 内容、技能名称与触发原因发送给配置的 LLM 提供方。提取会在轮次结束前等待完成；提取失败只记录日志，不会让轮次失败。禁用 `autoCapture` 会停止这些自动请求；显式运行 `/inbox capture` 仍会发送摘录。
+`autoCapture` 默认启用。启用时，插件为普通（非子代理）会话监听 `agent/turn-stopping`，检查近期用户与助手消息中的纠正线索，并通过 `auxiliary-model` 路由发送候选摘录、受大小限制的 `AGENTS.md` 与 `AGENTS.local.md` 内容、技能名称与触发原因。显式设置 `provider` 和 `model` 会覆盖该路由。提取会在轮次结束前等待完成；提取失败只记录日志，不会让轮次失败。禁用 `autoCapture` 会停止这些自动请求；显式运行 `/inbox capture` 仍会发送摘录。
 
 ### 配置
 
-`inboxDir` 默认为 `.agents/inbox`，`maxExcerptMessages` 为 8，`maxMessageChars` 为 1500，`maxDocChars` 为 24000，`autoCapture` 为 `true`。`provider` 和 `model` 可以分别覆盖当前模型选择。生成的[配置目录](../../../docs/config-catalog.zh.md)列出可用字段与约束。
+`inboxDir` 默认为 `.agents/inbox`，`maxExcerptMessages` 为 8，`maxMessageChars` 为 1500，`maxDocChars` 为 24000，`autoCapture` 为 `true`。不设置 `provider` 和 `model` 时，提取使用 `auxiliary-model` 路由；辅助模型不可用或未配置时回退到会话当前模型；显式设置会覆盖路由。生成的[配置目录](../../../docs/config-catalog.zh.md)列出可用字段与约束。
 
 ```yaml
 - id: continuous-docs
@@ -59,7 +59,7 @@ kind: "package-bundle"
 <details>
 <summary>实现内部细节 — 点击展开</summary>
 
-插件注册 `continuousDocs` 服务与 `/inbox` 命令。服务读取近期会话事件，预筛选可能的纠正，让 LLM 返回一条经过校验的 JSON 建议，再通过基于文件的收件箱辅助函数保存结果。应用建议始终是明确的用户操作。
+插件注册 `continuousDocs` 服务与 `/inbox` 命令。服务接受 `manual`、`user-correction` 和 `tool-recovery` 触发原因，读取近期会话事件，预筛选可能的纠正，让 LLM 返回一条经过校验的 JSON 建议，再通过基于文件的收件箱辅助函数保存结果。应用建议始终是明确的用户操作。
 
 ### 源码地图
 
@@ -92,11 +92,11 @@ kind: "package-bundle"
 
 #### 模型看到的内容
 
-提取器接收 `EXTRACTOR_SYSTEM_PROMPT` 中的固定指令，以及一条用户消息；该消息包含触发原因、现有技能名称、截断为 `maxDocChars` 的工作区根目录 `AGENTS.md` 内容，以及最多 `maxExcerptMessages` 条直接的用户和助手消息，每条截断为 `maxMessageChars`。合成的用户消息和工具消息不会包含在内。
+提取器接收 `EXTRACTOR_SYSTEM_PROMPT` 中的固定指令，以及一条用户消息；该消息包含触发原因、现有技能名称、工作区根目录 `AGENTS.md` 及其存在时的 `AGENTS.local.md` 合并截断为 `maxDocChars` 的内容，以及最多 `maxExcerptMessages` 条直接的用户和助手消息，每条截断为 `maxMessageChars`。合成的用户消息和工具消息不会包含在内。
 
 #### Token 影响
 
-候选轮次后可能跟随一次辅助请求，`/inbox capture` 会明确启动一次请求。默认情况下，摘录最多为八条各 1500 字符的消息，现有 `AGENTS.md` 内容最多为 24000 字符，另加提示词和元数据文本。主对话请求不会增加 Token。
+候选轮次后可能跟随一次辅助请求，`/inbox capture` 会明确启动一次请求。默认情况下，摘录最多为八条各 1500 字符的消息，现有 `AGENTS.md` 与 `AGENTS.local.md` 内容合计最多为 24000 字符，另加提示词和元数据文本。主对话请求不会增加 Token。
 
 #### KV 缓存影响
 
@@ -113,7 +113,7 @@ kind: "package-bundle"
 - **依赖模型的提取** — 无效 JSON、缺少路由信息，或不受支持的提供方/模型不会生成建议。
 - **不会自动应用** — 在运行 `/inbox apply <id>` 前，建议不会修改指令文件或技能文件。
 - **会话范围** — 自动捕获使用近期会话文本，不观察外部编辑或其他 hook 来源。
-- **仅根文档** — 重复检查只读取受大小限制的工作区根目录 `AGENTS.md`，不包含包级指令或其他文档。
+- **仅根指令文档** — 重复检查只读取受大小限制的工作区根目录 `AGENTS.md` 和 `AGENTS.local.md`，不包含包级指令或其他文档。
 
 <a id="dev-note"></a>
 ### 开发备注

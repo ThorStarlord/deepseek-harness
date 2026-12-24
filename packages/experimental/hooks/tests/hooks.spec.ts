@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
+import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type {
   ScheduleCreateRequest,
   ScheduleEditRequest,
@@ -12,6 +13,7 @@ import type {
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import {
+  apply,
   HookExecutionTracker,
   HooksService,
   loadHooksFile,
@@ -127,6 +129,130 @@ describe('hooks loader', () => {
         ],
       }),
     ).toThrow(/Duplicate hook id/)
+  })
+
+  it('forwards the configured tool-recovery trigger to continuous-docs', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-hooks-trigger-'))
+    const ctx = new Context()
+    let dispose: (() => Promise<void>) | undefined
+    try {
+      const proposeFromSession = vi.fn(async (
+        _agent: Agent,
+        _trigger: 'manual' | 'user-correction' | 'tool-recovery',
+        _signal?: AbortSignal,
+      ) => undefined)
+      ctx.provide('continuousDocs', { proposeFromSession } as never)
+      await writeHooksRules(workspaceRoot, [{
+        id: 'recover-docs',
+        on: 'agent/pre-step',
+        match: { userMessagePattern: 'recover' },
+        action: { type: 'capture-docs', trigger: 'tool-recovery' },
+      }])
+      const mounted = await mountHooks(ctx, {
+        hooksFile: '.agents/hooks.yml',
+        maxHooksPerTurn: 5,
+        enabled: true,
+      })
+      dispose = mounted.dispose
+      const agent = {
+        id: 'session-recover-docs' as SessionId,
+        session: {
+          id: 'session-recover-docs' as SessionId,
+          header: { cwd: workspaceRoot },
+        },
+        inject(_message: UserMessage) {},
+      } as Agent
+
+      expect(await mounted.service.evaluate(agent, 1, {
+        event: 'agent/pre-step',
+        latestUserMessage: 'recover',
+      })).toEqual(['recover-docs'])
+      expect(proposeFromSession).toHaveBeenCalledWith(agent, 'tool-recovery', undefined)
+    } finally {
+      await dispose?.()
+      await ctx.fiber.dispose()
+      await rm(workspaceRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('appends a pre-step skill message to the current enter decision without agent.inject', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-hooks-immediate-'))
+    const ctx = new Context()
+    let dispose: (() => Promise<void>) | undefined
+    try {
+      await ctx.plugin(SkillRegistry)
+      await ctx.plugin(CommandRuntime)
+      ctx.skills.register({
+        name: 'dsh-doc',
+        description: 'Documentation workflow for the immediate test.',
+        source: 'runtime',
+        path: join(workspaceRoot, '.agents/skills/dsh-doc/SKILL.md'),
+        content: 'Use immediate skill guidance.',
+      })
+      await writeHooksRules(workspaceRoot, [{
+        id: 'immediate-skill',
+        on: 'agent/pre-step',
+        match: { userMessagePattern: 'immediate' },
+        oncePerSession: true,
+        action: { type: 'inject-skill', skill: 'dsh-doc' },
+      }])
+      const fiber = await ctx.plugin({
+        name: 'hooks-immediate-test',
+        inject: ['commands', 'skills'],
+        apply(innerCtx) {
+          apply(innerCtx, { hooksFile: '.agents/hooks.yml', maxHooksPerTurn: 5, enabled: true })
+        },
+      })
+      dispose = async () => {
+        await fiber.dispose()
+      }
+      const trigger = createUserMessage({
+        content: [{ type: 'text', text: 'immediate hooks check' }],
+        source: { kind: 'user' },
+      })
+      const queued: UserMessage[] = []
+      const agent = {
+        id: 'session-immediate' as SessionId,
+        session: {
+          id: 'session-immediate' as SessionId,
+          header: { cwd: workspaceRoot },
+        },
+        inject(message: UserMessage) {
+          queued.push(message)
+        },
+      } as Agent
+      const next = vi.fn(async () => ({
+        kind: 'enter' as const,
+        messages: [trigger],
+        startsRequestSeries: true as const,
+      }))
+
+      const decision = await ctx.waterfall('agent/pre-step', {
+        agent,
+        turn: 1,
+        step: 1,
+        messages: [trigger],
+        signal: new AbortController().signal,
+        modelSelection: { provider: 'mock', model: 'mock' },
+      }, next)
+
+      expect(decision.kind).toBe('enter')
+      if (decision.kind !== 'enter') throw new Error('expected enter decision')
+      expect(decision.startsRequestSeries).toBe(true)
+      expect(decision.messages).toHaveLength(2)
+      expect(decision.messages[0]).toBe(trigger)
+      const injected = decision.messages[1]
+      expect(injected?.source).toEqual({ kind: 'hooks', ruleId: 'immediate-skill', skill: 'dsh-doc' })
+      expect(injected?.content[0]).toMatchObject({ type: 'text' })
+      if (injected?.content[0]?.type === 'text') {
+        expect(injected.content[0].text).toContain('Use immediate skill guidance.')
+      }
+      expect(queued).toHaveLength(0)
+    } finally {
+      await dispose?.()
+      await ctx.fiber.dispose()
+      await rm(workspaceRoot, { recursive: true, force: true })
+    }
   })
 })
 
@@ -320,7 +446,7 @@ describe('hooks actions', () => {
 
       async proposeFromSession(
         _agent: Agent,
-        trigger: 'manual' | 'user-correction',
+        trigger: 'manual' | 'user-correction' | 'tool-recovery',
       ): Promise<undefined> {
         calls.push(`${this.#marker}:${trigger}`)
         return undefined

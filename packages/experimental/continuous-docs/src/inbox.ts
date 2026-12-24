@@ -109,7 +109,7 @@ export function parseProposal(raw: string): DocProposal | undefined {
   if (kind !== 'doc-rule' && kind !== 'skill') return undefined
   if (!target || target.length === 0) return undefined
   if (!sessionId || sessionId.length === 0) return undefined
-  if (trigger !== 'user-correction' && trigger !== 'manual') return undefined
+  if (trigger !== 'user-correction' && trigger !== 'manual' && trigger !== 'tool-recovery') return undefined
   if (status !== 'pending') return undefined
 
   const whyMatch = /## Why\n+([\s\S]*?)\n+## Proposed Change\n+([\s\S]*)$/.exec(body.trim())

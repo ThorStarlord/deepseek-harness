@@ -9,7 +9,7 @@ kind: "package-bundle"
 
 ## 概述
 
-`dsh-hooks` 安装一个配置档层，从 `<workspace>/.agents/hooks.yml` 读取声明式规则。匹配生命周期事件或周期性计划时，它可以向智能体的下一步注入已加载的技能，或请求已安装的持续文档服务起草建议。规则可匹配轮次文本或工具结果，并支持每轮、每会话和冷却限制。`/hooks list` 显示已加载规则，`/hooks reload` 重新读取文件。自动评估本身不新增模型请求；注入的技能内容会消耗模型 Token。
+`dsh-hooks` 安装一个配置档层，从 `<workspace>/.agents/hooks.yml` 读取声明式规则。匹配生命周期事件或周期性计划时，它可以把已加载的技能注入智能体的模型输入，或请求已安装的持续文档服务起草建议。规则可匹配轮次文本或工具结果，并支持每轮、每会话和冷却限制。`/hooks list` 显示已加载规则，`/hooks reload` 重新读取文件。自动评估本身不新增模型请求；注入的技能内容会消耗模型 Token。
 
 ## 目录
 
@@ -46,7 +46,7 @@ hooks:
       skill: dsh-doc
 ```
 
-每条规则都有唯一的 `id`、`on` 事件、可选的 `match` 字段、调度字段和 `action`。`userMessagePattern` 是不区分大小写的正则表达式。在 `tools/post-execute` 上，可用 `tool`、`pathPrefix`、`succeeded` 和 `minPriorFailuresInTurn` 选择工具调用。`oncePerTurn` 默认为 `true`，`oncePerSession` 默认为 `false`，`includeSubagents` 默认为 `false`，`enabled` 默认为 `true`；`cooldownMs` 设置可选的每会话最短间隔。`inject-skill` 需要技能名称。挂载了 `continuousDocs` 服务时可用 `capture-docs`，否则记录警告。
+每条规则都有唯一的 `id`、`on` 事件、可选的 `match` 字段、调度字段和 `action`。`userMessagePattern` 是不区分大小写的正则表达式。在 `tools/post-execute` 上，可用 `tool`、`pathPrefix`、`succeeded` 和 `minPriorFailuresInTurn` 选择工具调用。`oncePerTurn` 默认为 `true`，`oncePerSession` 默认为 `false`，`includeSubagents` 默认为 `false`，`enabled` 默认为 `true`；`cooldownMs` 设置可选的每会话最短间隔。`inject-skill` 需要技能名称。挂载了 `continuousDocs` 服务时可用 `capture-docs`，否则记录警告；它会转发受支持的 `trigger`（`manual`、`user-correction` 或 `tool-recovery`），缺省为 `manual`。
 
 ### 调度周期性钩子
 
@@ -77,7 +77,7 @@ schedule 规则必须省略 `match`。加载规则时，插件会为每条启用
 <details>
 <summary>实现内部细节 — 点击展开</summary>
 
-加载器将 YAML 校验并规范化为规则，再按工作区缓存。匹配器针对事件上下文测试单条规则；内存跟踪器负责轮次、会话、冷却和每轮上限。`agent/pre-step` 评估为拟议步骤认领的消息，`tools/post-execute` 在不改变下游决定的情况下评估规范化工具结果，`agent/turn-stopping` 评估会话日志中最新的用户消息。`inject-skill` 动作成功时，会以智能体作用域调用 `ctx.skills.get()`，并通过 `agent.inject()` 注入一条带有技能正文和 `hooks` 来源的新用户消息。schedule 规则会为每条规则的一个预留会话注册持久 Schedule 任务。Schedule 服务投递带标记的提示词时，`agent/pre-step` 评估匹配的 schedule 规则。
+加载器将 YAML 校验并规范化为规则，再按工作区缓存。匹配器针对事件上下文测试单条规则；内存跟踪器负责轮次、会话、冷却和每轮上限。`agent/pre-step` 评估为拟议步骤认领的消息，`tools/post-execute` 在不改变下游决定的情况下评估规范化工具结果，`agent/turn-stopping` 评估会话日志中最新的用户消息。`inject-skill` 动作成功时，会以智能体作用域调用 `ctx.skills.get()`，并构造一条带有技能正文和 `hooks` 来源的用户消息；在 `agent/pre-step` 中匹配的规则会把该消息追加到下游的 enter 决定，其他事件则调用 `agent.inject()` 留给下一个获准步骤。schedule 规则会为每条规则的一个预留会话注册持久 Schedule 任务。Schedule 服务投递带标记的提示词时，`agent/pre-step` 评估匹配的 schedule 规则。
 
 ### 源码地图
 
@@ -110,11 +110,11 @@ schedule 规则必须省略 `match`。加载规则时，插件会为每条启用
 
 #### 模型看到的内容
 
-`inject-skill` 规则触发后，下一个获准步骤会包含一条来源类型为 `hooks` 的用户角色消息。其文本说明被激活的规则和技能，在有可用路径时给出技能基础目录，随后包含 `ctx.skills.get()` 返回的技能正文。效果出现在下一步，不会修改已经准备好的请求。
+`inject-skill` 规则在 `agent/pre-step` 中匹配时，其用户角色消息会追加到该步骤认领的消息中，因此模型会在同一请求中看到它。由 `tools/post-execute` 或 `agent/turn-stopping` 触发的规则改用 `agent.inject()`，消息会出现在下一个获准步骤。消息来源类型为 `hooks`；其文本说明被激活的规则和技能，在有可用路径时给出技能基础目录，随后包含 `ctx.skills.get()` 返回的技能正文。
 
 #### Token 影响
 
-此动作不会自行发起模型请求。注入的技能正文会添加到下一次模型请求中。`capture-docs` 动作委托给 `ctx.continuousDocs`，后者可能发起自己的提取请求。
+此动作不会自行发起模型请求。pre-step 匹配时，注入的技能正文会添加到当前请求；其他情况下添加到下一次模型请求。`capture-docs` 动作委托给 `ctx.continuousDocs`，后者可能发起自己的提取请求。
 
 #### KV 缓存影响
 
@@ -124,7 +124,7 @@ schedule 规则必须省略 `match`。加载规则时，插件会为每条启用
 
 #### 模型看到的内容
 
-每个到期的计划任务会在其单次新建会话中，以来源类型为 `schedule` 的用户角色消息投递一条标记提示词。标记说明工作区和规则；`agent/pre-step` 用它来分派规则动作。`inject-skill` 动作随后在下一步追加通常的钩子技能消息。
+每个到期的计划任务会在其单次新建会话中，以来源类型为 `schedule` 的用户角色消息投递一条标记提示词。标记说明工作区和规则；`agent/pre-step` 用它来分派规则动作。`inject-skill` 动作随后把通常的钩子技能消息追加到该 pre-step 请求中。
 
 #### Token 影响
 
@@ -142,7 +142,7 @@ schedule 规则必须省略 `match`。加载规则时，插件会为每条启用
 
 - **规则文件缓存** — 规则按工作区缓存，直到运行 `/hooks reload` 或重载插件；不会监视 `.agents/hooks.yml` 的编辑。
 - **内存去重** — 轮次计数、会话去重、冷却和失败计数会在主机重启或插件重载后重置。
-- **下一步注入** — `inject-skill` 会等待下一个获准步骤；它不能修改触发钩子时已经准备好的步骤。
+- **步骤后注入时机** — 由 `tools/post-execute` 或 `agent/turn-stopping` 注入的技能会等待下一个获准步骤；它不能修改已经运行过的步骤。
 - **可选服务集成** — `capture-docs` 需要已挂载的 `continuousDocs` 服务，schedule 规则需要已挂载的 `schedule` 服务；缺失服务会记录警告并跳过受影响的规则。
 - **启发式工具匹配** — `pathPrefix` 会检查路径形式的字符串参数，而不是工具的完整文件系统效果。
 - **支持的 schedule 时间** — schedule 规则只接受 `every`、`daily`、`weekly` 和 `cron` 时间对象；单次与 `rrule` 时间会被拒绝。

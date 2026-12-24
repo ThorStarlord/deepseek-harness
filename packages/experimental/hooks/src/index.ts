@@ -52,8 +52,10 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+type ContinuousDocsTrigger = 'manual' | 'user-correction' | 'tool-recovery'
+
 interface OptionalContinuousDocs {
-  proposeFromSession(agent: Agent, trigger: 'manual' | 'user-correction', signal?: AbortSignal): Promise<unknown>
+  proposeFromSession(agent: Agent, trigger: ContinuousDocsTrigger, signal?: AbortSignal): Promise<unknown>
 }
 
 function isContinuousDocsService(value: unknown): value is OptionalContinuousDocs {
@@ -61,6 +63,10 @@ function isContinuousDocsService(value: unknown): value is OptionalContinuousDoc
     && value !== null
     && 'proposeFromSession' in value
     && typeof value.proposeFromSession === 'function'
+}
+
+function captureDocsTrigger(configured: string | undefined): ContinuousDocsTrigger {
+  return configured === 'user-correction' || configured === 'tool-recovery' ? configured : 'manual'
 }
 
 type HookWorkspaceId = NonNullable<ScheduleSessionCreateSpec['workspaceId']>
@@ -308,6 +314,7 @@ export class HooksService extends Service {
    * @param turn - current turn number.
    * @param eventCtx - runtime event context.
    * @param signal - optional cancellation signal.
+   * @param injectedMessages - optional collector that receives pre-step skill messages instead of queueing them.
    * @returns list of rule ids that fired.
    */
   async evaluate(
@@ -315,6 +322,7 @@ export class HooksService extends Service {
     turn: number,
     eventCtx: HookEventContext,
     signal?: AbortSignal,
+    injectedMessages?: UserMessage[],
   ): Promise<string[]> {
     if (!this.#config.enabled) return []
     const cwd = agent.session.header.cwd
@@ -329,7 +337,7 @@ export class HooksService extends Service {
       if (!matchesHookRule(rule, eventCtx)) continue
       if (!this.#tracker.canFire(agent.session.id, turn, rule, this.#config.maxHooksPerTurn)) continue
 
-      if (!await this.runAction(agent, rule, signal)) continue
+      if (!await this.runAction(agent, rule, signal, injectedMessages)) continue
       this.#tracker.markFired(agent.session.id, turn, rule.id)
       fired.push(rule.id)
     }
@@ -342,9 +350,15 @@ export class HooksService extends Service {
    * @param agent - live agent.
    * @param rule - rule whose action should execute.
    * @param signal - optional cancellation signal.
+   * @param injectedMessages - optional collector that receives pre-step skill messages instead of queueing them.
    * @returns whether the action executed.
    */
-  async runAction(agent: Agent, rule: HookRule, signal?: AbortSignal): Promise<boolean> {
+  async runAction(
+    agent: Agent,
+    rule: HookRule,
+    signal?: AbortSignal,
+    injectedMessages?: UserMessage[],
+  ): Promise<boolean> {
     const cwd = agent.session.header.cwd
     if (!cwd) return false
     const { action } = rule
@@ -360,13 +374,18 @@ export class HooksService extends Service {
         return false
       }
       const location = skill.path === undefined ? '' : `\nSkill base directory: ${dirname(skill.path)}`
-      agent.inject(createUserMessage({
+      const message = createUserMessage({
         content: [{
           type: 'text',
           text: `[Hook rule "${rule.id}" activated skill "${skill.name}"]${location}\n\n${skill.content}`,
         }],
         source: { kind: 'hooks', ruleId: rule.id, skill: skill.name },
-      }))
+      })
+      if (injectedMessages === undefined) {
+        agent.inject(message)
+      } else {
+        injectedMessages.push(message)
+      }
       return true
     }
 
@@ -378,7 +397,7 @@ export class HooksService extends Service {
       this.ctx.logger.warn('hooks: capture-docs skipped because the continuousDocs service is not mounted')
       return false
     }
-    await continuousDocs.proposeFromSession(agent, 'manual', signal)
+    await continuousDocs.proposeFromSession(agent, captureDocsTrigger(action.trigger), signal)
     return true
   }
 }
@@ -422,6 +441,9 @@ export function apply(ctx: Context, config: HooksConfig): void {
   const service = new HooksService(ctx, config)
 
   ctx.on('agent/pre-step', async (payload, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    const injectedMessages: UserMessage[] = []
     try {
       const latestUserMessage = latestUserMessageFromMessages(payload.messages)
       await service.evaluate(
@@ -432,6 +454,7 @@ export function apply(ctx: Context, config: HooksConfig): void {
           ...(latestUserMessage === undefined ? {} : { latestUserMessage }),
         },
         payload.signal,
+        injectedMessages,
       )
       const cwd = payload.agent.session.header.cwd
       const scheduledRuleId = cwd === undefined
@@ -443,12 +466,14 @@ export function apply(ctx: Context, config: HooksConfig): void {
           payload.turn,
           { event: 'schedule', scheduleRuleId: scheduledRuleId },
           payload.signal,
+          injectedMessages,
         )
       }
     } catch (error) {
       ctx.logger.warn('hooks: evaluation failed on agent/pre-step: %s', String(error))
     }
-    return next()
+    if (injectedMessages.length === 0) return decision
+    return { ...decision, messages: [...decision.messages, ...injectedMessages] }
   })
 
   ctx.on('tools/post-execute', async (exec, result, next) => {

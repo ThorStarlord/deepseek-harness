@@ -24,7 +24,7 @@ const EXTRACTOR_SYSTEM_PROMPT = [
   'Rules:',
   '- Choose "doc-rule" (target: "AGENTS.md" or a package-local AGENTS.md) for concise invariants, commands, or conventions.',
   '- Choose "skill" (target: ".agents/skills/<slug>/SKILL.md") for reusable multi-step workflows; include YAML frontmatter with name and description.',
-  '- Return {"shouldSuggest": false} for one-off task instructions, typos, or anything already covered by the existing AGENTS.md content or skills.',
+  '- Return {"shouldSuggest": false} for one-off task instructions, typos, or anything already covered by the existing instruction content or skills.',
   '- Record only the correction or workflow the user explicitly stated; do not add unrequested extra guidance, examples, or adjacent rules.',
 ].join('\n')
 
@@ -94,7 +94,7 @@ export function parseExtractionResponse(raw: string): ExtractionResult {
 }
 
 /**
- * Run the LLM extractor on a turn excerpt via `ctx.llm.stream` without mutating the session log.
+ * Run the LLM extractor on a turn excerpt through a prepared `ctx.llm` call without mutating the session log.
  * @param ctx - Cordis context providing `ctx.llm`.
  * @param input - excerpt messages, existing docs/skills metadata, and model routing.
  * @returns validated extraction result.
@@ -114,7 +114,7 @@ export async function extractProposal(
   const userPrompt = [
     `Trigger: ${input.trigger}`,
     `Existing skills: ${input.existingSkills.length > 0 ? input.existingSkills.join(', ') : '(none)'}`,
-    'Existing AGENTS.md content (bounded; may be truncated):',
+    'Existing workspace instructions (AGENTS.md and AGENTS.local.md when present; bounded; may be truncated):',
     input.existingDocContent.length > 0 ? input.existingDocContent : '(not present)',
     '',
     'Conversation excerpt:',
@@ -125,12 +125,15 @@ export async function extractProposal(
     role: 'user',
     content: [{ type: 'text', text: userPrompt }],
   }]
-  const options: GenerateOptions = {
+  const prepared = await ctx.llm.prepareCall({
     provider: input.provider,
     model: input.model,
+    temperature: 0,
+  }, input.signal, input.configure)
+  const options: GenerateOptions = {
+    ...prepared.config,
     system: EXTRACTOR_SYSTEM_PROMPT,
     messages,
-    temperature: 0,
     sessionId: input.sessionId,
     purpose: 'continuous-docs-extract' as const,
     ...(input.signal ? { signal: input.signal } : {}),
@@ -138,7 +141,7 @@ export async function extractProposal(
 
   const assembler = new BlockAssembler()
   let finished = false
-  for await (const chunk of ctx.llm.stream(options)) {
+  for await (const chunk of prepared.stream(options)) {
     if (finished) throw new Error('continuous-docs: extractor emitted data after its terminal finish')
     assembler.push(chunk)
     if (chunk.type === 'finish') {

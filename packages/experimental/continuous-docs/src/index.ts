@@ -12,8 +12,9 @@ import { resolve } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { AuxiliaryModel, type AuxiliarySlot } from '@deepseek-ai/dsh-auxiliary-model'
 import { CommandDefinitionId, type CommandInvocation, type CommandResult } from '@deepseek-ai/dsh-commands'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { ConfigureCall, ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-skill'
 import { extractProposal, hasUserCorrectionCandidate } from './extractor.ts'
@@ -99,32 +100,33 @@ function collectExcerpt(
 }
 
 /**
- * Read the workspace root `AGENTS.md` content up to a character bound.
+ * Read workspace-root `AGENTS.md` followed by optional `AGENTS.local.md` content within one character bound.
  * @param workspaceRoot - absolute workspace directory.
- * @param maxChars - maximum characters of trimmed content to return.
- * @returns trimmed content prefix, or an empty string when the file is absent.
+ * @param maxChars - maximum characters of combined trimmed content to return.
+ * @returns bounded content prefix, or an empty string when both files are absent.
  */
 export async function readAgentsDocContent(workspaceRoot: string, maxChars: number): Promise<string> {
-  try {
-    const raw = await readFile(resolve(workspaceRoot, 'AGENTS.md'), 'utf8')
-    return raw.trim().slice(0, maxChars)
-  } catch (error: unknown) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
-    throw error
+  let combined = ''
+  let remaining = maxChars
+  for (const fileName of ['AGENTS.md', 'AGENTS.local.md']) {
+    if (remaining <= 0) break
+    let raw: string
+    try {
+      raw = await readFile(resolve(workspaceRoot, fileName), 'utf8')
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
+      throw error
+    }
+    const content = raw.trim()
+    if (content.length === 0) continue
+    const separator = combined.length === 0 ? '' : `\n\n# ${fileName}\n\n`
+    if (separator.length >= remaining) break
+    const part = content.slice(0, remaining - separator.length)
+    if (part.length === 0) break
+    combined += separator + part
+    remaining -= separator.length + part.length
   }
-}
-
-function resolveModelRouting(
-  agent: Agent,
-  config: ContinuousDocsConfig,
-): { provider?: string; model?: string } {
-  const current = agent.model.current()
-  const provider = config.provider ?? current?.provider
-  const model = config.model ?? current?.model
-  return {
-    ...(provider === undefined ? {} : { provider }),
-    ...(model === undefined ? {} : { model }),
-  }
+  return combined
 }
 
 /**
@@ -133,14 +135,47 @@ function resolveModelRouting(
  */
 export class ContinuousDocsService extends Service {
   readonly #config: ContinuousDocsConfig
+  readonly #slot: AuxiliarySlot | undefined
 
   /**
    * @param ctx - Cordis context.
    * @param config - validated plugin configuration.
+   * @param slot - optional auxiliary-model slot for extraction routing.
    */
-  constructor(ctx: Context, config: ContinuousDocsConfig) {
+  constructor(ctx: Context, config: ContinuousDocsConfig, slot?: AuxiliarySlot) {
     super(ctx, 'continuousDocs')
     this.#config = config
+    this.#slot = slot
+  }
+
+  async #resolveExtractionRouting(
+    agent: Agent,
+    signal?: AbortSignal,
+  ): Promise<{ provider?: string; model?: string; configure?: ConfigureCall }> {
+    const current = agent.model.current()
+    const primary = current === undefined ? undefined : { provider: current.provider, model: current.model }
+    if (this.#config.provider !== undefined || this.#config.model !== undefined) {
+      const provider = this.#config.provider ?? primary?.provider
+      const model = this.#config.model ?? primary?.model
+      return {
+        ...(provider === undefined ? {} : { provider }),
+        ...(model === undefined ? {} : { model }),
+      }
+    }
+    if (this.#slot !== undefined) {
+      try {
+        const selection = await this.#slot.resolve(primary, signal)
+        return {
+          provider: selection.route.provider,
+          model: selection.route.model,
+          configure: selection.configure,
+        }
+      } catch (error) {
+        if (signal?.aborted) throw error
+        this.ctx.logger.warn('continuous-docs: auxiliary-model routing unavailable; falling back to the current model: %s', String(error))
+      }
+    }
+    return primary === undefined ? {} : primary
   }
 
   /**
@@ -172,7 +207,7 @@ export class ContinuousDocsService extends Service {
       return undefined
     }
 
-    const { provider, model } = resolveModelRouting(agent, this.#config)
+    const routing = await this.#resolveExtractionRouting(agent, signal)
     const existingDocContent = await readAgentsDocContent(cwd, this.#config.maxDocChars)
     const skillRegistry = this.ctx.get('skills')
     const existingSkills = skillRegistry === undefined
@@ -189,8 +224,7 @@ export class ContinuousDocsService extends Service {
       existingSkills,
       existingDocContent,
       trigger,
-      ...(provider === undefined ? {} : { provider }),
-      ...(model === undefined ? {} : { model }),
+      ...routing,
       ...(signal === undefined ? {} : { signal }),
     })
     if (!result.shouldSuggest) return undefined
@@ -296,7 +330,14 @@ async function handleInboxCommand(
  * @param config - validated plugin configuration.
  */
 export function apply(ctx: Context, config: ContinuousDocsConfig): void {
-  const service = new ContinuousDocsService(ctx, config)
+  const slot = AuxiliaryModel.bindSlot(ctx, {
+    id: 'continuous-docs',
+    label: { en: 'Continuous docs', zh: '持续文档' },
+    defaultModel: 'auxiliary',
+    defaultEffort: 'lowest',
+    notice: 'history',
+  }, 'builtin')
+  const service = new ContinuousDocsService(ctx, config, slot)
 
   if (config.autoCapture) {
     ctx.on('agent/turn-stopping', async ({ agent, signal }) => {

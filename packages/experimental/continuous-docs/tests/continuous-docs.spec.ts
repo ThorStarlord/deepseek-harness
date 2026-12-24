@@ -6,12 +6,14 @@ import { Context } from '@deepseek-ai/cordis'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LlmRuntime, {
   LlmAdapter,
+  createUserMessage,
   type GenerateOptions,
   type LlmResolvedModelInfo,
   type StreamChunk,
 } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { AuxiliaryModel } from '@deepseek-ai/dsh-auxiliary-model'
 import * as continuousDocs from '../src/index.ts'
 import {
   applyProposal,
@@ -61,6 +63,17 @@ describe('continuous-docs inbox store', () => {
     expect(await readAgentsDocContent(join(workspaceRoot, 'missing'), 16)).toBe('')
   })
 
+  it('includes AGENTS.local.md after AGENTS.md within the shared document bound', async () => {
+    await writeFile(join(workspaceRoot, 'AGENTS.md'), '  # Rules\n\n- Use build:artifacts.\n', 'utf8')
+    await writeFile(join(workspaceRoot, 'AGENTS.local.md'), '  - Local rule.  ', 'utf8')
+    const combined = await readAgentsDocContent(workspaceRoot, 200)
+    expect(combined).toBe('# Rules\n\n- Use build:artifacts.\n\n# AGENTS.local.md\n\n- Local rule.')
+    const bounded = await readAgentsDocContent(workspaceRoot, 60)
+    expect(bounded.length).toBeLessThanOrEqual(60)
+    expect(bounded).toContain('# AGENTS.local.md')
+    expect(bounded).toContain('- Local')
+  })
+
   it('round-trips proposals through Markdown serialization and disambiguates id collisions', async () => {
     const base: DocProposal = {
       id: '2026-12-23-use-build-artifacts',
@@ -86,6 +99,20 @@ describe('continuous-docs inbox store', () => {
       '2026-12-23-use-build-artifacts',
       '2026-12-23-use-build-artifacts-2',
     ])
+  })
+
+  it('round-trips tool-recovery proposal triggers through inbox serialization', () => {
+    const proposal: DocProposal = {
+      id: '2026-12-24-tool-recovery-rule',
+      kind: 'doc-rule',
+      target: 'AGENTS.md',
+      sessionId: 'sess-tool-recovery' as SessionId,
+      trigger: 'tool-recovery',
+      status: 'pending',
+      rationale: 'A recovered tool sequence established a durable workflow.',
+      content: '- After two tool failures, inspect the exact error before retrying.',
+    }
+    expect(parseProposal(serializeProposal(proposal))).toEqual(proposal)
   })
 
   it('applies doc-rule proposals by appending to AGENTS.md and removes the inbox file', async () => {
@@ -182,6 +209,26 @@ describe('continuous-docs extractor', () => {
       this.requests.push(options)
       yield * this.chunks
     }
+  }
+
+  function extractionAgent(
+    workspaceRoot: string,
+    primary: { provider: string; model: string } | undefined,
+  ): Agent {
+    const message = createUserMessage({
+      content: [{ type: 'text', text: 'The retry succeeded after two failures.' }],
+      source: { kind: 'user' },
+    })
+    const agent = { id: 'session-extraction-route' as SessionId } as Agent
+    Object.assign(agent, {
+      session: {
+        id: 'session-extraction-route' as SessionId,
+        header: { cwd: workspaceRoot },
+        readEvents: async () => ([{ type: 'user/message', data: message }] as never),
+      },
+      model: { current: () => primary },
+    })
+    return agent
   }
 
   it('detects user correction candidates only after an assistant turn', () => {
@@ -296,9 +343,86 @@ describe('continuous-docs extractor', () => {
         .map(block => block.text)
         .join('\n')
       expect(prompt).toContain(existingDocContent)
-      expect(prompt).toContain('Existing AGENTS.md content')
+      expect(prompt).toContain('Existing workspace instructions')
     } finally {
       await ctx.fiber.dispose()
+    }
+  })
+
+  it('routes extraction through auxiliary-model when explicit provider and model are unset', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-continuous-docs-aux-'))
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      const adapter = new ExtractionAdapter([{ type: 'finish', reason: { kind: 'stop' } }])
+      ctx.llm.registerAdapter(['aux-route'], adapter)
+      await ctx.plugin(AuxiliaryModel, {
+        model: { provider: 'aux-route', model: 'aux-model' },
+      })
+      const slot = AuxiliaryModel.bindSlot(ctx, {
+        id: 'continuous-docs',
+        label: { en: 'Continuous docs' },
+        defaultModel: 'auxiliary',
+        defaultEffort: 'lowest',
+        notice: 'history',
+      }, 'builtin')
+      const service = new continuousDocs.ContinuousDocsService(ctx, {
+        inboxDir: '.agents/inbox',
+        maxExcerptMessages: 8,
+        maxMessageChars: 1500,
+        maxDocChars: 24_000,
+        autoCapture: false,
+      }, slot)
+
+      expect(await service.proposeFromSession(
+        extractionAgent(workspaceRoot, { provider: 'primary-route', model: 'primary-model' }),
+        'tool-recovery',
+      )).toBeUndefined()
+      expect(adapter.requests).toHaveLength(1)
+      expect(adapter.requests[0]).toMatchObject({ provider: 'aux-route', model: 'aux-model' })
+      const prompt = adapter.requests[0]?.messages
+        .flatMap(message => message.content)
+        .filter(block => block.type === 'text')
+        .map(block => block.text)
+        .join('\n')
+      expect(prompt).toContain('Trigger: tool-recovery')
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(workspaceRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('falls back to the current agent route when auxiliary-model is unavailable', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-continuous-docs-fallback-'))
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      const adapter = new ExtractionAdapter([{ type: 'finish', reason: { kind: 'stop' } }])
+      ctx.llm.registerAdapter(['primary-route'], adapter)
+      const slot = AuxiliaryModel.bindSlot(ctx, {
+        id: 'continuous-docs',
+        label: { en: 'Continuous docs' },
+        defaultModel: 'auxiliary',
+        defaultEffort: 'lowest',
+        notice: 'history',
+      }, 'builtin')
+      const service = new continuousDocs.ContinuousDocsService(ctx, {
+        inboxDir: '.agents/inbox',
+        maxExcerptMessages: 8,
+        maxMessageChars: 1500,
+        maxDocChars: 24_000,
+        autoCapture: false,
+      }, slot)
+
+      await service.proposeFromSession(
+        extractionAgent(workspaceRoot, { provider: 'primary-route', model: 'primary-model' }),
+        'tool-recovery',
+      )
+      expect(adapter.requests).toHaveLength(1)
+      expect(adapter.requests[0]).toMatchObject({ provider: 'primary-route', model: 'primary-model' })
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(workspaceRoot, { recursive: true, force: true })
     }
   })
 })

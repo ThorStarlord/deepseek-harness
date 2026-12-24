@@ -1,10 +1,11 @@
+import type { ConfigureCall } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 
 /** Target artifact category for a staged continuous-docs proposal. */
 export type ProposalKind = 'doc-rule' | 'skill'
 
 /** Signal that caused a proposal to be drafted. */
-export type ProposalTrigger = 'user-correction' | 'manual'
+export type ProposalTrigger = 'user-correction' | 'manual' | 'tool-recovery'
 
 /** Lifecycle state recorded in a staged proposal file. */
 export type ProposalStatus = 'pending'
@@ -45,7 +46,7 @@ export interface ExtractionInput {
   messages: readonly TurnExcerptMessage[]
   /** Existing skill names from `ctx.skills` to help avoid duplicates. */
   existingSkills: readonly string[]
-  /** Bounded content of the workspace root `AGENTS.md`, or an empty string when absent. */
+  /** Bounded workspace-root `AGENTS.md` and optional `AGENTS.local.md` content, or an empty string when both are absent. */
   existingDocContent: string
   /** Signal that initiated extraction. */
   trigger: ProposalTrigger
@@ -53,6 +54,8 @@ export interface ExtractionInput {
   provider?: string
   /** Model to use for extraction. */
   model?: string
+  /** Reasoning-effort and model control selection returned by auxiliary-model routing. */
+  configure?: ConfigureCall
   /** Cancellation signal for the extraction request. */
   signal?: AbortSignal
 }
@@ -73,15 +76,15 @@ export type ExtractionResult =
 export interface ContinuousDocsConfig {
   /** Workspace-relative staging directory for pending proposals. */
   inboxDir: string
-  /** Optional LLM provider override for extraction; defaults to the session's active provider. */
+  /** Optional explicit LLM provider override; auxiliary-model routing is used only when this and `model` are unset. */
   provider?: string
-  /** Optional LLM model override for extraction; defaults to the session's active model. */
+  /** Optional explicit LLM model override; auxiliary-model routing is used only when this and `provider` are unset. */
   model?: string
   /** Maximum recent user/assistant messages included in the extraction prompt. */
   maxExcerptMessages: number
   /** Maximum characters retained per excerpt message. */
   maxMessageChars: number
-  /** Maximum characters of workspace root `AGENTS.md` included in the extraction prompt. */
+  /** Maximum characters of workspace-root `AGENTS.md` and `AGENTS.local.md` included in the extraction prompt. */
   maxDocChars: number
   /** Whether to automatically inspect turns on `agent/turn-stopping`. */
   autoCapture: boolean

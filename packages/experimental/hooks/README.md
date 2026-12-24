@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-hooks` installs a profile layer that reads declarative rules from `<workspace>/.agents/hooks.yml`. On matching lifecycle events or recurring schedules it can inject a loaded skill into the agent's next step or ask an installed continuous-docs service to draft a proposal. Rules can match turn text or tool outcomes and support per-turn, per-session, and cooldown limits. `/hooks list` shows loaded rules and `/hooks reload` re-reads the file. Automatic evaluation adds no model request of its own; injected skill content consumes model tokens.
+`dsh-hooks` installs a profile layer that reads declarative rules from `<workspace>/.agents/hooks.yml`. On matching lifecycle events or recurring schedules it can inject a loaded skill into the agent's model input or ask an installed continuous-docs service to draft a proposal. Rules can match turn text or tool outcomes and support per-turn, per-session, and cooldown limits. `/hooks list` shows loaded rules and `/hooks reload` re-reads the file. Automatic evaluation adds no model request of its own; injected skill content consumes model tokens.
 
 ## Table of Contents
 
@@ -46,7 +46,7 @@ hooks:
       skill: dsh-doc
 ```
 
-Each rule has a unique `id`, an `on` event, optional `match` fields, scheduling fields, and an `action`. `userMessagePattern` is a case-insensitive regular expression. On `tools/post-execute`, `tool`, `pathPrefix`, `succeeded`, and `minPriorFailuresInTurn` can select a tool call. `oncePerTurn` defaults to `true`, `oncePerSession` to `false`, `includeSubagents` to `false`, and `enabled` to `true`; `cooldownMs` sets an optional per-session minimum interval. `inject-skill` requires a skill name. `capture-docs` is available when a `continuousDocs` service is mounted and otherwise logs a warning.
+Each rule has a unique `id`, an `on` event, optional `match` fields, scheduling fields, and an `action`. `userMessagePattern` is a case-insensitive regular expression. On `tools/post-execute`, `tool`, `pathPrefix`, `succeeded`, and `minPriorFailuresInTurn` can select a tool call. `oncePerTurn` defaults to `true`, `oncePerSession` to `false`, `includeSubagents` to `false`, and `enabled` to `true`; `cooldownMs` sets an optional per-session minimum interval. `inject-skill` requires a skill name. `capture-docs` is available when a `continuousDocs` service is mounted and otherwise logs a warning; it forwards a configured `trigger` when supported (`manual`, `user-correction`, or `tool-recovery`) and defaults to `manual`.
 
 ### Schedule recurring hooks
 
@@ -77,7 +77,7 @@ A schedule rule must omit `match`. When rules load, the plugin creates a Schedul
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The loader validates YAML into normalized rules and caches them by workspace. The matcher tests one rule against an event context; the in-memory tracker enforces turn, session, cooldown, and per-turn limits. `agent/pre-step` evaluates the messages claimed for the proposed step, `tools/post-execute` evaluates the normalized tool outcome without changing the downstream decision, and `agent/turn-stopping` evaluates the latest human message in the session log. A successful `inject-skill` action calls `ctx.skills.get()` with the agent scope and calls `agent.inject()` with a new user message carrying the skill body and a `hooks` source. Schedule rules register durable Schedule tasks for one reserved session per rule. When the Schedule service delivers the marked prompt, `agent/pre-step` evaluates the matching schedule rule.
+The loader validates YAML into normalized rules and caches them by workspace. The matcher tests one rule against an event context; the in-memory tracker enforces turn, session, cooldown, and per-turn limits. `agent/pre-step` evaluates the messages claimed for the proposed step, `tools/post-execute` evaluates the normalized tool outcome without changing the downstream decision, and `agent/turn-stopping` evaluates the latest human message in the session log. A successful `inject-skill` action calls `ctx.skills.get()` with the agent scope and builds a user message carrying the skill body and a `hooks` source; a matching `agent/pre-step` rule appends that message to the downstream enter decision, while other events call `agent.inject()` for the next admitted step. Schedule rules register durable Schedule tasks for one reserved session per rule. When the Schedule service delivers the marked prompt, `agent/pre-step` evaluates the matching schedule rule.
 
 ### Source map
 
@@ -110,11 +110,11 @@ Read these pages for the harness interfaces this package uses.
 
 #### What the model sees
 
-When an `inject-skill` rule fires, the next admitted step includes a user-role message with source kind `hooks`. Its text names the activated rule and skill, gives the skill base directory when available, then contains the skill body returned by `ctx.skills.get()`. The effect appears on the next step rather than changing the request already prepared.
+When an `inject-skill` rule matches during `agent/pre-step`, its user-role message is appended to that step's claimed messages, so the model sees it in the same request. A rule fired by `tools/post-execute` or `agent/turn-stopping` uses `agent.inject()` and appears on the next admitted step instead. The message has source kind `hooks`; its text names the activated rule and skill, gives the skill base directory when available, then contains the skill body returned by `ctx.skills.get()`.
 
 #### Token effect
 
-The plugin makes no model request for this action. The injected skill body is added to the next model request. The `capture-docs` action delegates to `ctx.continuousDocs`, which may issue its own extraction request.
+The plugin makes no model request for this action. The injected skill body is added to the current request for a pre-step match, or to the next model request otherwise. The `capture-docs` action delegates to `ctx.continuousDocs`, which may issue its own extraction request.
 
 #### KV Cache effect
 
@@ -124,7 +124,7 @@ The skill message is appended after the existing conversation prefix, so earlier
 
 #### What the model sees
 
-Each due schedule task delivers a marker prompt as a user-role message with source kind `schedule` in its new-once session. The marker names the workspace and rule; `agent/pre-step` uses it to dispatch the rule action. An `inject-skill` action then appends its usual hook skill message on the next step.
+Each due schedule task delivers a marker prompt as a user-role message with source kind `schedule` in its new-once session. The marker names the workspace and rule; `agent/pre-step` uses it to dispatch the rule action. An `inject-skill` action then appends its usual hook skill message to that pre-step request.
 
 #### Token effect
 
@@ -142,7 +142,7 @@ These constraints apply to the declarative hook implementation.
 
 - **Cached rule files** — rules stay cached per workspace until `/hooks reload` or plugin reload; editing `.agents/hooks.yml` is not watched.
 - **In-memory deduplication** — turn counts, session deduplication, cooldowns, and failure counts reset when the host restarts or the plugin reloads.
-- **Next-step injection** — `inject-skill` waits for the next admitted step; it cannot modify the already prepared step in which the hook fired.
+- **Post-step injection timing** — a skill injected by `tools/post-execute` or `agent/turn-stopping` waits for the next admitted step; it cannot modify the step that has already run.
 - **Optional service integrations** — `capture-docs` needs a mounted `continuousDocs` service, and schedule rules need a mounted `schedule` service; missing services skip affected rules with a warning.
 - **Heuristic tool matching** — `pathPrefix` is checked against path-like string arguments, not against the complete filesystem effect of a tool.
 - **Supported schedule timing** — schedule rules accept only `every`, `daily`, `weekly`, and `cron` timing objects; one-shot and `rrule` timings are rejected.
