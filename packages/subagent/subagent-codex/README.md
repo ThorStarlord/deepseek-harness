@@ -29,9 +29,9 @@ Enable **Codex subagent** in the Web or Desktop Plugins page when a task needs a
 
 ### Installing the Bundle
 
-The Official entry is visible offline. Enabling it installs the [target for the running DSH installation](../../boot/plugin-manager/README.md#use-this-package) through the ordinary bundle installer and selects its profile layer. The layer registers the provider and adds `subagent_codex` to every Agent as a global tool; it starts no native process until delegation. Restart when the installer reports that one is required.
+The Official entry is visible offline. Enabling it installs the [target for the running DSH installation](../../boot/plugin-manager/README.md#use-this-package) through the ordinary bundle installer and selects its profile layer. The layer registers the provider and the global tool `subagent_codex`. The native process starts only on delegation. Restart when the installer reports that one is required.
 
-Switching Off deselects the layer and leaves the package installed. Remove is a separate package operation. Enabling or switching Off registers or removes the global tool in the running Host, so live Agents see the change on their next request.
+Switching Off deselects the layer and leaves the package installed. Remove is a separate package operation. Switching the bundle on or off registers or removes the tool in the running Host. Agents whose presets allow the tool see the change on their next request.
 
 The layer inserts Host rows only, so any profile can select it, including the shipped headless, SDK, and ACP profiles. Existing provider-only consumers follow the [upgrade guide](../../../docs/upgrade-guide/v0.2.1-alpha.1/native-subagent-bundle-tools/guide.md).
 
@@ -56,7 +56,7 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 <a id="exposing-the-tool"></a>
 ### Exposing the tool
 
-The bundle inserts `tool-subagent-codex` as a Host row, so `subagent_codex` is a global tool visible to every preset, including minimal. Later user patches can configure or disable that row by id. A preset that registers its own tool with the same name shadows the global tool for its Agents. To mount the provider and tool without selecting the bundle layer, insert the same rows in `cordis.patch.yml`:
+The bundle inserts `tool-subagent-codex` as a Host row. The built-in `chat` preset excludes `subagent_codex`. The other built-in presets, including `minimal`, can use it. Later user patches can configure or disable that row by id. A preset that registers its own tool with the same name shadows the global tool for its Agents. To mount the provider and tool without selecting the bundle layer, insert the same rows in `cordis.patch.yml`:
 
 ```yaml
 - insert:
@@ -170,7 +170,6 @@ These limits define when this provider is a poor fit or needs special operationa
 - **The native platform payload is required at delegation time** — installs that omit optional dependencies, unsupported platforms, and missing or damaged payloads fail at the first run; there is no host-CLI fallback.
 - **Compatibility is pinned by development evidence** — upgrading from the verified 0.153.4 protocol baseline requires regenerating upstream schema evidence and rerunning handshake, answer-selection, approval, cancellation, keyless real-product, and credentialed DeepSeek nonce tests.
 - **No human approval path** — known unattended approval requests are denied and unknown server requests fail closed; the three Profile modes never create a DSH interaction channel or per-call allow policy.
-- **Approval requests forwarded to this provider fall back to `decline` when `availableDecisions` is absent** — Codex's native `auto_review` reviewer is selected through `approvalsReviewer`, and this provider does not observe its decisions. The provider answers `cancel` only when a request carries `availableDecisions`, a field defined only in the experimental protocol that the provider does not enable (`experimentalApi: false`). The pinned non-experimental schema omits that field, so the provider's expected answer is `decline`, which lets the agent continue; `cancel` would interrupt the turn. These are protocol expectations, not observed runtime behavior: no recorded run's trace shows a forwarded approval request, and whether the live app-server sends `availableDecisions` without the experimental opt-in is unverified.
 - **Assistant payload is the selected answer text only** — failed runs can also expose a separate safe diagnostic; reasoning, intermediate messages, tool traffic, usage, stderr, and workspace diffs remain outside the parent Session. Task identity and terminal results are retained in the parent log.
 - **No optional shared capabilities** — `agentPreset`, `agentOptions`, output schemas, and harness depth enforcement are rejected by the shared service for this provider.
 - **No wall-clock timeout or side-effect rollback** — the caller cancels long work, and files or external systems changed before cancellation are not restored.

@@ -1,0 +1,4 @@
+- insert:
+    - id: hooks
+      name: '@deepseek-ai/dsh-hooks'
+      config: {}

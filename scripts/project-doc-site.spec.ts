@@ -23,12 +23,6 @@ function unexpectedWebsiteMarkdown(files: readonly string[]): string[] {
   return files.filter(file => file.endsWith('.md') && file !== 'website/AGENTS.md').sort()
 }
 
-function isSymlinkPermissionError(error: unknown): boolean {
-  return error instanceof Error
-    && 'code' in error
-    && (error.code === 'EPERM' || error.code === 'EACCES')
-}
-
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
@@ -156,31 +150,17 @@ describe('publishableImage', () => {
     expect(publishableImage(join(root, 'packages/logo.svg'), realpathSync(root))).toBe(real)
   })
 
-  it('refuses a target whose real path escapes the repository', ({ skip }) => {
+  it('refuses a target whose real path escapes the repository', () => {
     // Publication copies the bytes onto the site, so a reference reaching a
     // build-machine file must not be treated as an image the repository owns.
     const { root } = fixture()
     const outside = mkdtempSync(join(tmpdir(), 'dsh-doc-site-outside-'))
     roots.push(outside)
     writeFileSync(join(outside, 'secret.png'), 'not really a png\n')
-    try {
-      symlinkSync(join(outside, 'secret.png'), join(root, 'packages/linked.png'))
-    } catch (error) {
-      if (process.platform === 'win32' && isSymlinkPermissionError(error)) {
-        skip('Windows denied creation of the symlink required by this case')
-      }
-      throw error
-    }
+    symlinkSync(join(outside, 'secret.png'), join(root, 'packages/linked.png'))
 
     expect(publishableImage(join(root, 'packages/linked.png'), realpathSync(root))).toBeUndefined()
     expect(publishableImage(join(outside, 'secret.png'), realpathSync(root))).toBeUndefined()
-  })
-
-  it('classifies only symlink permission errors as capability denials', () => {
-    expect(isSymlinkPermissionError(Object.assign(new Error('denied'), { code: 'EPERM' }))).toBe(true)
-    expect(isSymlinkPermissionError(Object.assign(new Error('denied'), { code: 'EACCES' }))).toBe(true)
-    expect(isSymlinkPermissionError(Object.assign(new Error('missing'), { code: 'ENOENT' }))).toBe(false)
-    expect(isSymlinkPermissionError(new Error('missing code'))).toBe(false)
   })
 
   it('refuses a directory', () => {
@@ -507,7 +487,6 @@ describe('docsPages locale routes', () => {
   })
 
   it('projects reviewed generated counterparts into root locale routes', () => {
-    // module-graph, event-producer-consumer, and graph-atlas are paired but intentionally unpublished.
     const routes = [
       'reference/capability-seams.md',
       'reference/agent-lifecycle.md',

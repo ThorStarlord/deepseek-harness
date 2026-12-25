@@ -5,9 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
-import { type ContinuableCreateSpec, type SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
+import { type SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
 import { onTestFinished } from 'vitest'
 
 /**
@@ -38,28 +37,28 @@ export async function startTestActivation(
 ) {
   const { signal = new AbortController().signal, label = provider, ...task } = request
   const activation = await ctx.get('subagents')!.startActivation({ provider, label, ...task, signal, delivery: 'caller' })
-  const localAgent: Agent = ctx.agents.get(activation.childId)!
-  return { ...activation, id: activation.childId, localAgent }
+  return { ...activation, id: activation.childId, localAgent: ctx.get('agents')!.get(activation.childId)! }
 }
 
 /**
- * Supply a test-selected seed through a temporary preparation provider.
+ * Start through a temporary continuable provider.
  * @param request - child task and exact live parent.
- * @param prepared - detached local creation inputs.
+ * @param options.inheritsParentContext - whether the manager forks the parent's conversation into the child.
  * @returns The published local activation and assertion aliases.
  */
-export function startPreparedActivation(request: SubagentStartRequest, prepared: ContinuableCreateSpec = {}) {
+export function startPreparedActivation(
+  request: SubagentStartRequest,
+  { inheritsParentContext = false }: { inheritsParentContext?: boolean } = {},
+) {
   const ctx = request.parent.ctx
   const provider = `prepared-${randomUUID()}`
   const unregister = ctx.get('subagents')!.registerProvider({
     name: provider,
     capabilities: {
-      agentOptions: true, agentPreset: prepared.seed === undefined, outputSchema: true, depthLimit: true,
-      readOnly: request.readOnly === true,
-      toolFilter: request.toolFilter !== undefined,
+      agentOptions: true, agentPreset: !inheritsParentContext, depthLimit: true,
     },
-    inheritsParentContext: prepared.seed !== undefined,
-    prepareContinuable: () => Promise.resolve(prepared),
+    inheritsParentContext,
+    continuable: true,
   })
   return startTestActivation(ctx, provider, request).finally(() => { unregister() })
 }

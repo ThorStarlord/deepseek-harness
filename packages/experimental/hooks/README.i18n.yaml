@@ -1,0 +1,73 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/hooks/README.md
+/:
+  en: b684d361478823fd
+  zh: 0996621e37824bb6
+/deepseek-ai-dsh-hooks:
+  en: cb3798ff315bcadd
+  zh: 48b982776cda7425
+/deepseek-ai-dsh-hooks/summary:
+  en: 9aa26ac75e5482e0
+  zh: 8b64074140f1fcf2
+/deepseek-ai-dsh-hooks/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 64b87b678c2e29a2
+/deepseek-ai-dsh-hooks/use-this-package:
+  en: bbff250eba0f1b89
+  zh: 0a618f05cc88ee2b
+/deepseek-ai-dsh-hooks/use-this-package/install-into-a-profile:
+  en: 01c9e052c91d3753
+  zh: cb49016ab3b45c3f
+/deepseek-ai-dsh-hooks/use-this-package/write-hook-rules:
+  en: 457a20bb1cd6669a
+  zh: 45d2e9dbd5756356
+/deepseek-ai-dsh-hooks/use-this-package/schedule-recurring-hooks:
+  en: 6716c1082e3f4829
+  zh: 35a41634674d5586
+/deepseek-ai-dsh-hooks/use-this-package/commands-and-configuration:
+  en: fd9d1e7ffcd531fa
+  zh: 7429f230fc52dc6f
+/deepseek-ai-dsh-hooks/understand-the-implementation:
+  en: 659d366c5bb679be
+  zh: 42b0cca734964c4f
+/deepseek-ai-dsh-hooks/understand-the-implementation/source-map:
+  en: 76838888dbd1a623
+  zh: a0fef61d5fb51593
+/deepseek-ai-dsh-hooks/further-exploration:
+  en: 88e7679efa0c5d97
+  zh: 399685625199bb0f
+/deepseek-ai-dsh-hooks/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-hooks/model-experience/hook-skill-injection:
+  en: e51ddd614ffff728
+  zh: 3425cd64261de044
+/deepseek-ai-dsh-hooks/model-experience/hook-skill-injection/what-the-model-sees:
+  en: 1b862ebe63664371
+  zh: d201c2e6598de270
+/deepseek-ai-dsh-hooks/model-experience/hook-skill-injection/token-effect:
+  en: a4e74d165818ff47
+  zh: 11106f48ec67c088
+/deepseek-ai-dsh-hooks/model-experience/hook-skill-injection/kv-cache-effect:
+  en: 018deb4fc873a7ec
+  zh: 5de57b23f86f88db
+/deepseek-ai-dsh-hooks/model-experience/scheduled-hook-delivery:
+  en: a060541259a54f13
+  zh: 3a402d4215dbb271
+/deepseek-ai-dsh-hooks/model-experience/scheduled-hook-delivery/what-the-model-sees:
+  en: fa5e4651213bc89b
+  zh: a75fdd4c52679fd8
+/deepseek-ai-dsh-hooks/model-experience/scheduled-hook-delivery/token-effect:
+  en: 756201a68fb4748c
+  zh: 01a812b65a15b0dc
+/deepseek-ai-dsh-hooks/model-experience/scheduled-hook-delivery/kv-cache-effect:
+  en: 843633c3f6c9e549
+  zh: bf1e1aac93bcd7b8
+/deepseek-ai-dsh-hooks/known-limitations-and-deferred-work:
+  en: ba8d0457ec952c9a
+  zh: ab484fe94dc9bb3d
+/deepseek-ai-dsh-hooks/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

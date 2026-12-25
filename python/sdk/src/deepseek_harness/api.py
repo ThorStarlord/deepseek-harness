@@ -16,7 +16,7 @@ from .continuity import (
     save_checkpoint,
 )
 from .errors import SdkProtocolError
-from .models import CommandExecution, JsonObject, Notification
+from .models import CommandExecution, JsonObject, Notification, ResumeSessionOptions
 
 
 @dataclass(slots=True)
@@ -224,13 +224,15 @@ class DeepSeekHarness:
         self.start()
         return Session(self, session_id or f"session-{uuid.uuid4().hex}")
 
-    def resume_session(self, session_id: str) -> "Session":
-        """Restore persisted history from the configured Harness home without sending input.
+    def resume_session(self, session_id: str, options: ResumeSessionOptions | None = None) -> "Session":
+        """Restore persisted history without sending input.
 
+        Omit options to retain saved permissions, or set options["permission_mode"] to a configured preset
+        to persist before resumed execution. Invalid option keys raise TypeError. Unsupported presets or profiles raise.
         Missing, unreadable, incompatible, or occupied sessions raise instead of creating a new session.
         """
         self.start()
-        self._client.resume_session(session_id)
+        self._client.resume_session(session_id, options)
         return Session(self, session_id)
 
     def resume_from_checkpoint(
@@ -272,12 +274,14 @@ class DeepSeekHarness:
         session_id: str | None = None,
         on_notification: Callable[[Notification], None] | None = None,
         checkpoint_path: str | Path | None = None,
+        time_zone: str | None = None,
     ) -> RunResult:
         """Run input to completion on a fresh or named Session and return its RunResult."""
         return self.start_session(session_id).run(
             input,
             on_notification=on_notification,
             checkpoint_path=checkpoint_path,
+            time_zone=time_zone,
         )
 
 
@@ -318,6 +322,7 @@ class Session:
         *,
         on_notification: Callable[[Notification], None] | None = None,
         checkpoint_path: str | Path | None = None,
+        time_zone: str | None = None,
     ) -> RunResult:
         """Run text or content blocks through native input routing.
 
@@ -332,8 +337,11 @@ class Session:
         wire order. Every result retains this Session id, its root events and
         Session-tree notifications, including overlapping work. Native refusals
         return finish_reason="error". Routing, transport and observer failures
-        raise without rolling back work. When ``checkpoint_path`` is provided,
-        a versioned SessionCheckpoint is atomically persisted on interruption
+        raise without rolling back work. ``time_zone`` is the user zone for an
+        ordinary prompt, UTC or an IANA Area/Location name; omitted, the runtime
+        samples its process zone. Native commands record no zone, and an invalid
+        zone raises before routing. When ``checkpoint_path`` is provided, a
+        versioned SessionCheckpoint is atomically persisted on interruption
         (preserving accumulated events, notifications, and error diagnostics)
         and on normal completion.
         """
@@ -342,7 +350,7 @@ class Session:
         ws_path, tools, plugins, recoveries, extra_fields = self._checkpoint_context()
         try:
             with self.harness.client.subscribe_session_notifications(self.id) as subscription:
-                response = self.harness.client._query(self.id, input)
+                response = self.harness.client._query(self.id, input, time_zone)
                 if isinstance(response, CommandExecution):
                     activity = _RunActivity(self.id, "command", response.command_id)
                     while True:

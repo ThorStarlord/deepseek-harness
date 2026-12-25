@@ -2,11 +2,18 @@
 
 ## Motivation
 
-<!-- 启用 Issues 时按 Issue policy 引用同仓库 Issue；禁用时写明“此仓库已禁用 Issues，因此无法提供同仓库 Issue 引用。” -->
+<!-- 引用同仓库 Issue：Fixes #N 或 Refs #N。 -->
 
 ## Changes
 
+<!-- Interface changes、Behavior changes、Module responsibilities and dependencies、Public-facing impact 四项；没有就写 None。 -->
+
 ## Testing
+
+<!-- 测试结论：一两句话写明验证了什么、哪些没有验证。 -->
+
+<details>
+<summary>Test design and entries</summary>
 
 <!-- 测试设计 -->
 
@@ -16,6 +23,8 @@
   <summary>Proof</summary>
 
   </details>
+
+</details>
 
 ## AI Usage
 

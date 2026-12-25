@@ -18,25 +18,6 @@ Use applicable design rules for UI changes, including visible loading, error, di
 | Page layout, shared components or global styles | Identify affected relationships and consumers; inspect distinct affected layout, content and state variants in assembled pages. Reuse evidence only for justified equivalents. | Briefly state scope. Preserve the starting version and comparable images when requested or needed to explain broad changes or assess regression risk. |
 | Explicit comprehensive review | Cover the agreed regions and relevant states; distinguish inspected results, defects and uninspected scope. | Use the [review cookbook](../../../docs/cookbook/reviewing-ui-design.md) for coverage records, findings and supporting evidence. A comparison request alone does not require a product-wide audit. |
 
-### Evidence matched to claims
-
-Choose evidence for each acceptance claim and its risk; the highest-risk affected claim governs a mixed change. A screenshot or GIF supports only the rendered states or transitions it shows. It does not establish behavior, provider execution, independent verification, or user acceptance.
-
-| Claim or risk | Minimum evidence | Live-provider evidence |
-|---|---|---|
-| Presentation, copy, or local interaction | Run focused checks for changed behavior and inspect the assembled application in affected states. Use a screenshot for a static state and video when a transition or timing matters. | A provider request is not required solely because the change is visible in the GUI. |
-| Local persistence, Activity coordination, or record-only handoff | Run focused behavior, restart, unresolved-reference, source-attribution, and recovery checks that match the acceptance claims; inspect the actual interaction. Verify that recording a handoff does not itself execute it. | Required only when an acceptance claim depends on provider behavior or an actual external handoff. |
-| Delegated execution or other external effects | Test explicit user initiation, native authorization ownership, the application's handling of provider admission and execution, failure and recovery, accurate attribution, and the absence of unintended execution. Inspect the assembled interaction and obtain the separate technical/security and product/design assessments required by the operative review policy. | Use direct real-provider evidence when an acceptance claim says a provider actually admitted or executed a request or returned a live result. Deterministic tests can establish application handling of the execution path and failures, but do not establish live provider behavior. A provider report is not independent verification or user acceptance. |
-| Authentication, permission, identity, destructive effects, or other protected behavior | Meet the owning security, authorization, and regression requirements. Evidence format does not grant permission or waive owner authorization. | Live evidence does not grant or replace protected authorization. |
-
-If live-provider behavior is part of an issue's acceptance criteria, unavailable live evidence leaves the pull request unqualified until the evidence is obtained or the owner changes the accepted scope. Labeling the behavior unverified does not satisfy that acceptance criterion.
-
-For each evidence item, identify its reviewed commit, application source, and relevant runtime modes. Evidence used to qualify an acceptance claim must come from that reviewed commit and identified application source. Mismatched evidence may guide a recheck but cannot qualify the claim; obtain replacement evidence from the final reviewed tree. For provider evidence, identify the provider and model, whether execution was live, and the source of each reported outcome. Distinguish direct observation from interpretation and live execution from a fixture, replay, or deterministic test. A provider report remains a report; record independent verification and user acceptance separately, with their own evidence and responsible actor. Uncertain or mixed-risk changes use the stronger applicable requirements.
-
-The proposed risk tiers below would govern how product/design assessment is supplied after explicit owner ratification of the exact policy revision and its integration. Until then, the existing independent-human-review requirement above remains in force. The proposed tiers would not change technical/security review, native provider authorization, or owner approval for protected changes. The owner-authorized Stage 1 agent-assisted exception was limited to Issues #17–#30 and expired when Issue #30 integrated; it does not apply to current or future work.
-
-The risk-tier review process applies prospectively after this revision is integrated. It does not retroactively qualify merged PRs, alter PRs #33 or #34's recorded requirements, or revive an expired exception. The exact-tree real-server/real-model GIF remains required for those PRs.
-
 ### Minimum checks for affected UI
 
 These checks apply even to small changes; optional documentation does not make inspection optional. Open the actual page and inspect the changed element with its directly affected neighbors, rather than judging CSS or an isolated component alone.
@@ -54,7 +35,7 @@ When a before/after comparison is needed, preserve the actual starting implement
 
 Before handoff, review or push, check only new cumulative interactions, missing required checks and invalidated evidence; do not repeat completed verification at each stage. Report results and material gaps accurately. Do not claim full coverage or visual acceptance when required scenes or checks are missing.
 
-If ratified and integrated, these effort levels would govern product/design assessment in addition to existing [client test requirements](../../../packages/client/AGENTS.md) and [GUI evidence requirements](../record-browser-gif/SKILL.md#when-a-gif-supports-the-evidence-claim). Low- and moderate-risk changes could use the independent agent assessment defined below; high-risk changes would retain qualified independent human review and applicable owner decisions. Until then, all changes meeting the current trigger require qualified independent human review. The expired Stage 1 alternative below does not qualify current or future work.
+These effort levels change only the additional design-review procedure. Existing [client test requirements](../../../packages/client/AGENTS.md), [GUI PR GIF requirements](../record-browser-gif/SKILL.md#every-gui-pull-request-includes-a-gif), and [designer/product approval](#design-review-escalation) still apply, including to local changes when their original triggers are met.
 
 ## Select the rule owners
 
@@ -70,7 +51,7 @@ For layout changes, read the alignment and spacing references. Read the icon ref
 | Feedback lifetime, loading, overlays, scrolling and platform clearance | [Interaction and feedback](#interaction-and-feedback); [error handling](../dsh-error-handling/SKILL.md) owns failure guarantees |
 | Responsive layout rules, mobile-specific interactions, and truncation/ellipsis rules for components like text and buttons | [Responsive UI](../dsh-responsive-ui/SKILL.md) |
 | Official plugin artwork and feature previews | [Official artwork](../dsh-official-plugin-artwork/SKILL.md) |
-| Copy, locale ownership and component semantics | [Prose standard](../dsh-prose-standard/SKILL.md), [locale ownership](../../notes/implemented/architecture/2026-08-23-locale-owned-client-ui-copy.md), [primitives catalog](../../../packages/client/ui-primitives/README.md#component-catalog) |
+| Copy, locale ownership and component semantics | [Prose standard](../dsh-prose-standard/SKILL.md), [locale ownership](../../../packages/client/AGENTS.md#styling-and-localization), [primitives catalog](../../../packages/client/ui-primitives/README.md#component-catalog) |
 | Density, information hierarchy, combined control states and component choice | [Principle reference](../../../docs/ui-design-review-cases.md#density) sections 3–6 |
 
 ## Reuse before adding
@@ -135,30 +116,4 @@ Rule changes state applicability, decisions, exceptions and observable verificat
 
 ## Design review escalation
 
-Classify product/design review by the highest credible risk introduced. The risk tiers and independent assessment requirements below are operative under the [ratified risk-proportionate review decision](../../notes/implemented/process/2026-11-26-risk-proportionate-product-design-review.md). The claim-proportionate evidence policy applies separately. Product/design review does not replace behavioral tests, technical/security assessment, or owner authorization.
-
-### Risk tiers
-
-Classify the change by the highest credible risk it introduces. Mixed changes use the higher tier. An ambiguous classification is high until the affected authority and consequences are understood.
-
-- **Low:** copy, presentation, or a local reversible interaction with no durable state, cross-Session action, permission change, or external effect. Run focused behavior checks and inspect the assembled page and affected states. A separate product/design reviewer is optional.
-- **Moderate:** stateful user-facing behavior, Activity persistence, cross-Session coordination, or explicitly confirmed dispatch limited to the user's existing access and target runtime permissions. Require a separate read-only agent product/design assessment against the exact candidate. When the change affects persistence, authorization use, or external execution, also require a separate technical/security assessment and focused error, recovery, and unintended-execution checks. Obtain direct live-provider evidence when an acceptance claim depends on actual provider behavior.
-- **High:** authentication, credentials, permission or sandbox controls, established security invariants, actions that bypass normal authenticated confirmation or expand ambient privileges, destructive or irreversible effects, automatic or uncertain retries of consequential work, or protected transitions. Require qualified independent human product/design review and the applicable technical/security review. Obtain explicit owner authorization for protected decisions. Agent assessment is supplemental and cannot replace those decisions.
-
-### Independent agent assessment
-
-An agent assessment is eligible for low- or moderate-risk work only when the reviewer uses a separate read-only context, did not implement or materially shape the candidate, and inspects the exact reviewed commit. Record the reviewer identity and model when available, role, reviewed SHA, inspected interaction and evidence, findings, disposition, and limitations. Use an explicitly agent-labeled disposition such as **NO BLOCKING FINDINGS**, **FINDINGS TO ADDRESS**, or **INCONCLUSIVE**. It is an agent assessment, not human review or approval.
-
-When separate technical/security and product/design assessments are required, use independent reviewer contexts and do not share draft findings before both reviews finish. Resolve blocking findings and repeat only the assessment invalidated by a material change. A changed commit does not inherit the earlier assessment without a recorded check that its reviewed behavior remains unchanged.
-
-### Human review for high-risk changes
-
-A human reviewer must have relevant product or design responsibility or demonstrable experience evaluating comparable interactions, must not author or materially implement the change, and must make an independent assessment. Reviewers may come from outside the upstream roster and need not be repository collaborators. Record the reviewer identity, qualification basis, independence relationship, exact SHA, inspected evidence, findings, date, and final disposition in a formal GitHub review, top-level PR comment, or linked verifiable review record. If no qualified reviewer is available, keep the high-risk change unqualified and report the external dependency. Silence, technical mergeability, and agent assessment do not satisfy human review.
-
-### One-time PR #53 exception
-
-This section records the one-time exception for PR #53 under the policy that preceded the risk tiers. The [decision record](../../notes/implemented/process/2026-11-23-pr53-agent-assisted-design-review-exception.md) preserves its scope and safeguards. It does not retroactively alter PR #53's review history, revive the expired Stage 1 exception, or create an additional exception. The ratified risk-tier process applies prospectively to review decisions after its exact revision was integrated, as recorded in the [policy decision](../../notes/implemented/process/2026-11-26-risk-proportionate-product-design-review.md).
-
-### Historical Stage 1 agent-assisted assessment (expired)
-
-The owner-authorized exception applied prospectively only to the Home Harness Stage 1 batch (Issues #17–#30) and expired when Issue #30 integrated. That exception does not authorize agent assessment for other work, change issue acceptance criteria, or retroactively approve an earlier disposition. The risk-tier requirements above govern current review decisions; the historical Stage 1 exception remains separate and expired. The [implemented decision record](../../notes/implemented/process/2026-11-16-stage1-agent-assisted-assurance.md) preserves the expired exception's scope, safeguards, and rationale.
+- A PR with extensive UI changes, or any clearly user-perceivable change to UI or interaction, must get a designer or product review. When no approver holds that role, suggest requesting one from the design/product reviewers (roster as of 2026-09: yx zhang, yifffan, zhangziya, gaokaige; update this list here when membership changes).

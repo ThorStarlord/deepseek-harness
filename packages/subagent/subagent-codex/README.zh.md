@@ -29,9 +29,9 @@ kind: "package-bundle"
 
 ### 安装 Bundle
 
-官方条目可离线显示。启用时，普通 bundle 安装器会安装[当前 DSH 安装对应的目标](../../boot/plugin-manager/README.zh.md#use-this-package)并选择其配置层。此层注册提供方，并为所有智能体添加全局工具 `subagent_codex`；实际委派前不会启动原生进程。安装器提示需要重启时，请重启应用。
+官方条目可离线显示。启用时，普通 bundle 安装器会安装[当前 DSH 安装对应的目标](../../boot/plugin-manager/README.zh.md#use-this-package)并选择其配置层。此层注册提供方和全局工具 `subagent_codex`。实际委派时才会启动原生进程。安装器提示需要重启时，请重启应用。
 
-关闭只会取消选择配置层，保留已安装的包。移除是独立的包操作。启用或关闭会在运行中的 Host 注册或移除该全局工具，正在运行的智能体会在下一次请求时看到变化。
+关闭只会取消选择配置层，保留已安装的包。移除是独立的包操作。启用或关闭组合包会在运行中的 Host 注册或移除该工具。如果当前预设允许使用该工具，变更从下一次模型请求起生效。
 
 此层只插入 Host 条目，因此任何配置（包括随附的 headless、SDK 和 ACP）都可以选择它。原有仅提供方用法请遵循[升级指南](../../../docs/upgrade-guide/v0.2.1-alpha.1/native-subagent-bundle-tools/guide.zh.md)。
 
@@ -56,7 +56,7 @@ kind: "package-bundle"
 <a id="exposing-the-tool"></a>
 ### 暴露工具
 
-Bundle 将 `tool-subagent-codex` 作为 Host 条目插入，因此 `subagent_codex` 是所有预设（包括 minimal）都可见的全局工具。后续用户补丁可以按 id 配置或禁用该行。预设自行注册的同名工具会为其智能体遮蔽该全局工具。若要不选择 bundle 层而挂载提供方和工具，在 `cordis.patch.yml` 中插入相同的条目：
+Bundle 将 `tool-subagent-codex` 作为 Host 条目插入。内置 `chat` 预设不提供 `subagent_codex`。包括 `minimal` 在内的其他内置预设都可以使用该工具。后续用户补丁可以按 id 配置或禁用该行。预设自行注册的同名工具会为其智能体遮蔽该全局工具。若要不选择 bundle 层而挂载提供方和工具，在 `cordis.patch.yml` 中插入相同的条目：
 
 ```yaml
 - insert:
@@ -170,7 +170,6 @@ Codex 子级会在一个全新的临时线程中，以单个轮次接收这些�
 - **委派时必须存在原生平台载荷**——省略 optional dependencies 的安装、不受支持的平台以及缺失或损坏的载荷都会在第一次运行时失败；不会回退到宿主 CLI。
 - **兼容性由开发证据锁定**——若要从已验证的 0.153.4 协议基线升级，必须重新生成上游 schema 证据，并重新运行握手、答案选择、审批、取消、无密钥真实产品以及带密钥的 DeepSeek 随机数测试。
 - **没有人工审批路径**——已知的无人值守审批请求会被拒绝，未知服务器请求会以默认拒绝方式使运行失败；三种 Profile 模式都不会创建 DSH 交互通道或逐次调用 allow 策略。
-- **转发到本提供方的审批请求在缺少 `availableDecisions` 时回退为 `decline`**——Codex 原生的 `auto_review` 审阅者由 `approvalsReviewer` 选定，本提供方不观察其决定。仅当请求携带 `availableDecisions` 时，提供方才会应答 `cancel`；该字段只定义在实验协议中，而本提供方未启用实验 API（`experimentalApi: false`）。固定的非实验 schema 不包含该字段，因此提供方的预期应答为 `decline`，轮次可以继续；`cancel` 则会中断轮次。以上是协议预期，而非观察到的运行时行为：没有任何已记录运行的轨迹显示转发的审批请求，实时 app-server 在没有实验开关时是否发送 `availableDecisions` 尚未验证。
 - **assistant 载荷仅包含所选回答文本**——失败运行还可公开独立的安全诊断；推理、中间消息、工具通信、用量、stderr 与工作区差异不会进入父 Session。任务身份与终态结果保存在父日志中。
 - **没有可选的共享能力**——对于本提供方，共享服务会拒绝 `agentPreset`、`agentOptions`、输出 schema 和 harness 深度强制约束。
 - **没有按实际经过时间触发的超时或副作用回滚**——长时间运行的工作由调用方取消，且取消前已更改的文件或外部系统不会恢复原状。
