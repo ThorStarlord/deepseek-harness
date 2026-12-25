@@ -1,0 +1,189 @@
+import { access } from 'node:fs/promises'
+import { dirname, isAbsolute, relative, resolve } from 'node:path'
+
+const CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
+
+const EDIT_TOOL_NAMES = new Set([
+  'write_to_file',
+  'replace_file_content',
+  'multi_replace_file_content',
+  'edit_file',
+  'write_file',
+  'write',
+  'edit',
+  'patch',
+])
+
+/**
+ * Return `true` when `toolName` is a file-editing tool whose outputs should trigger verification.
+ * @param toolName - executed tool name.
+ * @returns `true` if the tool edits workspace files.
+ */
+export function isEditToolName(toolName: string): boolean {
+  return EDIT_TOOL_NAMES.has(toolName)
+}
+
+/**
+ * Return `true` when `filePath` has a TypeScript or JavaScript source extension.
+ * @param filePath - candidate file path.
+ * @returns `true` if the file should trigger typecheck/lint verification.
+ */
+export function isCodeFile(filePath: string): boolean {
+  const dot = filePath.lastIndexOf('.')
+  if (dot < 0) return false
+  return CODE_EXTENSIONS.has(filePath.slice(dot).toLowerCase())
+}
+
+/**
+ * Extract candidate file paths from a tool's arguments object.
+ * @param args - raw tool arguments.
+ * @returns non-empty path strings found in common path fields.
+ */
+export function extractEditedPaths(args: unknown): string[] {
+  if (typeof args !== 'object' || args === null) return []
+  const record = args as Record<string, unknown>
+  const paths: string[] = []
+  for (const key of ['path', 'filePath', 'targetFile', 'TargetFile', 'AbsolutePath', 'file']) {
+    const val = record[key]
+    if (typeof val === 'string' && val.trim().length > 0) {
+      paths.push(val.trim())
+    }
+  }
+  return paths
+}
+
+async function exists(filePath: string): Promise<boolean> {
+  try {
+    await access(filePath)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Walk upward from an edited file to find the nearest owning workspace package
+ * directory containing both `package.json` and `tsconfig.json`.
+ * @param workspaceRoot - absolute workspace root.
+ * @param filePath - absolute or workspace-relative edited file path.
+ * @returns workspace-relative package directory (POSIX separators), or `undefined` if outside workspace or no package found.
+ */
+export async function resolveOwningPackage(
+  workspaceRoot: string,
+  filePath: string,
+): Promise<string | undefined> {
+  const root = resolve(workspaceRoot)
+  const absFile = isAbsolute(filePath) ? resolve(filePath) : resolve(root, filePath)
+  const relFromRoot = relative(root, absFile)
+  if (relFromRoot === '' || relFromRoot.startsWith('..') || isAbsolute(relFromRoot)) {
+    return undefined
+  }
+
+  let current = dirname(absFile)
+  while (current.length >= root.length) {
+    const rel = relative(root, current)
+    if (rel.startsWith('..') || isAbsolute(rel)) break
+    if (rel !== '' && await exists(resolve(current, 'package.json')) && await exists(resolve(current, 'tsconfig.json'))) {
+      return rel.replace(/\\/g, '/')
+    }
+    const parent = dirname(current)
+    if (parent === current) break
+    current = parent
+  }
+  return undefined
+}
+
+/**
+ * Truncate diagnostic output to `maxChars` while preserving the end of the log.
+ * @param text - raw combined stdout/stderr text.
+ * @param maxChars - maximum characters to retain.
+ * @returns trimmed diagnostic text.
+ */
+export function truncateOutput(text: string, maxChars: number): string {
+  const trimmed = text.trim()
+  if (trimmed.length <= maxChars) return trimmed
+  const head = trimmed.slice(0, Math.max(0, maxChars - 32))
+  return `${head}\n... [truncated ${trimmed.length - head.length} chars]`
+}
+
+/**
+ * Tracks edited file paths and automatic self-healing retry counts per session/turn.
+ */
+export class TurnVerifyTracker {
+  readonly #editedBySession = new Map<string, Set<string>>()
+  readonly #retriesByTurn = new Map<string, number>()
+
+  /**
+   * Record edited file paths for a session.
+   * @param sessionId - session identifier.
+   * @param paths - edited file paths.
+   */
+  recordEdits(sessionId: string, paths: readonly string[]): void {
+    let set = this.#editedBySession.get(sessionId)
+    if (!set) {
+      set = new Set()
+      this.#editedBySession.set(sessionId, set)
+    }
+    for (const p of paths) {
+      if (isCodeFile(p)) set.add(p)
+    }
+  }
+
+  /**
+   * Snapshot and clear the pending edited code files for a session.
+   * @param sessionId - session identifier.
+   * @returns unique edited code file paths since the last drain.
+   */
+  drainEdits(sessionId: string): string[] {
+    const set = this.#editedBySession.get(sessionId)
+    if (!set || set.size === 0) return []
+    const files = [...set]
+    set.clear()
+    return files
+  }
+
+  /**
+   * Peek at currently tracked edited code files without clearing them.
+   * @param sessionId - session identifier.
+   * @returns unique edited code file paths.
+   */
+  peekEdits(sessionId: string): string[] {
+    const set = this.#editedBySession.get(sessionId)
+    return set ? [...set] : []
+  }
+
+  /**
+   * Return how many auto-verify retry injections have been used for `(sessionId, turn)`.
+   * @param sessionId - session identifier.
+   * @param turn - turn number.
+   * @returns retry count used so far.
+   */
+  retriesUsed(sessionId: string, turn: number): number {
+    return this.#retriesByTurn.get(`${sessionId}:${turn}`) ?? 0
+  }
+
+  /**
+   * Increment and return the retry count for `(sessionId, turn)`.
+   * @param sessionId - session identifier.
+   * @param turn - turn number.
+   * @returns updated retry count.
+   */
+  incrementRetry(sessionId: string, turn: number): number {
+    const key = `${sessionId}:${turn}`
+    const next = (this.#retriesByTurn.get(key) ?? 0) + 1
+    this.#retriesByTurn.set(key, next)
+    return next
+  }
+
+  /**
+   * Evict all tracked state for a disposed session.
+   * @param sessionId - session identifier.
+   */
+  clearSession(sessionId: string): void {
+    this.#editedBySession.delete(sessionId)
+    const prefix = `${sessionId}:`
+    for (const key of this.#retriesByTurn.keys()) {
+      if (key.startsWith(prefix)) this.#retriesByTurn.delete(key)
+    }
+  }
+}

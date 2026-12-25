@@ -1,0 +1,120 @@
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-subprocess'
+import { truncateOutput } from './scope.ts'
+import type { AutoVerifyConfig, VerifyFailure, VerifyRunResult } from './types.ts'
+
+async function runCommand(
+  ctx: Context,
+  cwd: string,
+  argv: string[],
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<{ exitCode: number | null; output: string }> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(new Error(`Timed out after ${timeoutMs}ms`)), timeoutMs)
+  const onParentAbort = () => controller.abort(signal?.reason)
+  signal?.addEventListener('abort', onParentAbort, { once: true })
+
+  try {
+    const child = ctx.subprocess.spawn({
+      argv,
+      cwd,
+      stdio: {
+        stdin: 'ignore',
+        stdout: { maxBytes: 64 * 1024 },
+        stderr: { maxBytes: 64 * 1024 },
+      },
+      graceMs: 1_000,
+      signal: controller.signal,
+    })
+    const outcome = await child.done
+    const combined = [outcome.stdout ?? '', outcome.stderr ?? ''].filter(Boolean).join('\n')
+    return { exitCode: outcome.exitCode, output: combined }
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', onParentAbort)
+  }
+}
+
+/**
+ * Run configured scoped checks (`tsc --noEmit` and/or `oxlint`) for each
+ * workspace-relative package directory.
+ * @param ctx - Cordis context providing `ctx.subprocess`.
+ * @param workspaceRoot - absolute workspace directory.
+ * @param packageDirs - unique workspace-relative package directories.
+ * @param config - validated plugin configuration.
+ * @param signal - optional cancellation signal.
+ * @returns checked packages and any failures encountered.
+ */
+export async function runPackageChecks(
+  ctx: Context,
+  workspaceRoot: string,
+  packageDirs: readonly string[],
+  config: AutoVerifyConfig,
+  signal?: AbortSignal,
+): Promise<VerifyRunResult> {
+  const capped = packageDirs.slice(0, config.maxPackagesPerTurn)
+  const failures: VerifyFailure[] = []
+
+  for (const pkgDir of capped) {
+    signal?.throwIfAborted()
+
+    if (config.runTypecheck) {
+      const argv = ['pnpm', 'exec', 'tsc', '-p', `${pkgDir}/tsconfig.json`, '--noEmit']
+      const res = await runCommand(ctx, workspaceRoot, argv, config.timeoutMs, signal)
+      if (res.exitCode !== 0) {
+        failures.push({
+          kind: 'typecheck',
+          packageDir: pkgDir,
+          command: argv.join(' '),
+          exitCode: res.exitCode,
+          output: truncateOutput(res.output || '(no output)', config.maxOutputChars),
+        })
+      }
+    }
+
+    if (config.runLint) {
+      const argv = ['pnpm', 'exec', 'oxlint', pkgDir]
+      const res = await runCommand(ctx, workspaceRoot, argv, config.timeoutMs, signal)
+      if (res.exitCode !== 0) {
+        failures.push({
+          kind: 'lint',
+          packageDir: pkgDir,
+          command: argv.join(' '),
+          exitCode: res.exitCode,
+          output: truncateOutput(res.output || '(no output)', config.maxOutputChars),
+        })
+      }
+    }
+  }
+
+  return { packagesChecked: capped, failures }
+}
+
+/**
+ * Format verification failures into a concise self-healing prompt injected back into the agent.
+ * @param failures - non-empty list of verification failures.
+ * @param attempt - current retry attempt number (1-indexed).
+ * @param maxRetries - maximum configured retry attempts.
+ * @returns formatted diagnostic message.
+ */
+export function formatVerificationFeedback(
+  failures: readonly VerifyFailure[],
+  attempt: number,
+  maxRetries: number,
+): string {
+  const sections = failures.map(f => [
+    `### ${f.kind} failed in \`${f.packageDir}\` (exit ${f.exitCode ?? 'timeout'})`,
+    `Command: \`${f.command}\``,
+    '```text',
+    f.output,
+    '```',
+  ].join('\n'))
+
+  return [
+    `[Auto-verify gate — attempt ${attempt}/${maxRetries}]`,
+    'Scoped verification failed after your recent edits. Please fix these issues before finishing:',
+    '',
+    ...sections,
+  ].join('\n')
+}

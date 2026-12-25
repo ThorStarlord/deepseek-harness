@@ -1,0 +1,4 @@
+{
+  "title": "Auto verify",
+  "description": "Runs scoped tsc and oxlint checks on edited packages before a turn closes and injects failures back for self-healing."
+}

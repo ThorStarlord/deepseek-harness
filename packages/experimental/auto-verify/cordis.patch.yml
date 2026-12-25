@@ -1,0 +1,4 @@
+- insert:
+    - id: auto-verify
+      name: '@deepseek-ai/dsh-auto-verify'
+      config: {}
