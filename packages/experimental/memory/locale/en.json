@@ -1,0 +1,4 @@
+{
+  "title": "Memory",
+  "description": "Lightweight workspace-scoped memory with pre-step prefetch, trivial-prompt gating, and transparent .agents/memory.md storage."
+}

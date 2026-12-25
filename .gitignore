@@ -49,6 +49,7 @@ apps/cli/docs/
 worktrees/
 .agents/worktrees/
 .agents/inbox/
+.agents/memory.md
 .typert-*/
 native/system/test/bin/
 

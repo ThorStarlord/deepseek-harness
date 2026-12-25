@@ -1,0 +1,4 @@
+{
+  "title": "记忆",
+  "description": "基于透明 .agents/memory.md 存储的轻量级工作区记忆，支持步骤前自动预取与简单提示词过滤。"
+}
