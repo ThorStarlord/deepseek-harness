@@ -2170,7 +2170,7 @@ it('notifies the coordinator when an admission is denied by the hard envelope', 
     for await (const _chunk of test.ctx.waterfall('llm/stream', options as never, () => (async function* () {})())) { /* consume */ }
   })()).rejects.toThrow(/cannot admit|reservation|envelope/)
   expect(inject.mock.calls.some(([message]) =>
-    message.content.some(block => block.type === 'text' && block.text.includes('admission denied')))).toBe(true)
+    message.content.some(block => block.type === 'text' && block.text.includes('admission denied') && block.text.includes("Do not carry out this target's remaining work")))).toBe(true)
   const statuses = test.ctx.homeActivityResponsibilities.listTargetStatusReports(
     ActivityId(receipt.activityId),
     sent.responsibilityId as never,

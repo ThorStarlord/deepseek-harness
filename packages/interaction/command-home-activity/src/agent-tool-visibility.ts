@@ -26,9 +26,9 @@ export function agentToolVisibility(tool: ToolDefinition): ((input: { readonly a
 
 /**
  * Register a tool that each Agent sees only while `visible` holds.
- * `syncTools(agent)` evaluates the predicate when an Agent is created or starts as a
- * subagent, and again before every step, where the removed per-step `when` used to
- * run, so dynamic Activity and pending-request state is re-read at the same moment.
+ * The predicate is evaluated when an Agent is created or starts as a subagent, when
+ * it claims input, and at every `agent/pre-step`. A change observed at `pre-step`
+ * takes effect from the following step.
  * The tool's execute() must still check its own preconditions: this only hides it.
  * @returns A disposer that removes the tool and its listeners.
  */
@@ -52,6 +52,9 @@ export function registerAgentScopedTool(ctx: Context, tool: ToolDefinition, visi
       const child = agentsOf(ctx)?.get(id)
       if (child !== undefined) syncTools(child)
     }),
+    // The loop claims input, then captures the step's tool list, both before `agent/pre-step`. A predicate
+    // that reads claim state needs its own claim listener registered before this one.
+    ctx.on('agent/inbox/claimed', ({ agent }) => { syncTools(agent) }),
     ctx.on('agent/pre-step', (payload, next) => {
       syncTools(payload.agent)
       return next()

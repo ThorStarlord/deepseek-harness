@@ -111,6 +111,11 @@ export function createActivityStrategicDeliberationController(ctx: Context): Del
     isActive: sessionId => pending.has(sessionId) || preparing.has(sessionId),
     register() {
       const disposeGuard = ctx.tools.guard(guard)
+      // Registered before the recorder so claim state is set when its visibility is evaluated.
+      const disposeClaimed = ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+        const request = pending.get(String(agent.session.id))
+        if (request?.messageId === message.id) request.claimedTurn = turn
+      })
       const disposeTool = registerAgentScopedTool(ctx, tool, ({ agent }) => {
         const request = pending.get(String(agent.session.id))
         return request !== undefined && request.agentId === String(agent.id)
@@ -128,10 +133,6 @@ export function createActivityStrategicDeliberationController(ctx: Context): Del
       const removeStale = (agent: Agent): void => {
         removeOrphanedInstructions(agent, pending.has(String(agent.session.id)), isReentryMessage)
       }
-      const disposeClaimed = ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
-        const request = pending.get(String(agent.session.id))
-        if (request?.messageId === message.id) request.claimedTurn = turn
-      })
       const disposeDiscarded = ctx.on('agent/inbox/discarded', ({ agent, message }) => {
         const sessionId = String(agent.session.id)
         const request = pending.get(sessionId)

@@ -34,7 +34,7 @@ it('classifies an exact shipped profile template but leaves an ordinary preset u
 it('classifies only explicitly experimental package identities', () => {
   expect(isExplicitlyExperimentalPackage('@deepseek-ai/dsh-experimental-terminal-bundle')).toBe(true)
   expect(isExplicitlyExperimentalPackage('@deepseek-ai/dsh-terminal-bundle')).toBe(false)
-  expect(isExplicitlyExperimentalPackage('@deepseek-ai/dsh-personalized-recommendations')).toBe(true)
+  expect(isExplicitlyExperimentalPackage('@deepseek-ai/dsh-personalized-recommendations')).toBe(false)
   expect(isExplicitlyExperimentalPackage('@deepseek-ai/dsh-tool-session-query')).toBe(true)
   expect(EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS.has('@deepseek-ai/dsh-tool-session-query')).toBe(true)
   expect(isExplicitlyExperimentalPackage('cordis:experimental-loader')).toBe(false)

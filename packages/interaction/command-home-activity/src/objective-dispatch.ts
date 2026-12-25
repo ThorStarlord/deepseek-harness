@@ -502,7 +502,7 @@ export function registerActivityObjectiveTools(
         source: { kind: 'user' },
         content: [{
           type: 'text',
-          text: `Activity hard-envelope admission denied: target "${title}" (${sessionId}) could not reserve an estimated ${event.estimated.toLocaleString('en-US')} tokens with max output ${event.maxTokens.toLocaleString('en-US')} against an envelope of ${entry.envelope.limitTokens.toLocaleString('en-US')}; consumed ${entry.envelope.consumed.toLocaleString('en-US')}. No provider call was started. Assess marginal value and choose a bounded alternative or conclude.`,
+          text: `Activity hard-envelope admission denied: target "${title}" (${sessionId}) could not reserve an estimated ${event.estimated.toLocaleString('en-US')} tokens with max output ${event.maxTokens.toLocaleString('en-US')} against an envelope of ${entry.envelope.limitTokens.toLocaleString('en-US')}; consumed ${entry.envelope.consumed.toLocaleString('en-US')}. No provider call was started. Do not carry out this target's remaining work in this Session unless the owner asks for that. Collect what the target produced, state what is done and what remains, then dispatch a narrower successor responsibility or ask the owner how to proceed.`,
         }],
       }))
       return
@@ -513,7 +513,7 @@ export function registerActivityObjectiveTools(
       source: { kind: 'user' },
       content: [{
         type: 'text',
-        text: `Activity hard-envelope usage unavailable: target "${title}" (${sessionId}) settled without reliable provider usage for "${activityName}". Later requests are refused until the authorization state is resolved. Do not infer completion.`,
+        text: `Activity hard-envelope usage unavailable: target "${title}" (${sessionId}) settled without reliable provider usage for "${activityName}". Later requests are refused until the authorization state is resolved. Do not infer completion, and do not carry out this target's remaining work in this Session unless the owner asks for that.`,
       }],
     }))
   }

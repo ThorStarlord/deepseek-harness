@@ -92,6 +92,13 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
   const preparing = getPreparingAssessments(ctx)
   const tool = createRecordTool(ctx, pending, () => { disposeDrainedRegistration() })
   const disposeGuard = ctx.tools.guard(activityStrategicToolGuard(ctx, pending, () => { disposeDrainedRegistration() }))
+  // Registered before the recorder so claim state is set when its visibility is evaluated.
+  const disposeClaimed = ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
+    const request = pending.get(String(agent.session.id))
+    if (request !== undefined && request.agentId === String(agent.id) && request.messageId === message.id) {
+      request.claimedTurn = turn
+    }
+  })
   const disposeTool = registerAgentScopedTool(ctx, tool, ({ agent }) => {
     const request = pending.get(String(agent.session.id))
     return request !== undefined
@@ -117,12 +124,6 @@ export function registerActivityStrategicBriefTool(ctx: Context): () => void {
   const removeStale = (agent: Agent): void => {
     removeOrphanedInstructions(agent, pending.has(String(agent.session.id)), isAssessmentMessage)
   }
-  const disposeClaimed = ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
-    const request = pending.get(String(agent.session.id))
-    if (request !== undefined && request.agentId === String(agent.id) && request.messageId === message.id) {
-      request.claimedTurn = turn
-    }
-  })
   const disposeDiscarded = ctx.on('agent/inbox/discarded', ({ agent, message }) => {
     const sessionId = String(agent.session.id)
     const request = pending.get(sessionId)
