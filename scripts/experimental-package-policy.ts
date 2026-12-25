@@ -49,6 +49,7 @@ export const EXPERIMENTAL_PACKAGE_NAME_EXCEPTIONS: Readonly<Record<string, strin
   'packages/experimental/client-ui-slot-inspector': '@deepseek-ai/dsh-client-ui-slot-inspector',
   'packages/experimental/llm-mock': '@deepseek-ai/dsh-llm-mock',
   'packages/experimental/auto-verify': '@deepseek-ai/dsh-auto-verify',
+  'packages/experimental/memory': '@deepseek-ai/dsh-memory',
   'packages/experimental/continuous-docs': '@deepseek-ai/dsh-continuous-docs',
 } satisfies Record<`packages/experimental/${string}`, `@deepseek-ai/dsh-${string}`>
 

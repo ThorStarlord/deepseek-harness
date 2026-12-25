@@ -77,6 +77,7 @@ Promotion requires a named product role, documented public behavior and limitati
 | [`client-ui-sidechat`](client-ui-sidechat/README.md) | `/side` forks the conversation into a side conversation in the right Sidebar | — |
 | [`auto-review`](auto-review/README.md) | Explicit Web layer for same-model review before each native or PTC inner tool call | — |
 | [`auto-verify`](auto-verify/README.md) | Scoped typecheck and lint gate for edited packages with self-healing feedback | `ctx.autoVerify` |
+| [`memory`](memory/README.md) | Workspace-scoped memory with pre-step prefetch and memory tools | `ctx.memory` |
 | [`continuous-docs`](continuous-docs/README.md) | Stage AGENTS.md rule and skill proposals from user corrections for review | `ctx.continuousDocs` |
 | [`subagent-oar`](subagent-oar/README.md) | Run standalone external coding-agent tasks through OAR | `ctx.subagents` |
 | [`tool-subagent-oar`](tool-subagent-oar/README.md) | Select a configured external agent for each delegated task | `ctx.tools` |

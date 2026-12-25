@@ -28,7 +28,7 @@
 | [DSH superagent 原型](https://github.com/ThorStarlord/dsh-superagent-prototype) | 研究级 GitHub/可选 Feishu 请求接入、准入策略、Ticket、Assignment、DSH worker Session、隔离的 Ticket 目录及操作员交接。 | 原型机制并不代表生产级验证，也不等同于 Dark Factory 的授权模型。 |
 | 原生 Codex 与 Claude Code | 各自的产品指令、账号认证、模型、sandbox/权限决策和执行语义。 | DSH 委派不会抹平或统一这些原生控制。 |
 
-名称相似不代表语义等同：[DSH Goal](../packages/goal/goal/README.zh.md) 保存单个 Session 的目标，但自身不调度工作；Dark Factory 的 `GoalRevision` 则记录获授权的产品意图。[DSH Workflow](../packages/workflow/workflow/README.zh.md) 协调调用方拥有的单次脚本运行；Dark Factory Campaign 则跨执行过程接纳状态转移、证据并处理恢复。[DSH Team](../packages/team/agent-team/README.zh.md) 在共享 checkout 中持久化采用比较并交换的任务看板；Dark Factory Delegation 限制允许授权哪些具有后果的 Campaign。Session 日志用于重建模型可见的历史；Campaign 日志记录不同的决策、权限与已接纳证据。
+名称相似不代表语义等同：[DSH Goal](../packages/goal/goal/README.zh.md) 保存单个 Session 的目标，但自身不调度工作；Dark Factory 的 `GoalRevision` 则记录获授权的产品意图。DSH Workflow 协调调用方拥有的单次脚本运行；Dark Factory Campaign 则跨执行过程接纳状态转移、证据并处理恢复。[DSH Team](../packages/team/agent-team/README.zh.md) 在共享 checkout 中持久化采用比较并交换的任务看板；Dark Factory Delegation 限制允许授权哪些具有后果的 Campaign。Session 日志用于重建模型可见的历史；Campaign 日志记录不同的决策、权限与已接纳证据。
 
 ## 尚未选定的架构关系
 

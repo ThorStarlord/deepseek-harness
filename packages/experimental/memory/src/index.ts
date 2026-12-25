@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-agent'
 import { CommandDefinitionId, type CommandInvocation, type CommandResult } from '@deepseek-ai/dsh-commands'
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolContextUnavailableError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import {
   forgetEntry,
   formatPrefetchBlock,
@@ -71,10 +71,21 @@ declare module '@deepseek-ai/dsh-llm' {
 
 const MEMORY_USAGE = 'Usage: /memory [list | search <query> | forget <id>]'
 
+function requireAgentWorkspace(exec: ToolRunContext, toolName: string): { cwd: string; sessionId: string } {
+  if (exec.agent === undefined) {
+    throw new ToolContextUnavailableError(`${toolName} requires an owning agent session`)
+  }
+  const cwd = exec.agent.session.header.cwd
+  if (!cwd) {
+    throw new ToolContextUnavailableError(`${toolName} requires a workspace directory`)
+  }
+  return { cwd, sessionId: exec.agent.session.id }
+}
+
 function extractPromptText(messages: readonly UserMessage[]): string {
   const parts: string[] = []
   for (const msg of messages) {
-    if (msg.source?.kind !== 'user') continue
+    if (msg.source.kind !== 'user') continue
     for (const block of msg.content) {
       if (block.type === 'text' && block.text.trim().length > 0) {
         parts.push(block.text.trim())
@@ -202,6 +213,153 @@ async function handleMemoryCommand(
 export function apply(ctx: Context, config: MemoryConfig): void {
   const service = new MemoryService(ctx, config)
 
+  ctx.tools.register(defineTool({
+    name: 'memory_remember',
+    description: 'Store a concise, durable workspace memory in .agents/memory.md. Use this for project conventions, stable facts, or workflows that should be recalled in future sessions.',
+    parameters: {
+      content: {
+        type: 'string',
+        required: true,
+        description: 'Concise fact or workflow to remember for this workspace.',
+      },
+      id: {
+        type: 'string',
+        description: 'Optional kebab-case identifier. Derived from content when omitted.',
+      },
+      tags: {
+        type: 'array',
+        items: { type: 'string' },
+        description: 'Optional lowercase topic tags used for recall weighting.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', required: true },
+          tags: { type: 'array', required: true, items: { type: 'string' } },
+          updatedAt: { type: 'string', required: true },
+          sessionId: { type: 'string' },
+          content: { type: 'string', required: true },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: `Stored workspace memory "${value.id}" in .agents/memory.md.`,
+      }],
+    },
+    async execute({ content, id, tags }, exec) {
+      const { cwd, sessionId } = requireAgentWorkspace(exec, 'memory_remember')
+      const entry = await service.remember(cwd, {
+        id: id ?? content,
+        tags: tags ?? [],
+        sessionId,
+        content,
+      })
+      return {
+        id: entry.id,
+        tags: entry.tags,
+        updatedAt: entry.updatedAt,
+        ...(entry.sessionId === undefined ? {} : { sessionId: entry.sessionId }),
+        content: entry.content,
+      }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'memory_recall',
+    description: 'Search saved workspace memories in .agents/memory.md by id, tags, and content keywords. Use this when recalling a project fact or convention.',
+    parameters: {
+      query: {
+        type: 'string',
+        required: true,
+        description: 'Topic, keywords, id, or tag to search for.',
+      },
+      limit: {
+        type: 'integer',
+        description: 'Maximum number of matching memories to return.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          query: { type: 'string', required: true },
+          matches: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                id: { type: 'string', required: true },
+                score: { type: 'number', required: true },
+                tags: { type: 'array', required: true, items: { type: 'string' } },
+                updatedAt: { type: 'string', required: true },
+                content: { type: 'string', required: true },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: value.matches.length === 0
+          ? `No memories matched "${value.query}".`
+          : `Matched memories (${value.matches.length}):\n${value.matches
+            .map(match => `- ${match.id} (score ${match.score}): ${match.content}`)
+            .join('\n')}`,
+      }],
+    },
+    async execute({ query, limit }, exec) {
+      const { cwd } = requireAgentWorkspace(exec, 'memory_recall')
+      const maxItems = limit === undefined ? undefined : Math.max(1, Math.floor(limit))
+      const matches = await service.recall(cwd, query, maxItems)
+      return {
+        query,
+        matches: matches.map(({ entry, score }) => ({
+          id: entry.id,
+          score,
+          tags: entry.tags,
+          updatedAt: entry.updatedAt,
+          content: entry.content,
+        })),
+      }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'memory_forget',
+    description: 'Delete one saved workspace memory from .agents/memory.md by its id.',
+    parameters: {
+      id: {
+        type: 'string',
+        required: true,
+        description: 'Exact memory id to delete.',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          id: { type: 'string', required: true },
+          removed: { type: 'boolean', required: true },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: value.removed ? `Forgot memory "${value.id}".` : `Memory "${value.id}" was not found.`,
+      }],
+    },
+    async execute({ id }, exec) {
+      const { cwd } = requireAgentWorkspace(exec, 'memory_forget')
+      return { id, removed: await service.forget(cwd, id) }
+    },
+  }))
+
   ctx.on('agent/pre-step', async (payload, next) => {
     const decision = await next()
     if (decision.kind !== 'enter') return decision
@@ -227,7 +385,7 @@ export function apply(ctx: Context, config: MemoryConfig): void {
         messages: [...decision.messages, memoryMessage],
       }
     } catch (error) {
-      ctx.logger('memory').warn('Memory prefetch failed on agent/pre-step: %s', String(error))
+      ctx.logger.warn('memory: prefetch failed on agent/pre-step: %s', String(error))
       return decision
     }
   })

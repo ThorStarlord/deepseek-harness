@@ -14,7 +14,7 @@ Superagent 协调与首个 ECC 工程集成包使有界开发工作的组织与�
 
 ### 当前起点
 
-在所检查的 2026-12-12 仓库状态中，[PR #85](https://github.com/ThorStarlord/deepseek-harness/pull/85) 位于 878dda3d61，[PR #84](https://github.com/ThorStarlord/deepseek-harness/pull/84) 位于 40a018b243，[PR #87](https://github.com/ThorStarlord/deepseek-harness/pull/87) 位于 78d14d58f8，均为开放的草稿候选。其报告描述了有界 Superagent 协调、六个可选 ECC 派生 Skill、受限评审及含连续性修正的组合使用。这些是候选层面的报告成果，不代表规范集成、稳定 Host 采用或比较收益的证明。整合并验证组合候选；保留需所有者协助的恢复及收集限制、来源归属问题和受保护评审义务。保留[递归实际使用提案](https://github.com/ThorStarlord/deepseek-harness/pull/81)及[基于成果的里程碑](https://github.com/ThorStarlord/deepseek-harness/pull/74)。
+在所检查的 2026-12-12 仓库状态中，[PR #85](https://github.com/ThorStarlord/deepseek-harness/pull/85)、[PR #84](https://github.com/ThorStarlord/deepseek-harness/pull/84) 和 [PR #87](https://github.com/ThorStarlord/deepseek-harness/pull/87) 均为开放的草稿候选。其报告描述了有界 Superagent 协调、六个可选 ECC 派生 Skill、受限评审及含连续性修正的组合使用。这些是候选层面的报告成果，不代表规范集成、稳定 Host 采用或比较收益的证明。整合并验证组合候选；保留需所有者协助的恢复及收集限制、来源归属问题和受保护评审义务。保留[递归实际使用提案](https://github.com/ThorStarlord/deepseek-harness/pull/81)及[基于成果的里程碑](https://github.com/ThorStarlord/deepseek-harness/pull/74)。
 
 ### 不同的开发职责
 

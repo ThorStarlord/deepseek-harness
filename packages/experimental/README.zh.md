@@ -77,6 +77,7 @@ kind: "package-group"
 | [`client-ui-sidechat`](client-ui-sidechat/README.zh.md) | `/side` 把对话分出为右侧栏中的侧栏对话 | — |
 | [`auto-review`](auto-review/README.zh.md) | 显式 Web 层，在每个原生或 PTC inner 工具调用前使用同一模型审查 | — |
 | [`auto-verify`](auto-verify/README.zh.md) | 对已编辑的包执行范围化类型检查与 lint 门禁，并提供自动修复反馈 | `ctx.autoVerify` |
+| [`memory`](memory/README.zh.md) | 带步骤前预取与记忆工具的工作区记忆 | `ctx.memory` |
 | [`continuous-docs`](continuous-docs/README.zh.md) | 将用户纠正中的 AGENTS.md 规则和技能建议暂存以供审核 | `ctx.continuousDocs` |
 | [`subagent-oar`](subagent-oar/README.zh.md) | 通过 OAR 执行外部编程智能体的独立任务 | `ctx.subagents` |
 | [`tool-subagent-oar`](tool-subagent-oar/README.zh.md) | 为每项委派任务选择配置的外部代理 | `ctx.tools` |

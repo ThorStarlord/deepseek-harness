@@ -8,7 +8,7 @@ const TRIVIAL_PROMPT_RE = new RegExp(
   '^(?:yes|no|ok|okay|sure|thanks|thank you|y|n|yep|nope|yeah|nah|'
   + 'hi|hey|hello|yo|sup|go|'
   + 'continue|go ahead|do it|proceed|got it|cool|nice|great|done|next|lgtm|k)'
-  + '[\\s!?.:;,"\'\u2018\u2019\u201c\u201d\u2014\u2013\u2026()\\[\\]{}<>*&^%$#@!+=`~\\u00a0]*$',
+  + '[\\s!?.:;,"\'\u2018\u2019\u201c\u201d\u2014\u2013\u2026()\\[\\]{}<>*&^%$#@+=`~\\u00a0]*$',
   'i',
 )
 
@@ -106,7 +106,7 @@ export function parseMemoryFile(raw: string): MemoryEntry[] {
     let bodyStart = 1
 
     for (let i = 1; i < lines.length; i += 1) {
-      const line = lines[i]!.trim()
+      const line = lines[i]?.trim() ?? ''
       if (line.length === 0) {
         bodyStart = i + 1
         break
