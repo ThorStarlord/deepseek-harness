@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/auto-verify/README.md
+/:
+  en: 77e3dd408a65f262
+  zh: 559e9b5a1c88e9db
+/deepseek-ai-dsh-auto-verify:
+  en: e4115e1df724b9d3
+  zh: aa629c299882e912
+/deepseek-ai-dsh-auto-verify/summary:
+  en: fadd462ecb3b1b9a
+  zh: cfc6e45adea3735f
+/deepseek-ai-dsh-auto-verify/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 64b87b678c2e29a2
+/deepseek-ai-dsh-auto-verify/use-this-package:
+  en: bbff250eba0f1b89
+  zh: 0a618f05cc88ee2b
+/deepseek-ai-dsh-auto-verify/use-this-package/install-into-a-profile:
+  en: d903c7a72222fa6d
+  zh: edcc9c0e97f03a00
+/deepseek-ai-dsh-auto-verify/use-this-package/what-it-does:
+  en: e68ce5c17b245da2
+  zh: 8776679120533c02
+/deepseek-ai-dsh-auto-verify/use-this-package/configuration:
+  en: decb376f6c211383
+  zh: 2b1e2f9768513500
+/deepseek-ai-dsh-auto-verify/understand-the-implementation:
+  en: 75ad49dfa081a525
+  zh: d4c70d36c55ee9ba
+/deepseek-ai-dsh-auto-verify/understand-the-implementation/source-map:
+  en: 828cc4161c33650e
+  zh: 881ef091e0b502ae
+/deepseek-ai-dsh-auto-verify/further-exploration:
+  en: 8d2d1deff6ed55b7
+  zh: 5f2910cf7090bbcc
+/deepseek-ai-dsh-auto-verify/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-auto-verify/model-experience/verification-feedback-injection:
+  en: 8cb36960342b38cf
+  zh: e54d83e1459981c3
+/deepseek-ai-dsh-auto-verify/model-experience/verification-feedback-injection/what-the-model-sees:
+  en: 769cc9dbfa9c79a6
+  zh: ba4ef979a090261e
+/deepseek-ai-dsh-auto-verify/model-experience/verification-feedback-injection/token-effect:
+  en: 45739c819dc91ed1
+  zh: 628307c686e9c754
+/deepseek-ai-dsh-auto-verify/model-experience/verification-feedback-injection/kv-cache-effect:
+  en: 01431ea3b28fd4f1
+  zh: dfbe9816d094ee32
+/deepseek-ai-dsh-auto-verify/known-limitations-and-deferred-work:
+  en: 62fd4b8afc6712bf
+  zh: 4fe818e18832bbee
+/deepseek-ai-dsh-auto-verify/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

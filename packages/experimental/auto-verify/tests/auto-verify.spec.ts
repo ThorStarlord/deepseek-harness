@@ -1,8 +1,15 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import CommandRuntime from '@deepseek-ai/dsh-commands'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import {
+  AutoVerifyService,
+  apply,
   extractEditedPaths,
   formatVerificationFeedback,
   isCodeFile,
@@ -11,6 +18,43 @@ import {
   truncateOutput,
   TurnVerifyTracker,
 } from '../src/index.ts'
+import type { AutoVerifyConfig, VerifyRunResult } from '../src/types.ts'
+
+const sessionId = 'session-auto-verify' as SessionId
+
+function createConfig(overrides: Partial<AutoVerifyConfig> = {}): AutoVerifyConfig {
+  return {
+    enabled: true,
+    runTypecheck: true,
+    runLint: true,
+    maxRetriesPerTurn: 2,
+    maxPackagesPerTurn: 3,
+    timeoutMs: 30_000,
+    maxOutputChars: 4_000,
+    ...overrides,
+  }
+}
+
+function createAgent(cwd = '/workspace'): { agent: Agent; injected: UserMessage[] } {
+  const injected: UserMessage[] = []
+  const agent = { id: sessionId } as Agent
+  Object.assign(agent, {
+    session: {
+      id: sessionId,
+      header: { cwd, origin: 'user' },
+      append: () => undefined,
+    },
+    inject(message: UserMessage) {
+      injected.push(message)
+    },
+  })
+  return { agent, injected }
+}
+
+function textOf(message: UserMessage | undefined): string {
+  if (message === undefined) return ''
+  return message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+}
 
 describe('auto-verify scope & tracker', () => {
   let workspaceRoot: string
@@ -29,12 +73,26 @@ describe('auto-verify scope & tracker', () => {
     expect(isCodeFile('README.md')).toBe(false)
     expect(isEditToolName('write_to_file')).toBe(true)
     expect(isEditToolName('replace_file_content')).toBe(true)
+    expect(isEditToolName('apply_patch')).toBe(true)
     expect(isEditToolName('read_file')).toBe(false)
   })
 
   it('extracts edited paths from common tool argument keys', () => {
     expect(extractEditedPaths({ TargetFile: 'packages/foo/src/a.ts' })).toEqual(['packages/foo/src/a.ts'])
     expect(extractEditedPaths({ path: 'packages/foo/src/b.ts' })).toEqual(['packages/foo/src/b.ts'])
+    expect(extractEditedPaths({ file_path: 'packages/foo/src/c.ts' })).toEqual(['packages/foo/src/c.ts'])
+    expect(extractEditedPaths({
+      input: [
+        '*** Begin Patch',
+        '*** Update File: packages/foo/src/d.ts',
+        '@@',
+        '-const value: number = 1',
+        '+const value: number = 2',
+        '*** Add File: packages/foo/README.md',
+        '+readme',
+        '*** End Patch',
+      ].join('\n'),
+    })).toEqual(['packages/foo/src/d.ts', 'packages/foo/README.md'])
     expect(extractEditedPaths(null)).toEqual([])
   })
 
@@ -54,16 +112,17 @@ describe('auto-verify scope & tracker', () => {
 
   it('tracks edited code files and per-turn retry counts', () => {
     const tracker = new TurnVerifyTracker()
-    tracker.recordEdits('sess-1', ['README.md', 'packages/a/src/index.ts', 'packages/a/src/index.ts'])
-    expect(tracker.peekEdits('sess-1')).toEqual(['packages/a/src/index.ts'])
-    expect(tracker.drainEdits('sess-1')).toEqual(['packages/a/src/index.ts'])
-    expect(tracker.drainEdits('sess-1')).toEqual([])
+    const trackerSession = 'sess-1' as SessionId
+    tracker.recordEdits(trackerSession, ['README.md', 'packages/a/src/index.ts', 'packages/a/src/index.ts'])
+    expect(tracker.peekEdits(trackerSession)).toEqual(['packages/a/src/index.ts'])
+    expect(tracker.drainEdits(trackerSession)).toEqual(['packages/a/src/index.ts'])
+    expect(tracker.drainEdits(trackerSession)).toEqual([])
 
-    expect(tracker.retriesUsed('sess-1', 1)).toBe(0)
-    expect(tracker.incrementRetry('sess-1', 1)).toBe(1)
-    expect(tracker.incrementRetry('sess-1', 1)).toBe(2)
-    tracker.clearSession('sess-1')
-    expect(tracker.retriesUsed('sess-1', 1)).toBe(0)
+    expect(tracker.retriesUsed(trackerSession, 1)).toBe(0)
+    expect(tracker.incrementRetry(trackerSession, 1)).toBe(1)
+    expect(tracker.incrementRetry(trackerSession, 1)).toBe(2)
+    tracker.clearSession(trackerSession)
+    expect(tracker.retriesUsed(trackerSession, 1)).toBe(0)
   })
 
   it('truncates long output and formats verification feedback clearly', () => {
@@ -86,5 +145,90 @@ describe('auto-verify scope & tracker', () => {
     )
     expect(msg).toContain('[Auto-verify gate — attempt 1/2]')
     expect(msg).toContain('TS2322')
+  })
+})
+
+describe('auto-verify service', () => {
+  it('stays silent when verification passes', async () => {
+    const ctx = new Context()
+    try {
+      const service = new AutoVerifyService(ctx, createConfig())
+      const { agent, injected } = createAgent()
+      const passing: VerifyRunResult = {
+        packagesChecked: ['packages/experimental/demo'],
+        failures: [],
+      }
+      const verifyFiles = vi.spyOn(service, 'verifyFiles').mockResolvedValue(passing)
+
+      service.recordEdits(sessionId, ['packages/experimental/demo/src/index.ts'])
+      await expect(service.verifyOnTurnStopping(agent, 1)).resolves.toEqual(passing)
+      expect(verifyFiles).toHaveBeenCalledWith(
+        '/workspace',
+        ['packages/experimental/demo/src/index.ts'],
+        undefined,
+      )
+      expect(injected).toHaveLength(0)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('injects auto-verify feedback for each failed attempt until the retry budget is exhausted', async () => {
+    const ctx = new Context()
+    try {
+      const service = new AutoVerifyService(ctx, createConfig({ maxRetriesPerTurn: 2 }))
+      const { agent, injected } = createAgent()
+      const failing: VerifyRunResult = {
+        packagesChecked: ['packages/experimental/demo'],
+        failures: [{
+          kind: 'typecheck',
+          packageDir: 'packages/experimental/demo',
+          command: 'pnpm exec tsc -p packages/experimental/demo/tsconfig.json --noEmit',
+          exitCode: 2,
+          output: 'error TS2322: Type string is not assignable to type number.',
+        }],
+      }
+      const verifyFiles = vi.spyOn(service, 'verifyFiles').mockResolvedValue(failing)
+
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        service.recordEdits(sessionId, ['packages/experimental/demo/src/index.ts'])
+        await expect(service.verifyOnTurnStopping(agent, 7)).resolves.toEqual(failing)
+        expect(injected).toHaveLength(attempt)
+        const message = injected.at(-1)
+        expect(message?.source).toEqual({ kind: 'auto-verify' })
+        const feedback = textOf(message)
+        expect(feedback).toContain(`[Auto-verify gate — attempt ${attempt}/2]`)
+        expect(feedback).toContain('TS2322')
+      }
+
+      service.recordEdits(sessionId, ['packages/experimental/demo/src/index.ts'])
+      await expect(service.verifyOnTurnStopping(agent, 7)).resolves.toEqual(failing)
+      expect(verifyFiles).toHaveBeenCalledTimes(3)
+      expect(injected).toHaveLength(2)
+      expect(textOf(injected.at(-1))).not.toContain('attempt 3/2')
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reports configuration and pending edit count through /verify status', async () => {
+    const ctx = new Context()
+    try {
+      await ctx.plugin(CommandRuntime)
+      apply(ctx, createConfig({ maxRetriesPerTurn: 2, maxPackagesPerTurn: 3 }))
+      const { agent } = createAgent()
+      const execution = await ctx.commands.execute(agent, '/verify status', [], new AbortController().signal)
+      expect(execution?.result).toMatchObject({
+        kind: 'success',
+        text: [
+          'Auto-verify: enabled',
+          'Checks: typecheck=true, lint=true',
+          'Limits: maxRetriesPerTurn=2, maxPackagesPerTurn=3',
+          'Pending edited code files: 0',
+        ].join('\n'),
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 })

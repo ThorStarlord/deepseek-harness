@@ -571,6 +571,7 @@
       "@deepseek-ai/dsh-attachment": ["./packages/attachment/attachment/src"],
       "@deepseek-ai/dsh-attachment-local": ["./packages/attachment/attachment-local/src"],
       "@deepseek-ai/dsh-authorization": ["./packages/credentials/authorization/src"],
+      "@deepseek-ai/dsh-auto-verify": ["./packages/experimental/auto-verify/src"],
       "@deepseek-ai/dsh-auxiliary-model": ["./packages/llm/auxiliary-model/src"],
       "@deepseek-ai/dsh-base": ["./packages/bundle/base/src"],
       "@deepseek-ai/dsh-bash-local": ["./packages/shell/bash-local/src"],

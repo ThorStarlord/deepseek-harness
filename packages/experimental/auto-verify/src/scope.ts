@@ -1,5 +1,6 @@
 import { access } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 
 const CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
 
@@ -12,6 +13,7 @@ const EDIT_TOOL_NAMES = new Set([
   'write',
   'edit',
   'patch',
+  'apply_patch',
 ])
 
 /**
@@ -37,16 +39,28 @@ export function isCodeFile(filePath: string): boolean {
 /**
  * Extract candidate file paths from a tool's arguments object.
  * @param args - raw tool arguments.
- * @returns non-empty path strings found in common path fields.
+ * @returns non-empty path strings found in common path fields or `apply_patch` headers.
  */
 export function extractEditedPaths(args: unknown): string[] {
   if (typeof args !== 'object' || args === null) return []
   const record = args as Record<string, unknown>
   const paths: string[] = []
-  for (const key of ['path', 'filePath', 'targetFile', 'TargetFile', 'AbsolutePath', 'file']) {
+  const seen = new Set<string>()
+  const add = (value: string): void => {
+    const trimmed = value.trim()
+    if (trimmed.length === 0 || seen.has(trimmed)) return
+    seen.add(trimmed)
+    paths.push(trimmed)
+  }
+  for (const key of ['path', 'filePath', 'file_path', 'targetFile', 'TargetFile', 'AbsolutePath', 'file']) {
     const val = record[key]
-    if (typeof val === 'string' && val.trim().length > 0) {
-      paths.push(val.trim())
+    if (typeof val === 'string') add(val)
+  }
+  const patch = record['input']
+  if (typeof patch === 'string') {
+    for (const line of patch.split(/\r?\n/)) {
+      const match = /^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/.exec(line)
+      if (match?.[1] !== undefined) add(match[1])
     }
   }
   return paths
@@ -94,7 +108,7 @@ export async function resolveOwningPackage(
 }
 
 /**
- * Truncate diagnostic output to `maxChars` while preserving the end of the log.
+ * Truncate diagnostic output to `maxChars` while preserving the start of the log.
  * @param text - raw combined stdout/stderr text.
  * @param maxChars - maximum characters to retain.
  * @returns trimmed diagnostic text.
@@ -110,7 +124,7 @@ export function truncateOutput(text: string, maxChars: number): string {
  * Tracks edited file paths and automatic self-healing retry counts per session/turn.
  */
 export class TurnVerifyTracker {
-  readonly #editedBySession = new Map<string, Set<string>>()
+  readonly #editedBySession = new Map<SessionId, Set<string>>()
   readonly #retriesByTurn = new Map<string, number>()
 
   /**
@@ -118,7 +132,7 @@ export class TurnVerifyTracker {
    * @param sessionId - session identifier.
    * @param paths - edited file paths.
    */
-  recordEdits(sessionId: string, paths: readonly string[]): void {
+  recordEdits(sessionId: SessionId, paths: readonly string[]): void {
     let set = this.#editedBySession.get(sessionId)
     if (!set) {
       set = new Set()
@@ -134,7 +148,7 @@ export class TurnVerifyTracker {
    * @param sessionId - session identifier.
    * @returns unique edited code file paths since the last drain.
    */
-  drainEdits(sessionId: string): string[] {
+  drainEdits(sessionId: SessionId): string[] {
     const set = this.#editedBySession.get(sessionId)
     if (!set || set.size === 0) return []
     const files = [...set]
@@ -147,7 +161,7 @@ export class TurnVerifyTracker {
    * @param sessionId - session identifier.
    * @returns unique edited code file paths.
    */
-  peekEdits(sessionId: string): string[] {
+  peekEdits(sessionId: SessionId): string[] {
     const set = this.#editedBySession.get(sessionId)
     return set ? [...set] : []
   }
@@ -158,7 +172,7 @@ export class TurnVerifyTracker {
    * @param turn - turn number.
    * @returns retry count used so far.
    */
-  retriesUsed(sessionId: string, turn: number): number {
+  retriesUsed(sessionId: SessionId, turn: number): number {
     return this.#retriesByTurn.get(`${sessionId}:${turn}`) ?? 0
   }
 
@@ -168,7 +182,7 @@ export class TurnVerifyTracker {
    * @param turn - turn number.
    * @returns updated retry count.
    */
-  incrementRetry(sessionId: string, turn: number): number {
+  incrementRetry(sessionId: SessionId, turn: number): number {
     const key = `${sessionId}:${turn}`
     const next = (this.#retriesByTurn.get(key) ?? 0) + 1
     this.#retriesByTurn.set(key, next)
@@ -179,7 +193,7 @@ export class TurnVerifyTracker {
    * Evict all tracked state for a disposed session.
    * @param sessionId - session identifier.
    */
-  clearSession(sessionId: string): void {
+  clearSession(sessionId: SessionId): void {
     this.#editedBySession.delete(sessionId)
     const prefix = `${sessionId}:`
     for (const key of this.#retriesByTurn.keys()) {

@@ -6,18 +6,24 @@ import type { AutoVerifyConfig, VerifyFailure, VerifyRunResult } from './types.t
 async function runCommand(
   ctx: Context,
   cwd: string,
-  argv: string[],
+  argv: readonly [string, ...string[]],
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<{ exitCode: number | null; output: string }> {
+  signal?.throwIfAborted()
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(new Error(`Timed out after ${timeoutMs}ms`)), timeoutMs)
-  const onParentAbort = () => controller.abort(signal?.reason)
+  const timer = setTimeout(() => {
+    controller.abort(new Error(`Timed out after ${timeoutMs}ms`))
+  }, timeoutMs)
+  const onParentAbort = (): void => {
+    controller.abort(signal?.reason)
+  }
   signal?.addEventListener('abort', onParentAbort, { once: true })
 
   try {
+    const program = await ctx.subprocess.resolveExecutable(argv[0], undefined, controller.signal)
     const child = ctx.subprocess.spawn({
-      argv,
+      argv: [program, ...argv.slice(1)],
       cwd,
       stdio: {
         stdin: 'ignore',
@@ -27,9 +33,16 @@ async function runCommand(
       graceMs: 1_000,
       signal: controller.signal,
     })
-    const outcome = await child.done
-    const combined = [outcome.stdout ?? '', outcome.stderr ?? ''].filter(Boolean).join('\n')
-    return { exitCode: outcome.exitCode, output: combined }
+    try {
+      const outcome = await child.done
+      const stdout = child.collected.stdout?.readFrom(0).text ?? ''
+      const stderr = child.collected.stderr?.readFrom(0).text ?? ''
+      const combined = [stdout, stderr].filter(text => text.length > 0).join('\n')
+      return { exitCode: outcome.exitCode, output: combined }
+    } finally {
+      child.terminate()
+      await child.waitForExit()
+    }
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', onParentAbort)
@@ -60,7 +73,7 @@ export async function runPackageChecks(
     signal?.throwIfAborted()
 
     if (config.runTypecheck) {
-      const argv = ['pnpm', 'exec', 'tsc', '-p', `${pkgDir}/tsconfig.json`, '--noEmit']
+      const argv: [string, ...string[]] = ['pnpm', 'exec', 'tsc', '-p', `${pkgDir}/tsconfig.json`, '--noEmit']
       const res = await runCommand(ctx, workspaceRoot, argv, config.timeoutMs, signal)
       if (res.exitCode !== 0) {
         failures.push({
@@ -74,7 +87,7 @@ export async function runPackageChecks(
     }
 
     if (config.runLint) {
-      const argv = ['pnpm', 'exec', 'oxlint', pkgDir]
+      const argv: [string, ...string[]] = ['pnpm', 'exec', 'oxlint', pkgDir]
       const res = await runCommand(ctx, workspaceRoot, argv, config.timeoutMs, signal)
       if (res.exitCode !== 0) {
         failures.push({

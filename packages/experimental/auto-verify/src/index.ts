@@ -10,7 +10,8 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { CommandDefinitionId, type CommandInvocation, type CommandResult } from '@deepseek-ai/dsh-commands'
-import { createUserMessage } from '@deepseek-ai/dsh-session'
+import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
 import { formatVerificationFeedback, runPackageChecks } from './runner.ts'
@@ -56,6 +57,13 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    /** Verification feedback injected by the auto-verify gate. */
+    'auto-verify': { kind: 'auto-verify' }
+  }
+}
+
 const VERIFY_USAGE = 'Usage: /verify [status | run]'
 
 /**
@@ -85,7 +93,7 @@ export class AutoVerifyService extends Service {
    * @param sessionId - session identifier.
    * @param paths - edited file paths.
    */
-  recordEdits(sessionId: string, paths: readonly string[]): void {
+  recordEdits(sessionId: SessionId, paths: readonly string[]): void {
     this.#tracker.recordEdits(sessionId, paths)
   }
 
@@ -136,8 +144,8 @@ export class AutoVerifyService extends Service {
 
     const used = this.#tracker.retriesUsed(agent.session.id, turn)
     if (used >= this.#config.maxRetriesPerTurn) {
-      this.ctx.logger('auto-verify').warn(
-        'Auto-verify retry budget exhausted (%d/%d) for session %s turn %d',
+      this.ctx.logger.warn(
+        'auto-verify: retry budget exhausted (%d/%d) for session %s turn %d',
         used,
         this.#config.maxRetriesPerTurn,
         agent.session.id,
@@ -150,8 +158,10 @@ export class AutoVerifyService extends Service {
     const feedback = formatVerificationFeedback(result.failures, attempt, this.#config.maxRetriesPerTurn)
     agent.inject(
       createUserMessage(
-        [{ type: 'text', text: feedback }],
-        { kind: 'auto-verify' } as never,
+        {
+          content: [{ type: 'text', text: feedback }],
+          source: { kind: 'auto-verify' },
+        },
       ),
     )
     return result
@@ -162,7 +172,7 @@ export class AutoVerifyService extends Service {
    * @param sessionId - session identifier.
    * @returns tracked file paths.
    */
-  peekEdits(sessionId: string): string[] {
+  peekEdits(sessionId: SessionId): string[] {
     return this.#tracker.peekEdits(sessionId)
   }
 }
@@ -226,17 +236,14 @@ export function apply(ctx: Context, config: AutoVerifyConfig): void {
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const out = await next()
     try {
-      const toolName = (exec as { name?: string }).name
-      const agent = (exec as { agent?: Agent }).agent
-      const isError = Boolean((result as { isError?: unknown } | undefined)?.isError)
-      if (agent && toolName && isEditToolName(toolName) && !isError) {
-        const paths = extractEditedPaths((exec as { arguments?: unknown }).arguments)
+      if (exec.agent && isEditToolName(exec.name) && !result.isError) {
+        const paths = extractEditedPaths(exec.arguments)
         if (paths.length > 0) {
-          service.recordEdits(agent.session.id, paths)
+          service.recordEdits(exec.agent.session.id, paths)
         }
       }
     } catch (error) {
-      ctx.logger('auto-verify').warn('Failed to record edit in tools/post-execute: %s', String(error))
+      ctx.logger.warn('auto-verify: failed to record edit in tools/post-execute: %s', String(error))
     }
     return out
   })
@@ -245,7 +252,7 @@ export function apply(ctx: Context, config: AutoVerifyConfig): void {
     try {
       await service.verifyOnTurnStopping(agent, turn, signal)
     } catch (error) {
-      ctx.logger('auto-verify').warn('Auto-verify failed on agent/turn-stopping: %s', String(error))
+      ctx.logger.warn('auto-verify: failed on agent/turn-stopping: %s', String(error))
     }
   })
 
