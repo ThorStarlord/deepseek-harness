@@ -29,6 +29,7 @@ export {
   extractEditedPaths,
   isCodeFile,
   isEditToolName,
+  resolveExecutionRoot,
   resolveOwningPackage,
   truncateOutput,
   TurnVerifyTracker,

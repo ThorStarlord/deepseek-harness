@@ -14,6 +14,7 @@ import {
   formatVerificationFeedback,
   isCodeFile,
   isEditToolName,
+  resolveExecutionRoot,
   resolveOwningPackage,
   truncateOutput,
   TurnVerifyTracker,
@@ -230,5 +231,21 @@ describe('auto-verify service', () => {
     } finally {
       await ctx.fiber.dispose()
     }
+  })
+
+  it('resolves nested worktree roots so oxlint and tsc run from the worktree root', () => {
+    const repoRoot = join(tmpdir(), 'dsh-main-repo')
+    expect(resolveExecutionRoot(repoRoot, 'packages/experimental/memory')).toEqual({
+      cwd: repoRoot,
+      packageDir: 'packages/experimental/memory',
+    })
+    expect(resolveExecutionRoot(repoRoot, '.worktrees/memory/packages/experimental/memory')).toEqual({
+      cwd: join(repoRoot, '.worktrees', 'memory'),
+      packageDir: 'packages/experimental/memory',
+    })
+    expect(resolveExecutionRoot(repoRoot, '.agents/worktrees/exp/packages/experimental/hooks')).toEqual({
+      cwd: join(repoRoot, '.agents', 'worktrees', 'exp'),
+      packageDir: 'packages/experimental/hooks',
+    })
   })
 })

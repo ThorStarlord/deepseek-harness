@@ -107,6 +107,32 @@ export async function resolveOwningPackage(
   return undefined
 }
 
+const WORKTREE_PREFIX_RE = /^((?:\.agents\/)?\.?worktrees\/[^/]+)\/(.+)$/
+
+/**
+ * Resolve the effective subprocess `cwd` and relative `packageDir` for a package.
+ * When `packageDir` lives inside a nested git worktree (e.g. `.worktrees/<name>/...`),
+ * returns that worktree's root as `cwd` and the worktree-relative package path so
+ * tools like `oxlint` do not treat the worktree's root config as a nested config.
+ * @param workspaceRoot - absolute workspace directory.
+ * @param packageDir - workspace-relative package directory (POSIX separators).
+ * @returns effective `cwd` and `packageDir` for running checks.
+ */
+export function resolveExecutionRoot(
+  workspaceRoot: string,
+  packageDir: string,
+): { cwd: string; packageDir: string } {
+  const normalized = packageDir.replace(/\\/g, '/')
+  const match = WORKTREE_PREFIX_RE.exec(normalized)
+  if (!match?.[1] || !match[2]) {
+    return { cwd: resolve(workspaceRoot), packageDir: normalized }
+  }
+  return {
+    cwd: resolve(workspaceRoot, match[1]),
+    packageDir: match[2],
+  }
+}
+
 /**
  * Truncate diagnostic output to `maxChars` while preserving the start of the log.
  * @param text - raw combined stdout/stderr text.

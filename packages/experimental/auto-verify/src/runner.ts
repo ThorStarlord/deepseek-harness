@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-subprocess'
-import { truncateOutput } from './scope.ts'
+import { resolveExecutionRoot, truncateOutput } from './scope.ts'
 import type { AutoVerifyConfig, VerifyFailure, VerifyRunResult } from './types.ts'
 
 async function runCommand(
@@ -71,10 +71,11 @@ export async function runPackageChecks(
 
   for (const pkgDir of capped) {
     signal?.throwIfAborted()
+    const target = resolveExecutionRoot(workspaceRoot, pkgDir)
 
     if (config.runTypecheck) {
-      const argv: [string, ...string[]] = ['pnpm', 'exec', 'tsc', '-p', `${pkgDir}/tsconfig.json`, '--noEmit']
-      const res = await runCommand(ctx, workspaceRoot, argv, config.timeoutMs, signal)
+      const argv: [string, ...string[]] = ['pnpm', 'exec', 'tsc', '-p', `${target.packageDir}/tsconfig.json`, '--noEmit']
+      const res = await runCommand(ctx, target.cwd, argv, config.timeoutMs, signal)
       if (res.exitCode !== 0) {
         failures.push({
           kind: 'typecheck',
@@ -87,8 +88,8 @@ export async function runPackageChecks(
     }
 
     if (config.runLint) {
-      const argv: [string, ...string[]] = ['pnpm', 'exec', 'oxlint', pkgDir]
-      const res = await runCommand(ctx, workspaceRoot, argv, config.timeoutMs, signal)
+      const argv: [string, ...string[]] = ['pnpm', 'exec', 'oxlint', target.packageDir]
+      const res = await runCommand(ctx, target.cwd, argv, config.timeoutMs, signal)
       if (res.exitCode !== 0) {
         failures.push({
           kind: 'lint',
