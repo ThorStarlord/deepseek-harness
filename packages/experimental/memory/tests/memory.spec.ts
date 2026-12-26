@@ -83,6 +83,12 @@ const codenameEntry = {
   content: 'The release codename for this workspace is Moonlit Otter.',
 }
 
+const parkedBranchEntry = {
+  id: 'parked-superagent-supervision-fixes',
+  tags: ['git', 'review', 'home-activity'],
+  content: 'Branch claude/superagent-supervision-fixes has staged changes in packages/interaction/command-home-activity. Review them to decide whether to finish, rebase onto master, or archive; keep the main checkout read-only.',
+}
+
 describe('memory store & Hermes trivial-prompt gate', () => {
   let workspaceRoot: string
 
@@ -298,6 +304,32 @@ describe('memory pre-step prefetch', () => {
         expect(decision.messages).toHaveLength(1)
         expect(decision.messages[0]).toBe(prompt)
       }
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('does not prefetch for an unrelated prompt that only shares stop words', async () => {
+    await upsertEntry(workspaceRoot, '.agents/memory.md', parkedBranchEntry, 200)
+    const { ctx } = await mountMemory()
+    try {
+      const agent = createAgent(workspaceRoot, 'session-prefetch-stop-words')
+      const prompt = createUserMessage({
+        content: [{ type: 'text', text: 'Please update the exporter to include the new tests in this directory.' }],
+        source: { kind: 'user' },
+      })
+      const decision = await ctx.waterfall('agent/pre-step', {
+        agent,
+        messages: [prompt],
+        turn: 1,
+        step: 1,
+        signal: new AbortController().signal,
+        modelSelection: { provider: 'mock', model: 'mock' },
+      }, async () => ({ kind: 'enter' as const, messages: [prompt] }))
+
+      expect(decision.kind).toBe('enter')
+      if (decision.kind !== 'enter') throw new Error('expected enter decision')
+      expect(decision.messages).toEqual([prompt])
     } finally {
       await ctx.fiber.dispose()
     }

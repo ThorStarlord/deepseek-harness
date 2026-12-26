@@ -13,8 +13,20 @@ const TRIVIAL_PROMPT_RE = new RegExp(
 )
 
 const STOP_WORDS = new Set([
-  'the', 'and', 'for', 'that', 'this', 'with', 'from', 'have', 'what', 'when',
-  'where', 'which', 'about', 'into', 'your', 'please', 'could', 'would', 'should',
+  'a', 'about', 'above', 'after', 'again', 'against', 'all', 'also', 'am', 'an',
+  'and', 'any', 'are', 'as', 'at', 'be', 'because', 'been', 'before', 'being',
+  'below', 'between', 'both', 'but', 'by', 'can', 'could', 'did', 'do', 'does',
+  'doing', 'done', 'down', 'during', 'each', 'either', 'every', 'for', 'from',
+  'had', 'has', 'have', 'having', 'he', 'her', 'here', 'hers', 'him', 'his',
+  'how', 'if', 'in', 'into', 'is', 'it', 'its', 'just', 'may', 'me', 'might',
+  'more', 'most', 'much', 'must', 'my', 'neither', 'no', 'nor', 'not', 'of',
+  'off', 'on', 'once', 'only', 'or', 'other', 'others', 'our', 'ours', 'out',
+  'over', 'own', 'per', 'please', 'same', 'she', 'should', 'so', 'some', 'such',
+  'than', 'that', 'the', 'their', 'theirs', 'them', 'then', 'there', 'these',
+  'they', 'this', 'those', 'through', 'to', 'too', 'under', 'until', 'up',
+  'upon', 'us', 'very', 'via', 'was', 'we', 'were', 'what', 'when', 'where',
+  'whether', 'which', 'while', 'who', 'whom', 'whose', 'why', 'will', 'with',
+  'within', 'without', 'would', 'you', 'your', 'yours',
 ])
 
 /**
