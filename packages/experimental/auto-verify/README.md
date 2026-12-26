@@ -33,7 +33,7 @@ Mounting the row requires the `commands` and `subprocess` services.
 
 ### What it does
 
-Successful `write`, `edit`, and `apply_patch` calls record edited code files for the session. When a turn is stopping, the service resolves each file to its nearest workspace package containing `package.json` and `tsconfig.json`, runs scoped `tsc --noEmit` and/or `oxlint` for up to `maxPackagesPerTurn` packages, and injects failures back to the agent while the retry budget allows. Markdown and other non-code edits do not schedule checks.
+Successful `write`, `edit`, and `apply_patch` calls record edited code files for the session. When a turn is stopping, the service resolves each file to its nearest workspace package containing `package.json` and `tsconfig.json`, runs scoped `tsc --noEmit` and/or `oxlint` for up to `maxPackagesPerTurn` packages, and injects failures back to the agent while the retry budget allows. Edited root `scripts/*.ts` files use a file-scoped `oxlint --type-aware --type-check` check instead of a package tsc project. Markdown and other non-code edits do not schedule checks.
 
 Use `/verify status` to inspect settings and the pending edited-code count, and `/verify run` to check the pending files manually.
 

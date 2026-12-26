@@ -16,6 +16,8 @@ import {
   isEditToolName,
   resolveExecutionRoot,
   resolveOwningPackage,
+  resolveStandaloneScriptFile,
+  standaloneScriptArgv,
   truncateOutput,
   TurnVerifyTracker,
 } from '../src/index.ts'
@@ -111,6 +113,33 @@ describe('auto-verify scope & tracker', () => {
     expect(await resolveOwningPackage(workspaceRoot, '../outside.ts')).toBeUndefined()
   })
 
+  it('resolves root and nested-worktree script files for standalone checks', async () => {
+    await writeFile(join(workspaceRoot, 'package.json'), '{}', 'utf8')
+    await writeFile(join(workspaceRoot, 'tsconfig.json'), '{}', 'utf8')
+    await mkdir(join(workspaceRoot, 'scripts'), { recursive: true })
+    await writeFile(join(workspaceRoot, 'scripts', 'tool.ts'), 'export {}\n', 'utf8')
+    await writeFile(join(workspaceRoot, 'scripts', 'notes.md'), 'notes\n', 'utf8')
+
+    expect(await resolveStandaloneScriptFile(workspaceRoot, 'scripts/tool.ts')).toBe('scripts/tool.ts')
+    expect(await resolveStandaloneScriptFile(workspaceRoot, 'scripts/notes.md')).toBeUndefined()
+
+    const worktree = join(workspaceRoot, '.worktrees', 'demo')
+    await mkdir(join(worktree, 'scripts'), { recursive: true })
+    await writeFile(join(worktree, 'package.json'), '{}', 'utf8')
+    await writeFile(join(worktree, 'tsconfig.json'), '{}', 'utf8')
+    await writeFile(join(worktree, 'scripts', 'nested.ts'), 'export {}\n', 'utf8')
+    expect(await resolveStandaloneScriptFile(workspaceRoot, '.worktrees/demo/scripts/nested.ts')).toBe(
+      '.worktrees/demo/scripts/nested.ts',
+    )
+    expect(resolveExecutionRoot(workspaceRoot, '.worktrees/demo/scripts/nested.ts')).toEqual({
+      cwd: worktree,
+      packageDir: 'scripts/nested.ts',
+    })
+    expect(standaloneScriptArgv('scripts/tool.ts')).toEqual([
+      'pnpm', 'exec', 'oxlint', 'scripts/tool.ts', '--type-aware', '--type-check',
+    ])
+  })
+
   it('tracks edited code files and per-turn retry counts', () => {
     const tracker = new TurnVerifyTracker()
     const trackerSession = 'sess-1' as SessionId
@@ -150,6 +179,47 @@ describe('auto-verify scope & tracker', () => {
 })
 
 describe('auto-verify service', () => {
+  it('routes an edited root script to one focused type-aware check', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-auto-verify-script-'))
+    const ctx = new Context()
+    try {
+      await mkdir(join(workspaceRoot, 'scripts'), { recursive: true })
+      await writeFile(join(workspaceRoot, 'package.json'), '{}', 'utf8')
+      await writeFile(join(workspaceRoot, 'tsconfig.json'), '{}', 'utf8')
+      await writeFile(join(workspaceRoot, 'scripts', 'tool.ts'), 'export {}\n', 'utf8')
+      const calls: Array<{ argv: readonly string[]; cwd: string }> = []
+      ctx.provide('subprocess', {
+        async resolveExecutable() {
+          return 'pnpm'
+        },
+        spawn(options: { argv: readonly string[]; cwd: string }) {
+          calls.push({ argv: options.argv, cwd: options.cwd })
+          return {
+            done: Promise.resolve({ exitCode: 0 }),
+            collected: {
+              stdout: { readFrom: () => ({ text: '' }) },
+              stderr: { readFrom: () => ({ text: '' }) },
+            },
+            terminate: () => undefined,
+            waitForExit: async () => undefined,
+          }
+        },
+      } as never)
+      const service = new AutoVerifyService(ctx, createConfig())
+
+      const result = await service.verifyFiles(workspaceRoot, ['scripts/tool.ts'])
+
+      expect(result).toEqual({ packagesChecked: ['scripts/tool.ts'], failures: [] })
+      expect(calls).toEqual([{
+        argv: ['pnpm', 'exec', 'oxlint', 'scripts/tool.ts', '--type-aware', '--type-check'],
+        cwd: workspaceRoot,
+      }])
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(workspaceRoot, { recursive: true, force: true })
+    }
+  })
+
   it('stays silent when verification passes', async () => {
     const ctx = new Context()
     try {

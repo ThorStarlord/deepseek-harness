@@ -107,6 +107,32 @@ export async function resolveOwningPackage(
   return undefined
 }
 
+/**
+ * Resolve an edited root-level script file for fast per-file verification.
+ * These files have no owning package manifest but are covered by the root
+ * workspace's type-aware oxlint configuration.
+ * @param workspaceRoot - absolute workspace root.
+ * @param filePath - absolute or workspace-relative edited file path.
+ * @returns normalized workspace-relative script path, or `undefined` when the file is not a root script.
+ */
+export async function resolveStandaloneScriptFile(
+  workspaceRoot: string,
+  filePath: string,
+): Promise<string | undefined> {
+  const root = resolve(workspaceRoot)
+  const absFile = isAbsolute(filePath) ? resolve(filePath) : resolve(root, filePath)
+  const rel = relative(root, absFile)
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) return undefined
+
+  const normalized = rel.replace(/\\/g, '/')
+  const target = resolveExecutionRoot(root, normalized)
+  if (!target.packageDir.startsWith('scripts/') || !target.packageDir.endsWith('.ts')) return undefined
+  if (!(await exists(resolve(target.cwd, 'package.json'))) || !(await exists(resolve(target.cwd, 'tsconfig.json')))) {
+    return undefined
+  }
+  return normalized
+}
+
 const WORKTREE_PREFIX_RE = /^((?:\.agents\/)?\.?worktrees\/[^/]+)\/(.+)$/
 
 /**

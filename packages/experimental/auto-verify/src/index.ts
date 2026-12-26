@@ -14,23 +14,34 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tools'
-import { formatVerificationFeedback, runPackageChecks } from './runner.ts'
+import {
+  formatVerificationFeedback,
+  runPackageChecks,
+  runStandaloneFileChecks,
+} from './runner.ts'
 import {
   extractEditedPaths,
   isEditToolName,
   resolveOwningPackage,
+  resolveStandaloneScriptFile,
   TurnVerifyTracker,
 } from './scope.ts'
 import type { AutoVerifyConfig, VerifyRunResult } from './types.ts'
 
 export type * from './types.ts'
-export { formatVerificationFeedback, runPackageChecks } from './runner.ts'
+export {
+  formatVerificationFeedback,
+  runPackageChecks,
+  runStandaloneFileChecks,
+  standaloneScriptArgv,
+} from './runner.ts'
 export {
   extractEditedPaths,
   isCodeFile,
   isEditToolName,
   resolveExecutionRoot,
   resolveOwningPackage,
+  resolveStandaloneScriptFile,
   truncateOutput,
   TurnVerifyTracker,
 } from './scope.ts'
@@ -111,12 +122,33 @@ export class AutoVerifyService extends Service {
     signal?: AbortSignal,
   ): Promise<VerifyRunResult> {
     const pkgSet = new Set<string>()
+    const scriptSet = new Set<string>()
     for (const filePath of editedPaths) {
       const pkg = await resolveOwningPackage(workspaceRoot, filePath)
-      if (pkg) pkgSet.add(pkg)
+      if (pkg) {
+        pkgSet.add(pkg)
+        continue
+      }
+      const script = await resolveStandaloneScriptFile(workspaceRoot, filePath)
+      if (script) scriptSet.add(script)
     }
-    if (pkgSet.size === 0) return { packagesChecked: [], failures: [] }
-    return runPackageChecks(this.ctx, workspaceRoot, [...pkgSet].sort(), this.#config, signal)
+    if (pkgSet.size === 0 && scriptSet.size === 0) return { packagesChecked: [], failures: [] }
+
+    const packages = [...pkgSet].sort()
+    const packageResult = await runPackageChecks(this.ctx, workspaceRoot, packages, this.#config, signal)
+    const remaining = Math.max(0, this.#config.maxPackagesPerTurn - packageResult.packagesChecked.length)
+    const scripts = [...scriptSet].sort().slice(0, remaining)
+    const scriptResult = await runStandaloneFileChecks(
+      this.ctx,
+      workspaceRoot,
+      scripts,
+      this.#config,
+      signal,
+    )
+    return {
+      packagesChecked: [...packageResult.packagesChecked, ...scriptResult.packagesChecked],
+      failures: [...packageResult.failures, ...scriptResult.failures],
+    }
   }
 
   /**

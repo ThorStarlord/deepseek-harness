@@ -33,7 +33,7 @@ kind: "package-bundle"
 
 ### 功能
 
-成功的 `write`、`edit` 和 `apply_patch` 调用会为会话记录已编辑的代码文件。在回合即将结束时，服务会把每个文件解析到最近的、同时包含 `package.json` 和 `tsconfig.json` 的工作区包，对最多 `maxPackagesPerTurn` 个包运行范围化的 `tsc --noEmit` 和/或 `oxlint`，并在重试预算允许时把失败反馈注入回智能体。Markdown 与其他非代码编辑不会安排检查。
+成功的 `write`、`edit` 和 `apply_patch` 调用会为会话记录已编辑的代码文件。在回合即将结束时，服务会把每个文件解析到最近的、同时包含 `package.json` 和 `tsconfig.json` 的工作区包，对最多 `maxPackagesPerTurn` 个包运行范围化的 `tsc --noEmit` 和/或 `oxlint`，并在重试预算允许时把失败反馈注入回智能体。被编辑的根目录 `scripts/*.ts` 文件改为运行范围化的 `oxlint --type-aware --type-check` 检查，而不是包级 tsc 项目。Markdown 与其他非代码编辑不会安排检查。
 
 使用 `/verify status` 检查设置与待处理编辑代码数量，使用 `/verify run` 手动检查这些待处理文件。
 

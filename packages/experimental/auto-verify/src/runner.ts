@@ -106,6 +106,57 @@ export async function runPackageChecks(
 }
 
 /**
+ * Build the focused type-aware lint command for a root-level script.
+ * @param filePath - workspace-relative script path.
+ * @returns command argv passed to the workspace package runner.
+ */
+export function standaloneScriptArgv(filePath: string): [string, ...string[]] {
+  return ['pnpm', 'exec', 'oxlint', filePath, '--type-aware', '--type-check']
+}
+
+/**
+ * Run focused type-aware lint checks for edited root-level script files.
+ * These files are outside package-level tsc projects; oxlint's type-check mode
+ * supplies both file-scoped lint and TypeScript diagnostics without scanning
+ * the whole repository program.
+ * @param ctx - Cordis context providing `ctx.subprocess`.
+ * @param workspaceRoot - absolute workspace root.
+ * @param filePaths - workspace-relative script paths.
+ * @param config - validated plugin configuration.
+ * @param signal - optional cancellation signal.
+ * @returns checked script paths and any failures.
+ */
+export async function runStandaloneFileChecks(
+  ctx: Context,
+  workspaceRoot: string,
+  filePaths: readonly string[],
+  config: AutoVerifyConfig,
+  signal?: AbortSignal,
+): Promise<VerifyRunResult> {
+  if (!config.runLint && !config.runTypecheck) return { packagesChecked: [], failures: [] }
+  const capped = filePaths.slice(0, config.maxPackagesPerTurn)
+  const failures: VerifyFailure[] = []
+
+  for (const filePath of capped) {
+    signal?.throwIfAborted()
+    const target = resolveExecutionRoot(workspaceRoot, filePath)
+    const argv = standaloneScriptArgv(target.packageDir)
+    const res = await runCommand(ctx, target.cwd, argv, config.timeoutMs, signal)
+    if (res.exitCode !== 0) {
+      failures.push({
+        kind: 'lint',
+        packageDir: filePath,
+        command: argv.join(' '),
+        exitCode: res.exitCode,
+        output: truncateOutput(res.output || '(no output)', config.maxOutputChars),
+      })
+    }
+  }
+
+  return { packagesChecked: capped, failures }
+}
+
+/**
  * Format verification failures into a concise self-healing prompt injected back into the agent.
  * @param failures - non-empty list of verification failures.
  * @param attempt - current retry attempt number (1-indexed).
