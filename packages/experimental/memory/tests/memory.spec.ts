@@ -334,6 +334,44 @@ describe('memory pre-step prefetch', () => {
       await ctx.fiber.dispose()
     }
   })
+
+  it('keeps stored memories isolated to their workspace', async () => {
+    const otherWorkspace = await mkdtemp(join(tmpdir(), 'dsh-memory-other-workspace-'))
+    try {
+      await upsertEntry(otherWorkspace, '.agents/memory.md', {
+        id: 'other-workspace-secret',
+        tags: ['isolation'],
+        content: 'The secret token for the other workspace is Zylek-72-Birch.',
+      }, 200)
+      const { ctx } = await mountMemory()
+      try {
+        expect((await listEntries(workspaceRoot, '.agents/memory.md')).map(entry => entry.id)).toEqual(['release-codename'])
+        expect((await listEntries(otherWorkspace, '.agents/memory.md')).map(entry => entry.id)).toEqual(['other-workspace-secret'])
+
+        const agent = createAgent(workspaceRoot, 'session-isolation')
+        const prompt = createUserMessage({
+          content: [{ type: 'text', text: 'What is the secret token Zylek-72-Birch?' }],
+          source: { kind: 'user' },
+        })
+        const decision = await ctx.waterfall('agent/pre-step', {
+          agent,
+          messages: [prompt],
+          turn: 1,
+          step: 1,
+          signal: new AbortController().signal,
+          modelSelection: { provider: 'mock', model: 'mock' },
+        }, async () => ({ kind: 'enter' as const, messages: [prompt] }))
+
+        expect(decision.kind).toBe('enter')
+        if (decision.kind !== 'enter') throw new Error('expected enter decision')
+        expect(decision.messages).toEqual([prompt])
+      } finally {
+        await ctx.fiber.dispose()
+      }
+    } finally {
+      await rm(otherWorkspace, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('memory commands', () => {
