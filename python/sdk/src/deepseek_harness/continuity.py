@@ -24,6 +24,7 @@ _KNOWN_TOP_LEVEL_FIELDS = frozenset({
     "status",
     "receipt_kind",
     "receipt_id",
+    "action_id",
     "final_response",
     "finish_reason",
     "events",
@@ -76,6 +77,7 @@ class SessionCheckpoint:
     schema_version: int = CHECKPOINT_SCHEMA_VERSION
     receipt_kind: ReceiptKind | None = None
     receipt_id: str | None = None
+    action_id: str | None = None
     final_response: str = ""
     finish_reason: str | None = None
     events: list[JsonObject] = field(default_factory=list)
@@ -95,6 +97,7 @@ class SessionCheckpoint:
             "status": self.status,
             "receipt_kind": self.receipt_kind,
             "receipt_id": self.receipt_id,
+            "action_id": self.action_id,
             "final_response": self.final_response,
             "finish_reason": self.finish_reason,
             "events": list(self.events),
@@ -154,6 +157,10 @@ class SessionCheckpoint:
         receipt_id = raw.get("receipt_id")
         if receipt_id is not None and not isinstance(receipt_id, str):
             raise CheckpointFormatError("checkpoint receipt_id must be a string or null")
+
+        action_id = raw.get("action_id")
+        if action_id is not None and not isinstance(action_id, str):
+            raise CheckpointFormatError("checkpoint action_id must be a string or null")
 
         final_response = raw.get("final_response", "")
         if not isinstance(final_response, str):
@@ -244,6 +251,7 @@ class SessionCheckpoint:
             status=status,
             receipt_kind=receipt_kind,
             receipt_id=receipt_id,
+            action_id=action_id,
             final_response=final_response,
             finish_reason=finish_reason,
             events=list(raw_events),
@@ -266,6 +274,7 @@ class SessionInspection:
     resumable: bool
     receipt_kind: ReceiptKind | None
     receipt_id: str | None
+    action_id: str | None
     event_count: int
     notification_count: int
     last_event_type: str | None
@@ -418,6 +427,7 @@ def recover_checkpoint(
         status=checkpoint.status,
         receipt_kind=checkpoint.receipt_kind,
         receipt_id=checkpoint.receipt_id,
+        action_id=checkpoint.action_id,
         final_response=checkpoint.final_response,
         finish_reason=checkpoint.finish_reason,
         events=list(checkpoint.events),
@@ -495,6 +505,7 @@ def summarize_checkpoint(checkpoint: SessionCheckpoint) -> SessionInspection:
         resumable=bool(checkpoint.session_id),
         receipt_kind=checkpoint.receipt_kind,
         receipt_id=checkpoint.receipt_id,
+        action_id=checkpoint.action_id,
         event_count=len(checkpoint.events),
         notification_count=len(checkpoint.notifications),
         last_event_type=last_event_type,
