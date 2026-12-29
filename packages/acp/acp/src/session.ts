@@ -97,6 +97,7 @@ export class AcpSession {
   private outputTail = Promise.resolve()
   private inflight: InflightPrompt | undefined
   private closing: Promise<void> | undefined
+  private readonly settledPrompts = new Map<string, PromptResponse>()
 
   private constructor(
     private readonly ctx: Context,
@@ -226,6 +227,12 @@ export class AcpSession {
     requestSignal?: AbortSignal,
   ): Promise<PromptResponse> {
     this.assertActive()
+    const rawKey = (params as { _meta?: Record<string, unknown> })._meta?.idempotencyKey
+    const idempotencyKey = typeof rawKey === 'string' && rawKey.length > 0 ? rawKey : undefined
+    if (idempotencyKey !== undefined) {
+      const prior = this.settledPrompts.get(idempotencyKey)
+      if (prior !== undefined) return prior
+    }
     if (this.inflight !== undefined) throw invalidParams('a prompt is already in flight for this session')
     const completion = Promise.withResolvers<StopReason>()
     const admission = Promise.withResolvers<void>()
@@ -303,7 +310,9 @@ export class AcpSession {
       }
 
       this.settleAfterQuiescence(inflight)
-      return { stopReason: await completion.promise }
+      const response: PromptResponse = { stopReason: await completion.promise }
+      if (idempotencyKey !== undefined) this.settledPrompts.set(idempotencyKey, response)
+      return response
     } finally {
       requestSignal?.removeEventListener('abort', onRequestAbort)
     }
