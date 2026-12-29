@@ -209,6 +209,7 @@ class HarnessClient:
         on_notification: Callable[[Notification], None] | None = None,
         notification_subscription: "NotificationSubscription | None" = None,
         time_zone: str | None = None,
+        idempotency_key: str | None = None,
     ) -> str:
         """Queue one prompt without command routing and return its message id.
 
@@ -217,6 +218,8 @@ class HarnessClient:
         payload: JsonObject = {"sessionId": session_id, "contentBlocks": content_blocks}
         if time_zone is not None:
             payload["timeZone"] = time_zone
+        if idempotency_key is not None:
+            payload["_meta"] = {"idempotencyKey": idempotency_key}
         response = self.request(
             "session/prompt",
             payload,

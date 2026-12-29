@@ -385,6 +385,7 @@ class Session:
                                         plugins=plugins,
                                         recoveries=recoveries,
                                         extra_fields=extra_fields,
+                                        action_id=action_id,
                                     ),
                                     checkpoint_path,
                                 )
@@ -412,6 +413,7 @@ class Session:
                         plugins=plugins,
                         recoveries=recoveries,
                         extra_fields=extra_fields,
+                        action_id=action_id,
                     ),
                     checkpoint_path,
                 )
