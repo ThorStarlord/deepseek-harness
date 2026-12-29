@@ -118,6 +118,7 @@ class _RunActivity:
         plugins: list[str] | None = None,
         recoveries: list[RecoveryRecord] | None = None,
         extra_fields: JsonObject | None = None,
+        action_id: str | None = None,
     ) -> SessionCheckpoint:
         if completed is not None:
             resp_text = str(completed.get("finalResponse") or "")
@@ -134,6 +135,7 @@ class _RunActivity:
             status=status,
             receipt_kind=self.receipt_kind,
             receipt_id=self.receipt_id,
+            action_id=action_id,
             final_response=resp_text,
             finish_reason=reason_str,
             events=list(self.events),
@@ -323,6 +325,7 @@ class Session:
         on_notification: Callable[[Notification], None] | None = None,
         checkpoint_path: str | Path | None = None,
         time_zone: str | None = None,
+        action_id: str | None = None,
     ) -> RunResult:
         """Run text or content blocks through native input routing.
 
@@ -425,6 +428,7 @@ class Session:
                         plugins=plugins,
                         recoveries=recoveries,
                         extra_fields=extra_fields,
+                        action_id=action_id,
                     )
                 else:
                     snap = SessionCheckpoint(
@@ -436,6 +440,7 @@ class Session:
                         plugins=plugins,
                         recoveries=recoveries,
                         extra_fields=extra_fields,
+                        action_id=action_id,
                     )
                 save_checkpoint(snap, checkpoint_path)
             raise
