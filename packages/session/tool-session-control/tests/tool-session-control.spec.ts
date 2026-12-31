@@ -208,5 +208,61 @@ describe('Session message tool', () => {
     expect(schema.parameters.required).toEqual(['session_id', 'message'])
     await fiber.dispose()
     expect(ctx.tools.get('session_send_message')).toBeUndefined()
+    expect(ctx.tools.get('session_list_active')).toBeUndefined()
+    expect(ctx.tools.get('session_read_recent')).toBeUndefined()
+  })
+
+  it('lists active non-archived ordinary sessions via session_list_active', async () => {
+    const { ctx, caller, target, archivedSessionIds } = await setup()
+    const res = await executeToolFixture(ctx, {
+      name: 'session_list_active',
+      callId: ToolCallId('list-call'),
+      arguments: {},
+      signal: new AbortController().signal,
+      agent: caller,
+    })
+    expect(res.isError).toBe(false)
+    expect(JSON.parse((res.content[0] as { text: string }).text)).toEqual({
+      sessions: [
+        { session_id: caller.id, cwd: '/workspace/sender', is_self: true },
+        { session_id: target.id, cwd: '/elsewhere/recipient', is_self: false },
+      ],
+    })
+
+    archivedSessionIds.push(target.id)
+    const resAfterArchive = await executeToolFixture(ctx, {
+      name: 'session_list_active',
+      callId: ToolCallId('list-call-2'),
+      arguments: {},
+      signal: new AbortController().signal,
+      agent: caller,
+    })
+    expect(JSON.parse((resAfterArchive.content[0] as { text: string }).text)).toEqual({
+      sessions: [
+        { session_id: caller.id, cwd: '/workspace/sender', is_self: true },
+      ],
+    })
+  })
+
+  it('reads recent messages from another ordinary session via session_read_recent', async () => {
+    const { ctx, caller, target } = await setup()
+    await call(ctx, { session_id: target.id, message: 'Summarize your progress.' }, caller)
+    await target.whenIdle()
+
+    const res = await executeToolFixture(ctx, {
+      name: 'session_read_recent',
+      callId: ToolCallId('read-call'),
+      arguments: { session_id: target.id, max_messages: 4 },
+      signal: new AbortController().signal,
+      agent: caller,
+    })
+    expect(res.isError).toBe(false)
+    const parsed = JSON.parse((res.content[0] as { text: string }).text)
+    expect(parsed.session_id).toBe(target.id)
+    expect(parsed.cwd).toBe('/elsewhere/recipient')
+    expect(parsed.messages).toEqual([
+      { role: 'user', text: `Session ${caller.id} sent a message: \nSummarize your progress.` },
+      { role: 'assistant', text: 'received' },
+    ])
   })
 })

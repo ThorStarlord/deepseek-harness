@@ -1,0 +1,6 @@
+# Opt-in docked Superagent chat: enables cross-session control tools and mounts the right-Sidebar Superagent UI.
+- id: tool-session-control
+  disabled: false
+- insert:
+    - id: ui-superagent
+      name: '@deepseek-ai/dsh-client-ui-superagent'

@@ -175,6 +175,7 @@ Windows 上多一个目录条目：技能描述随目录进入上下文，正文
 ## 已知限制与延期工作
 
 - **诊断保留完整性标签**——它无法修复 Low 标签的可执行文件影响用户在 DSH 外启动程序的问题，也无法修复调用者缺少 `WRITE_DAC` 的情况；提取的脚本和恢复脚本均可由用户写入，不支持作为提权入口。非正常退出后可能残留资源目录。
+- **用作受限工作区的 DSH 检出目录可能破坏自身启动**——常驻的 Low 标签会被 `node_modules` 继承，因此 `esbuild.exe` 以 Low 完整性运行。已观测：`cordis-host-runner` 在转换约 1 MB 以上的输入时导入失败，报错 `open …\Temp\esbuild-<random>: Access is denied`（文字随 Windows 显示语言而变），并且无法创建新会话；换用全新的 `TEMP` 无效。确认方法：对已安装的 `esbuild.exe` 运行 `icacls`，查看是否带有 Low 强制标签。变通办法：把该 `esbuild.exe` 复制到所有带标签的目录之外，并在启动 DSH 前将 `ESBUILD_BINARY_PATH` 指向该副本；子进程会继承该变量，因此使用其他 esbuild 版本的项目会报版本不匹配，升级 esbuild 后也需要重新复制。要避免此问题，请从从不用作工作区的检出目录运行 DSH。
 
 <a id="known-limitations-and-deferred-work"></a>
 

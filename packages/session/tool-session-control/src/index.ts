@@ -7,8 +7,8 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
@@ -53,8 +53,44 @@ async function untilAborted<Value>(operation: Promise<Value>, signal: AbortSigna
   }
 }
 
+const DEFAULT_RECENT_MESSAGES = 6
+const MAX_RECENT_MESSAGES = 20
+const MAX_RECENT_MESSAGE_CHARS = 1_000
+
+function extractText(content: readonly ContentBlock[]): string {
+  return content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n').trim()
+}
+
+function collectRecentSessionMessages(
+  events: readonly SessionEvent[],
+  maxMessages: number,
+): Array<{ role: 'user' | 'assistant' | 'tool-error'; text: string }> {
+  const collected: Array<{ role: 'user' | 'assistant' | 'tool-error'; text: string }> = []
+  const toolNames = new Map<string, string>()
+  for (const event of events) {
+    if (event.type === 'user/message') {
+      const text = extractText(event.data.content)
+      if (text.length > 0) collected.push({ role: 'user', text: text.slice(0, MAX_RECENT_MESSAGE_CHARS) })
+    } else if (event.type === 'assistant/message') {
+      const text = extractText(event.data.message.content)
+      if (text.length > 0) collected.push({ role: 'assistant', text: text.slice(0, MAX_RECENT_MESSAGE_CHARS) })
+    } else if (event.type === 'tool/call') {
+      toolNames.set(event.data.callId, event.data.name)
+    } else if (event.type === 'tool/result') {
+      const msg = event.data.message
+      if (!msg.isError && event.data.error === undefined) continue
+      const name = toolNames.get(msg.toolCallId) ?? 'unknown'
+      const body = extractText(msg.content) || event.data.error?.reason || event.data.error?.code || ''
+      if (body.length > 0) {
+        collected.push({ role: 'tool-error', text: `Tool ${name} failed: ${body}`.slice(0, MAX_RECENT_MESSAGE_CHARS) })
+      }
+    }
+  }
+  return collected.slice(-maxMessages)
+}
+
 /**
- * Register Session message delivery for a Web composition.
+ * Register Session discovery, reporting, and message delivery tools for a Web composition.
  * @param ctx - context providing the tool registry, Session controller, and Workspace registry.
  */
 export function apply(ctx: Context): void {
@@ -126,6 +162,131 @@ export function apply(ctx: Context): void {
       })
       found.agent.steer(message)
       return { message_id: message.id }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'session_list_active',
+    host: 'independent',
+    description: 'List active, non-archived ordinary sessions in the harness so you can inspect or coordinate across them.',
+    parameters: {},
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          sessions: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                session_id: { type: 'string', required: true },
+                cwd: { type: 'string' },
+                is_self: { type: 'boolean', required: true },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    presentCall: () => ({
+      card: 'generic',
+      kind: 'other',
+      title: 'List active sessions',
+      rawInput: '',
+      content: [],
+    }),
+    async execute(_args, exec) {
+      const caller = exec.agent
+      if (caller === undefined) throw new ToolContextUnavailableError('session_list_active requires a calling agent')
+      const agents = ctx.get('agents')
+      const archived = new Set(ctx.workspaceRegistry.archivedSessionIds)
+      const list = agents === undefined
+        ? []
+        : [...agents.list()]
+          .filter(agent => !archived.has(agent.id) && agent.session.header.origin !== 'subagent')
+          .map(agent => ({
+            session_id: agent.id,
+            ...(agent.session.header.cwd === undefined ? {} : { cwd: agent.session.header.cwd }),
+            is_self: agent.id === caller.id,
+          }))
+      return { sessions: list }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'session_read_recent',
+    host: 'independent',
+    description: 'Read bounded recent messages and tool errors from another ordinary session to inspect progress and report back.',
+    parameters: {
+      session_id: {
+        type: 'string',
+        required: true,
+        description: 'The target session ID.',
+      },
+      max_messages: {
+        type: 'number',
+        description: 'Maximum recent messages to return (1-20, default 6).',
+      },
+    },
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          session_id: { type: 'string', required: true },
+          cwd: { type: 'string' },
+          messages: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                role: { type: 'string', required: true },
+                text: { type: 'string', required: true },
+              },
+            },
+          },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
+    },
+    presentCall: args => ({
+      card: 'generic',
+      kind: 'other',
+      title: 'Read recent session messages',
+      rawInput: args.session_id,
+      content: [],
+    }),
+    async execute(args, exec) {
+      const caller = exec.agent
+      if (caller === undefined) throw new ToolContextUnavailableError('session_read_recent requires a calling agent')
+      const id = brandString<SessionId>(args.session_id)
+      assertUnarchived(id)
+      const found = await untilAborted(ctx.sessionController.resolveAgent(id), exec.signal)
+      if ('error' in found) {
+        if (found.error.code !== 'session/agent-busy') throw found.error
+        throw new SessionMessageError(
+          `session "${id}" is not available to session_read_recent`,
+          'SESSION_MESSAGE_SUBAGENT_OWNED',
+          { cause: found.error },
+        )
+      }
+      exec.signal.throwIfAborted()
+      assertUnarchived(id)
+      const limit = args.max_messages === undefined
+        ? DEFAULT_RECENT_MESSAGES
+        : Math.max(1, Math.min(MAX_RECENT_MESSAGES, Math.floor(args.max_messages)))
+      const events = await found.agent.session.readEvents()
+      return {
+        session_id: found.agent.id,
+        ...(found.agent.session.header.cwd === undefined ? {} : { cwd: found.agent.session.header.cwd }),
+        messages: collectRecentSessionMessages(events, limit),
+      }
     },
   }))
 }

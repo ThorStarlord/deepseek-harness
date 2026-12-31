@@ -1,0 +1,58 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/continuous-docs/README.md
+/:
+  en: 4d2914ef7b8aa0d9
+  zh: 9aba540bc4b75550
+/deepseek-ai-dsh-continuous-docs:
+  en: fda7e2da61951f2d
+  zh: 8a1af1a6db9bde52
+/deepseek-ai-dsh-continuous-docs/summary:
+  en: 2d1f666ac9969c32
+  zh: 6db44a8ed9dde0c3
+/deepseek-ai-dsh-continuous-docs/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 64b87b678c2e29a2
+/deepseek-ai-dsh-continuous-docs/use-this-package:
+  en: 970dea330989e156
+  zh: d176031bc333273f
+/deepseek-ai-dsh-continuous-docs/use-this-package/commands:
+  en: 3dff2e3fb1843677
+  zh: f8ed8d4381a33593
+/deepseek-ai-dsh-continuous-docs/use-this-package/automatic-capture:
+  en: 9b3b4a1babaf37ca
+  zh: c55d960239b7a4dd
+/deepseek-ai-dsh-continuous-docs/use-this-package/configuration:
+  en: b6cd835a23494a1b
+  zh: d2e69343a1276402
+/deepseek-ai-dsh-continuous-docs/understand-the-implementation:
+  en: d2ff320800031cf3
+  zh: 86d17261b1254d38
+/deepseek-ai-dsh-continuous-docs/understand-the-implementation/source-map:
+  en: 289c24be64210098
+  zh: a63607bce8fb2362
+/deepseek-ai-dsh-continuous-docs/further-exploration:
+  en: 1835d918706eabb9
+  zh: b7bdc929123af310
+/deepseek-ai-dsh-continuous-docs/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-continuous-docs/model-experience/correction-extraction-request:
+  en: 53c6f3cb0b12bae4
+  zh: f59ed61f9265ed4d
+/deepseek-ai-dsh-continuous-docs/model-experience/correction-extraction-request/what-the-model-sees:
+  en: 115df9949e7f6914
+  zh: 3ba57de017e2d721
+/deepseek-ai-dsh-continuous-docs/model-experience/correction-extraction-request/token-effect:
+  en: 5d961deb453ec877
+  zh: efd556d91f2a376a
+/deepseek-ai-dsh-continuous-docs/model-experience/correction-extraction-request/kv-cache-effect:
+  en: 02c8bb89da5e8985
+  zh: 3de951fed03ebb53
+/deepseek-ai-dsh-continuous-docs/known-limitations-and-deferred-work:
+  en: 52eb85b7e940b5cb
+  zh: 1cb6d9514451bcf3
+/deepseek-ai-dsh-continuous-docs/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 8ec3e73528ddb1a6

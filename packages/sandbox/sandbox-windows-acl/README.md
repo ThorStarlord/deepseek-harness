@@ -173,6 +173,7 @@ One extra catalog entry on Windows: the skill's description enters context with 
 ## Known Limitations and Deferred Work
 
 - **Diagnosis preserves integrity labels** — it cannot fix Low-labeled executables affecting programs launched outside DSH. It also cannot repair a caller's missing `WRITE_DAC`; extracted and recovery scripts are user-writable and are not supported elevated entrypoints. Resource directories can remain after an unclean shutdown.
+- **A DSH checkout used as a confined workspace can break its own startup** — the standing Low label is inherited by `node_modules`, so `esbuild.exe` runs at Low integrity. Observed: `cordis-host-runner` fails to import with `open …\Temp\esbuild-<random>: Access is denied` (the text follows the Windows display language) on transforms of inputs over about 1 MB, and new sessions cannot be created; a fresh `TEMP` does not help. Confirm by running `icacls` on the installed `esbuild.exe` and looking for a Low mandatory label. Workaround: copy that `esbuild.exe` outside every labeled folder and set `ESBUILD_BINARY_PATH` to the copy before starting DSH; child processes inherit the variable, so projects on another esbuild version report a version mismatch, and an esbuild upgrade needs a new copy. To avoid the problem, run DSH from a checkout that is never used as a workspace.
 
 <a id="known-limitations-and-deferred-work"></a>
 
