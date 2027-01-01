@@ -62,6 +62,18 @@ The [personal agentic development environment](../.agents/notes/proposed/feature
 
 The [adaptive developmental intelligence program](../.agents/notes/proposed/feature/2026-12-12-adaptive-developmental-intelligence.md) proposes selective integration of Sensemaking, Hermes Agent, Mnemosyne, SkillOpt and Harness² alongside ECC and Superagent. It distinguishes developmental knowledge, experiential learning, Skill evolution, harness experiments and adaptive supervision. These are optional successor capabilities, not an installation guide, current runtime contract or authorization to alter live state.
 
+## Reconciled Status (`dsh-v0.4.1-alpha.1`)
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| Cross-session Superagent UI & control | **Shipped & verified** | Docked persistent right-Sidebar Superagent chat (`packages/experimental/client-ui-superagent`) + `session_list_active`, `session_read_recent`, `session_send_message` (`packages/session/tool-session-control`). Live-verified via managed daemon + browser. |
+| Continuous docs & failure learning | **Shipped & verified** | Failure-aware `continuous-docs` (non-blocking auto-capture, `session-failure` inbox round-trip, symlink/target confinement) and v4 `scripts/export-dsh-sessions-for-skillopt.ts` with expanded secret redaction. |
+| User profile memory & `/dream` | **Shipped & verified** | Bounded `$DSH_HOME/USER.md` prompt injection, `user_profile_propose` + `/user-profile` (with persisted `auto` toggle), and 4-phase `/dream` consolidation logging to `$DSH_HOME/DREAMS.md`. |
+| P0 ECC Skills & Specialist presets | **Shipped & verified** | 4 curated skills (`ecc-code-review`, `ecc-systematic-debug`, `ecc-tdd-workflow`, `ecc-security-check`) + 3 presets (`ecc-reviewer`, `ecc-architect`, `ecc-debugger`). Validated by a 9-defect self-review pilot (`50/50` tests passing). |
+| Real long-horizon dogfooding | **Next up** | Run real `OhMyGame` and `sensemaking-skills` sessions on this build to generate live data for `continuous-docs`, `/dream`, and `SkillOpt`. |
+| Scheduled `/dream`, P1 ECC hooks, P2 SkillOpt eval | **Planned next** | Wire `/dream` into `dsh-schedule`, verify ECC security hooks on Windows, and run `SkillOpt` evaluation on exported v4 logs. |
+| ECC2 external controller, Memory Vault MCP, external session observation | **Deferred** | Revisit only after real multi-session usage demonstrates a concrete gap. |
+
 ## Dev Note
 
 Open questions: which of A/B/C is appropriate after real use, whether a shared Skill directory is supported identically by the installed native host versions, which execution facts can be promoted into durable semantic evidence, and whether any future consolidation earns the cost of migrating existing Dark Factory state. The roadmap records these decisions without selecting an integration.
