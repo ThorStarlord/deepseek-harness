@@ -76,7 +76,14 @@ export function superagentResourceProvider(
           ref.release()
         }
       } catch (error) {
-        yield { ok: false, error: remoteErrorOf(error) }
+        yield {
+          ok: false,
+          error: remoteErrorOf(error) ?? new RemoteError(
+            'gateway/internal',
+            `superagent: could not retain session "${id}": ${error instanceof Error ? error.message : String(error)}`,
+            {},
+          ),
+        }
       }
     },
   }

@@ -49,7 +49,7 @@ async function setup() {
   ctx.provide('sessionController', { resolveAgent } as never)
   ctx.provide('workspaceRegistry', { archivedSessionIds } as never)
   const fiber = await ctx.use(ToolSessionControl)
-  return { ctx, caller, target, archivedSessionIds, resolveAgent, fiber }
+  return { ctx, caller, target, archivedSessionIds, resolveAgent, fiber, loop, options }
 }
 
 function call(ctx: Context, args: unknown, caller?: Agent, signal = new AbortController().signal) {
@@ -264,5 +264,48 @@ describe('Session message tool', () => {
       { role: 'user', text: `Session ${caller.id} sent a message: \nSummarize your progress.` },
       { role: 'assistant', text: 'received' },
     ])
+  })
+
+  it('excludes side chats from listing and rejects them as read or message targets', async () => {
+    const { ctx, caller, target, loop, options } = await setup()
+    const side = await loop.create(
+      brandString<SessionId>('side-chat'),
+      options,
+      { cwd: '/workspace/side', origin: 'side', parentSession: caller.id } as never,
+    )
+
+    const list = await executeToolFixture(ctx, {
+      name: 'session_list_active',
+      callId: ToolCallId('list-side-call'),
+      arguments: {},
+      signal: new AbortController().signal,
+      agent: caller,
+    })
+    expect(list.isError).toBe(false)
+    const listed = JSON.parse((list.content[0] as { text: string }).text) as {
+      sessions: Array<{ session_id: string }>
+    }
+    expect(listed.sessions.map(
+      (session: { session_id: string }) => session.session_id,
+    )).toEqual([caller.id, target.id])
+
+    const sent = await call(ctx, { session_id: side.id, message: 'Hello' }, caller)
+    expect(sent).toMatchObject({
+      isError: true,
+      error: { info: { name: 'SessionMessageError', code: 'SESSION_MESSAGE_NOT_ORDINARY' } },
+    })
+    expect(agentMessages(side)).toEqual([])
+
+    const read = await executeToolFixture(ctx, {
+      name: 'session_read_recent',
+      callId: ToolCallId('read-side-call'),
+      arguments: { session_id: side.id },
+      signal: new AbortController().signal,
+      agent: caller,
+    })
+    expect(read).toMatchObject({
+      isError: true,
+      error: { info: { name: 'SessionMessageError', code: 'SESSION_MESSAGE_NOT_ORDINARY' } },
+    })
   })
 })

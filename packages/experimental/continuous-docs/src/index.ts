@@ -15,7 +15,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AuxiliaryModel, type AuxiliarySlot } from '@deepseek-ai/dsh-auxiliary-model'
 import { CommandDefinitionId, type CommandInvocation, type CommandResult } from '@deepseek-ai/dsh-commands'
 import type { ConfigureCall, ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-skill'
 import { extractProposal, hasFailureCandidate, hasUserCorrectionCandidate } from './extractor.ts'
 import {
@@ -111,17 +111,22 @@ function collectExcerpt(
       }
     } else if (event.type === 'turn/end') {
       const { reason } = event.data
-      if (reason.kind === 'error' || reason.kind === 'aborted') {
-        const failure = 'failure' in reason ? reason.failure : undefined
-        const detail = typeof failure === 'object' && failure !== null && 'message' in failure && typeof failure.message === 'string'
-          ? failure.message
-          : reason.kind
+      if (reason.kind === 'error') {
+        const detail = reason.error.message.trim() || reason.error.code
         if (detail.length > 0) {
           collected.push({
             role: 'turn-error',
             text: `Turn ended (${reason.kind}): ${detail}`.slice(0, maxChars),
           })
         }
+      } else if (reason.kind === 'aborted') {
+        const detail = reason.reason.kind === 'hook'
+          ? reason.reason.reason.trim() || reason.reason.kind
+          : reason.reason.kind
+        collected.push({
+          role: 'turn-error',
+          text: `Turn ended (${reason.kind}): ${detail}`.slice(0, maxChars),
+        })
       }
     }
   }
@@ -372,17 +377,42 @@ export function apply(ctx: Context, config: ContinuousDocsConfig): void {
   const service = new ContinuousDocsService(ctx, config, slot)
 
   if (config.autoCapture) {
-    ctx.on('agent/turn-stopping', async ({ agent, signal }) => {
-      if (agent.session.header.origin === 'subagent') return
-      try {
-        const correction = await service.proposeFromSession(agent, 'user-correction', signal)
-        if (correction === undefined) {
-          await service.proposeFromSession(agent, 'session-failure', signal)
+    const lifetime = new AbortController()
+    const captures = new Set<Promise<void>>()
+    const queues = new Map<SessionId, Promise<void>>()
+    const forget = (id: SessionId, task: Promise<void>): void => {
+      captures.delete(task)
+      if (queues.get(id) === task) queues.delete(id)
+    }
+    ctx.effect(() => async () => {
+      lifetime.abort()
+      await Promise.allSettled([...captures])
+    }, 'continuous-docs: capture drain')
+
+    ctx.on('agent/turn-stopping', ({ agent, signal }) => {
+      if (agent.session.header.origin === 'subagent' || lifetime.signal.aborted) return
+      const id = agent.session.id
+      const previous = queues.get(id) ?? Promise.resolve()
+      const task = previous.then(async () => {
+        if (lifetime.signal.aborted) return
+        try {
+          const captureSignal = AbortSignal.any([signal, lifetime.signal])
+          const correction = await service.proposeFromSession(agent, 'user-correction', captureSignal)
+          if (correction === undefined) {
+            await service.proposeFromSession(agent, 'session-failure', captureSignal)
+          }
+        } catch (err) {
+          if (!signal.aborted && !lifetime.signal.aborted) {
+            ctx.logger.warn('Failed to capture continuous-docs proposal: %s', String(err))
+          }
         }
-      } catch (err) {
-        // Proposal capture is best-effort; an extraction failure never fails the turn.
-        ctx.logger.warn('Failed to capture continuous-docs proposal: %s', String(err))
-      }
+      })
+      queues.set(id, task)
+      captures.add(task)
+      void task.then(
+        () => { forget(id, task) },
+        () => { forget(id, task) },
+      )
     })
   }
 

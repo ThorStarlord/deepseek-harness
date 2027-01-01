@@ -15,24 +15,34 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { zstdDecompressSync } from 'node:zlib'
+import { CredentialScanner } from '../packages/util/text-secrets/src/index.ts'
 
 const SESSION_LOG_NAME = /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/
 const ZSTD_MAGIC = 0xFD2FB528
 
-const SECRET_PATTERNS: readonly RegExp[] = [
-  /\b(sk-[A-Za-z0-9_-]{16,})\b/g,
-  /\b(gh[pousr]_[A-Za-z0-9]{20,})\b/g,
-  /\b(Bearer\s+[a-z0-9._-]{16,})\b/gi,
-  /\b([a-z0-9_]*API_KEY\s*=\s*['"]?[^\s'"]{8,}['"]?)/gi,
-]
+const BEARER_PATTERN = /\bBearer\s+[\w.+=\/-]{16,}\b/gi
+const NAMED_SECRET_PATTERN = new RegExp(
+  String.raw`\b(?:[a-z0-9_]+[_-])?(?:password|passwd|pwd|passphrase|secret(?:[_-]access[_-]key)?|client[_-]?secret|api[_-]?key|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key)\b\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&,;]+)`,
+  'gi',
+)
 
 /** Redact common secret-shaped tokens as defense in depth before exporting transcripts. */
 export function redactSecrets(text: string): string {
-  let out = text
-  for (const pattern of SECRET_PATTERNS) {
-    out = out.replace(pattern, '[REDACTED]')
+  const scanner = new CredentialScanner()
+  let out = ''
+  let cursor = 0
+  while (scanner.find(text, cursor)) {
+    out += `${text.slice(cursor, scanner.start)}[REDACTED]`
+    cursor = scanner.end
   }
-  return out
+  out += text.slice(cursor)
+  return out.replace(BEARER_PATTERN, '[REDACTED]').replace(NAMED_SECRET_PATTERN, '[REDACTED]')
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
 }
 
 function extractTextBlocks(content: unknown): string {
@@ -135,30 +145,51 @@ export function convertDshJsonlToSkillOpt(
         toolNameSet.add(name)
         if (typeof data.callId === 'string') toolNamesByCallId.set(data.callId, name)
       }
-    } else if (type === 'tool/result' && data && data.isError === true) {
-      const callId = typeof data.callId === 'string' ? data.callId : ''
+    } else if (type === 'tool/result' && data) {
+      const message = recordOf(data.message)
+      const result = message ?? data
+      if (result.isError !== true && data.error === undefined) continue
+      const callIdValue = result.toolCallId ?? data.callId
+      const callId = typeof callIdValue === 'string' ? callIdValue : ''
       const toolName = toolNamesByCallId.get(callId) ?? 'unknown'
-      const text = redactSecrets(extractTextBlocks(data.content)).slice(0, MAX_EXPORTED_ERROR_CHARS)
-      if (text.length > 0) {
-        errorCount += 1
-        records.push({
-          type: 'tool_error',
-          toolName,
-          content: text,
-          ...(typeof parsed.timestamp === 'string' ? { timestamp: parsed.timestamp } : {}),
-        })
+      const error = recordOf(data.error)
+      const fallback = typeof error?.reason === 'string'
+        ? error.reason
+        : typeof error?.code === 'string' ? error.code : ''
+      const text = redactSecrets(extractTextBlocks(result.content) || fallback).slice(0, MAX_EXPORTED_ERROR_CHARS)
+      errorCount += 1
+      records.push({
+        type: 'tool_error',
+        toolName,
+        content: text.length > 0 ? text : '(no error detail)',
+        ...(typeof parsed.timestamp === 'string' ? { timestamp: parsed.timestamp } : {}),
+      })
+    } else if (type === 'turn/end' && data) {
+      const reason = recordOf(data.reason)
+      const reasonKind = typeof data.reason === 'string'
+        ? data.reason
+        : typeof reason?.kind === 'string' ? reason.kind : ''
+      if (reasonKind !== 'error' && reasonKind !== 'aborted') continue
+      let detail = ''
+      if (reasonKind === 'error') {
+        const failure = recordOf(reason?.error)
+        detail = typeof failure?.message === 'string'
+          ? failure.message
+          : typeof reason?.error === 'string' ? reason.error : typeof data.error === 'string' ? data.error : ''
+        if (detail.trim().length === 0 && typeof failure?.code === 'string') detail = failure.code
+      } else {
+        const cause = recordOf(reason?.reason)
+        detail = typeof cause?.reason === 'string'
+          ? cause.reason
+          : typeof cause?.kind === 'string' ? cause.kind : typeof reason?.reason === 'string' ? reason.reason : ''
       }
-    } else if (type === 'turn/end' && data && (data.reason === 'error' || data.reason === 'aborted')) {
-      const detail = typeof data.error === 'string' ? redactSecrets(data.error.trim()) : String(data.reason)
-      if (detail.length > 0) {
-        errorCount += 1
-        records.push({
-          type: 'turn_error',
-          reason: data.reason,
-          content: detail.slice(0, MAX_EXPORTED_ERROR_CHARS),
-          ...(typeof parsed.timestamp === 'string' ? { timestamp: parsed.timestamp } : {}),
-        })
-      }
+      errorCount += 1
+      records.push({
+        type: 'turn_error',
+        reason: reasonKind,
+        content: redactSecrets(detail.trim() || '(no error detail)').slice(0, MAX_EXPORTED_ERROR_CHARS),
+        ...(typeof parsed.timestamp === 'string' ? { timestamp: parsed.timestamp } : {}),
+      })
     }
   }
 

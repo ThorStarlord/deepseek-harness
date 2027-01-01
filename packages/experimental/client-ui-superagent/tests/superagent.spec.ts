@@ -112,4 +112,68 @@ describe('client-ui-superagent', () => {
       await rm(tempHome, { recursive: true, force: true })
     }
   })
+
+  it('reads only active ordinary unarchived sessions for /dream', async () => {
+    const tempHome = await mkdtemp(join(tmpdir(), 'dsh-superagent-dream-scope-'))
+    const previousHome = process.env.DSH_HOME
+    process.env.DSH_HOME = tempHome
+    const ctx = new Context()
+    try {
+      let dreamHandler: ((invocation: unknown) => Promise<unknown>) | undefined
+      let capturedPrompt = ''
+      ctx.provide('systemPrompt', {
+        getSectionOrder: () => 50,
+        section: () => () => {},
+      } as never)
+      ctx.provide('tools', { get: () => undefined } as never)
+      ctx.provide('commands', {
+        register: (definition: { name: string; handler: (invocation: unknown) => Promise<unknown> }) => {
+          if (definition.name === 'dream') dreamHandler = definition.handler
+          return () => {}
+        },
+      } as never)
+      ctx.provide('llm', {
+        prepareCall: async () => ({
+          config: { provider: 'fixture', model: 'dream' },
+          async * stream(options: { messages: Array<{ content: Array<{ text: string }> }> }) {
+            capturedPrompt = options.messages[0]?.content[0]?.text ?? ''
+            yield { type: 'text-delta', index: 0, text: '{"changed":false,"summary":"No changes."}' }
+            yield { type: 'finish', reason: { kind: 'stop' } }
+          },
+        }),
+      } as never)
+
+      const sessionAgent = (id: string, text: string, origin?: 'side') => ({
+        id,
+        session: {
+          id,
+          header: { cwd: `/workspace/${id}`, ...(origin === undefined ? {} : { origin }) },
+          readEvents: async () => ([{
+            type: 'user/message',
+            data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+          }] as never),
+        },
+        model: { current: () => ({ provider: 'fixture', model: 'dream' }) },
+      })
+      const caller = sessionAgent('caller', 'CALLER-MARKER')
+      const ordinary = sessionAgent('ordinary', 'ORDINARY-MARKER')
+      const side = sessionAgent('side-chat', 'SIDE-MARKER', 'side')
+      const archived = sessionAgent('archived', 'ARCHIVED-MARKER')
+      ctx.provide('agents', { list: () => [caller, ordinary, side, archived] } as never)
+      ctx.provide('workspaceRegistry', { archivedSessionIds: ['archived'] } as never)
+
+      await ctx.plugin(SuperagentHost)
+      expect(dreamHandler).toBeDefined()
+      await dreamHandler!({ rawInput: 'run', agent: caller, signal: new AbortController().signal })
+      expect(capturedPrompt).toContain('CALLER-MARKER')
+      expect(capturedPrompt).toContain('ORDINARY-MARKER')
+      expect(capturedPrompt).not.toContain('SIDE-MARKER')
+      expect(capturedPrompt).not.toContain('ARCHIVED-MARKER')
+    } finally {
+      await ctx.fiber.dispose()
+      if (previousHome === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = previousHome
+      await rm(tempHome, { recursive: true, force: true })
+    }
+  })
 })

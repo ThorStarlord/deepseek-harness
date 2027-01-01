@@ -8,7 +8,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { HarnessError } from '@deepseek-ai/dsh-error'
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm'
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
+import type { SessionEvent, SessionId, SessionOrigin } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-subagent'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
@@ -23,6 +23,7 @@ export type SessionMessageErrorCode =
   | 'SESSION_MESSAGE_SELF'
   | 'SESSION_MESSAGE_ARCHIVED'
   | 'SESSION_MESSAGE_SUBAGENT_OWNED'
+  | 'SESSION_MESSAGE_NOT_ORDINARY'
 
 /** Rejection before the target inbox accepted the message; a retry repeats no accepted delivery. */
 export class SessionMessageError extends HarnessError {
@@ -94,6 +95,14 @@ function collectRecentSessionMessages(
  * @param ctx - context providing the tool registry, Session controller, and Workspace registry.
  */
 export function apply(ctx: Context): void {
+  const assertOrdinary = (id: SessionId, origin: SessionOrigin | undefined, toolName: string): void => {
+    if (origin !== 'side' && origin !== 'subagent') return
+    throw new SessionMessageError(
+      `session "${id}" is not an ordinary session and is not available to ${toolName}`,
+      'SESSION_MESSAGE_NOT_ORDINARY',
+    )
+  }
+
   const assertUnarchived = (id: SessionId): void => {
     if (!ctx.workspaceRegistry.archivedSessionIds.includes(id)) return
     throw new SessionMessageError(
@@ -153,6 +162,7 @@ export function apply(ctx: Context): void {
         )
       }
       exec.signal.throwIfAborted()
+      assertOrdinary(id, found.agent.session.header.origin, 'session_send_message')
       assertUnarchived(id)
       // The source is the agent-message kind dsh-subagent declares. The prefix differs from send_message,
       // whose `Agent <name>` senders resolve only inside the recipient's subagent tree.
@@ -207,7 +217,9 @@ export function apply(ctx: Context): void {
       const list = agents === undefined
         ? []
         : [...agents.list()]
-          .filter(agent => !archived.has(agent.id) && agent.session.header.origin !== 'subagent')
+          .filter(agent => !archived.has(agent.id)
+            && agent.session.header.origin !== 'subagent'
+            && agent.session.header.origin !== 'side')
           .map(agent => ({
             session_id: agent.id,
             ...(agent.session.header.cwd === undefined ? {} : { cwd: agent.session.header.cwd }),
@@ -277,6 +289,7 @@ export function apply(ctx: Context): void {
         )
       }
       exec.signal.throwIfAborted()
+      assertOrdinary(id, found.agent.session.header.origin, 'session_read_recent')
       assertUnarchived(id)
       const limit = args.max_messages === undefined
         ? DEFAULT_RECENT_MESSAGES

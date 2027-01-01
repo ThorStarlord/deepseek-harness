@@ -1,9 +1,40 @@
-import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { DocProposal } from './types.ts'
+import type { DocProposal, ProposalKind, ProposalTrigger } from './types.ts'
 
 const SAFE_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
+const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+const PROPOSAL_TRIGGERS = [
+  'user-correction',
+  'manual',
+  'tool-recovery',
+  'session-failure',
+] as const satisfies readonly ProposalTrigger[]
+
+function isProposalTrigger(value: string | undefined): value is ProposalTrigger {
+  return PROPOSAL_TRIGGERS.some(trigger => trigger === value)
+}
+
+/**
+ * Report whether a proposal target is one of the paths its kind may write.
+ * @param kind - proposal kind that determines the allowed target shape.
+ * @param target - workspace-relative target supplied by a proposal.
+ * @returns `true` for a package `AGENTS.md` rule or a project skill `SKILL.md`.
+ */
+export function isAllowedProposalTarget(kind: ProposalKind, target: string): boolean {
+  const normalized = target.replaceAll('\\', '/')
+  const segments = normalized.split('/')
+  if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) return false
+  if (segments.some(segment => segment.length === 0 || segment === '.' || segment === '..')) return false
+  if (kind === 'doc-rule') return segments.at(-1) === 'AGENTS.md'
+  return segments.length === 4
+    && segments[0] === '.agents'
+    && segments[1] === 'skills'
+    && segments[2] !== undefined
+    && SKILL_NAME_PATTERN.test(segments[2])
+    && segments[3] === 'SKILL.md'
+}
 
 /**
  * Resolve a workspace-relative path and reject any path that escapes `workspaceRoot`.
@@ -108,8 +139,9 @@ export function parseProposal(raw: string): DocProposal | undefined {
   if (!id || !SAFE_ID_PATTERN.test(id)) return undefined
   if (kind !== 'doc-rule' && kind !== 'skill') return undefined
   if (!target || target.length === 0) return undefined
+  if (!isAllowedProposalTarget(kind, target)) return undefined
   if (!sessionId || sessionId.length === 0) return undefined
-  if (trigger !== 'user-correction' && trigger !== 'manual' && trigger !== 'tool-recovery') return undefined
+  if (!isProposalTrigger(trigger)) return undefined
   if (status !== 'pending') return undefined
 
   const whyMatch = /## Why\n+([\s\S]*?)\n+## Proposed Change\n+([\s\S]*)$/.exec(body.trim())
@@ -146,6 +178,12 @@ export async function writeProposal(
   inboxDir: string,
   proposal: DocProposal,
 ): Promise<{ proposal: DocProposal; filePath: string }> {
+  if (!SAFE_ID_PATTERN.test(proposal.id)) {
+    throw new Error(`Invalid proposal id "${proposal.id}"`)
+  }
+  if (!isAllowedProposalTarget(proposal.kind, proposal.target)) {
+    throw new Error(`Proposal target "${proposal.target}" is not allowed for ${proposal.kind}`)
+  }
   const dirPath = resolveWithinWorkspace(workspaceRoot, inboxDir)
   await mkdir(dirPath, { recursive: true })
 
@@ -161,6 +199,30 @@ export async function writeProposal(
   const filePath = resolve(dirPath, `${finalId}.md`)
   await writeFile(filePath, serializeProposal(finalProposal), 'utf8')
   return { proposal: finalProposal, filePath }
+}
+
+/**
+ * Reject an existing symbolic link on the path from the workspace root to a target.
+ * Missing path components are allowed because the caller creates them next.
+ * @param workspaceRoot - absolute workspace directory.
+ * @param targetPath - absolute path already confined to the workspace.
+ */
+async function assertNoSymbolicLink(workspaceRoot: string, targetPath: string): Promise<void> {
+  const root = resolve(workspaceRoot)
+  const rel = relative(root, targetPath)
+  let current = root
+  for (const segment of rel.split(sep)) {
+    if (segment.length === 0) continue
+    current = resolve(current, segment)
+    try {
+      if ((await lstat(current)).isSymbolicLink()) {
+        throw new Error(`Proposal target "${rel}" traverses a symbolic link`)
+      }
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+  }
 }
 
 /**
@@ -229,9 +291,14 @@ export async function applyProposal(
 ): Promise<{ proposal: DocProposal; targetPath: string } | undefined> {
   const proposal = await getProposal(workspaceRoot, inboxDir, id)
   if (!proposal) return undefined
+  if (!isAllowedProposalTarget(proposal.kind, proposal.target)) {
+    throw new Error(`Proposal target "${proposal.target}" is not allowed for ${proposal.kind}`)
+  }
 
   const targetPath = resolveWithinWorkspace(workspaceRoot, proposal.target)
+  await assertNoSymbolicLink(workspaceRoot, targetPath)
   await mkdir(dirname(targetPath), { recursive: true })
+  await assertNoSymbolicLink(workspaceRoot, targetPath)
 
   if (proposal.kind === 'skill') {
     await writeFile(targetPath, `${proposal.content.trim()}\n`, 'utf8')

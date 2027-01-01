@@ -242,9 +242,15 @@ async function runDreamConsolidation(
   }
 
   const agentsSvc = ctx.get('agents')
+  const archived = new Set(ctx.get('workspaceRegistry')?.archivedSessionIds ?? [])
   const candidates = agentsSvc === undefined
     ? [invokingAgent]
-    : [...agentsSvc.list()].filter(a => a.session.header.origin !== 'subagent').slice(0, 6)
+    : [...agentsSvc.list()]
+      .filter((agent) => {
+        const origin = agent.session.header.origin
+        return origin !== 'subagent' && origin !== 'side' && !archived.has(agent.id)
+      })
+      .slice(0, 6)
 
   const excerpts: string[] = []
   for (const agent of candidates) {

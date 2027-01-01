@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { IconQueueOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { SidebarRightPlacement } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -76,9 +77,12 @@ export function apply(ctx: Context): void {
     }
     if (pendingEnsure !== undefined) return pendingEnsure
     const owner = ctx.sessions.list.getSnapshot().byId[ownerSessionId]
-    const workspaceId = owner?.workspaceId
+    const workspaceId = ctx.workspaces.list.getSnapshot().items
+      .find(workspace => workspace.sessionIds.includes(ownerSessionId))?.workspaceId
     pendingEnsure = ctx.sessions.create(
-      workspaceId === undefined ? {} : { workspaceId },
+      workspaceId !== undefined
+        ? { workspaceId }
+        : owner?.cwd === undefined ? {} : { cwd: owner.cwd },
     ).then((createdId) => {
       cachedId = createdId
       writeStoredSuperagentId(createdId)

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`dsh-continuous-docs` watches completed turns for likely user corrections and asks a configured auxiliary model route to turn durable lessons into staged `AGENTS.md` rules or skills. Proposals live as Markdown files in `.agents/inbox/` and change nothing until you run `/inbox apply <id>` or `/inbox dismiss <id>`. Automatic capture adds a separate model request for likely corrections and awaits it at turn stop.
+`dsh-continuous-docs` watches completed turns for likely user corrections and failures and asks a configured auxiliary model route to turn durable lessons into staged `AGENTS.md` rules or skills. Proposals live as Markdown files in `.agents/inbox/` and change nothing until you run `/inbox apply <id>` or `/inbox dismiss <id>`. Automatic capture adds a separate model request for likely corrections or failures without making the turn wait for it.
 
 ## Table of Contents
 
@@ -36,7 +36,7 @@ Mount the plugin when you want reviewable documentation and skill suggestions wi
 
 ### Automatic capture
 
-`autoCapture` is enabled by default. With it enabled, the plugin listens to `agent/turn-stopping` for ordinary (non-subagent) sessions, checks recent user and assistant messages for correction cues, and sends candidate excerpts, bounded `AGENTS.md` and `AGENTS.local.md` content, skill names, and the trigger through `auxiliary-model` routing. Setting `provider` and `model` explicitly overrides that routing. Extraction is awaited before the turn boundary; an extraction failure is logged and never fails the turn. Disabling `autoCapture` stops these automatic requests; `/inbox capture` still sends an excerpt when you run it explicitly.
+`autoCapture` is enabled by default. With it enabled, the plugin listens to `agent/turn-stopping` for ordinary (non-subagent) sessions, queues capture work for that session, and checks recent user and assistant messages for correction cues or tool and turn failures. A candidate sends excerpts, bounded `AGENTS.md` and `AGENTS.local.md` content, skill names, and the trigger through `auxiliary-model` routing. Setting `provider` and `model` explicitly overrides that routing. Automatic extraction runs in the background, so its completion is not required for the turn to finish. Extraction failures are logged and never fail the turn. Disabling `autoCapture` stops these automatic requests; `/inbox capture` still sends an excerpt when you run it explicitly.
 
 ### Configuration
 
@@ -59,7 +59,7 @@ The package also declares a bundle patch for profile installation; installing th
 <details>
 <summary>Implementation internals — click to expand</summary>
 
-The plugin registers the `continuousDocs` service and `/inbox` command. The service accepts `manual`, `user-correction`, and `tool-recovery` triggers, reads recent session events, pre-filters likely corrections, asks the LLM for one validated JSON suggestion, and stores the result through the file-backed inbox helpers. Applying a proposal is an explicit user action.
+The plugin registers the `continuousDocs` service and `/inbox` command. The service accepts `manual`, `user-correction`, `tool-recovery`, and `session-failure` triggers, reads recent session events, pre-filters likely corrections, asks the LLM for one validated JSON suggestion, and stores the result through the file-backed inbox helpers. Applying a proposal is an explicit user action.
 
 ### Source map
 
@@ -108,7 +108,7 @@ This is an independent request and does not modify the main conversation prefix.
 
 These constraints define the first version of the capture workflow.
 
-- **Awaited capture** — extraction runs inside `agent/turn-stopping`, so a slow model delays the turn boundary; an extraction failure is logged rather than failing the turn.
+- **Background capture** — automatic extraction runs outside the awaited turn-stop listener and may finish after a later turn begins. Captures queue in order for each session, and plugin disposal cancels incomplete extractions.
 - **Heuristic trigger** — automatic capture requires correction cue words after an earlier assistant message and can miss paraphrases or examine non-corrections.
 - **Model-dependent extraction** — malformed JSON, missing route details, or an unsupported provider/model produces no proposal.
 - **No automatic promotion** — proposals never change instruction or skill files until `/inbox apply <id>`.

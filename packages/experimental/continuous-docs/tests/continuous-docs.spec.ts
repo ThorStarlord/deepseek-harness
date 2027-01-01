@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import CommandRuntime from '@deepseek-ai/dsh-commands'
 import LlmRuntime, {
@@ -32,6 +32,20 @@ import {
   writeProposal,
 } from '../src/index.ts'
 import type { DocProposal } from '../src/types.ts'
+
+function proposal(overrides: Partial<DocProposal> = {}): DocProposal {
+  return {
+    id: '2026-12-23-test-rule',
+    kind: 'doc-rule',
+    target: 'AGENTS.md',
+    sessionId: 'sess-1' as SessionId,
+    trigger: 'user-correction',
+    status: 'pending',
+    rationale: 'User stated a durable rule.',
+    content: '- Use the documented workflow.',
+    ...overrides,
+  }
+}
 
 describe('continuous-docs inbox store', () => {
   let workspaceRoot: string
@@ -113,6 +127,82 @@ describe('continuous-docs inbox store', () => {
       content: '- After two tool failures, inspect the exact error before retrying.',
     }
     expect(parseProposal(serializeProposal(proposal))).toEqual(proposal)
+  })
+
+  it('round-trips session-failure triggers through list, get, apply, and dismiss', async () => {
+    await writeFile(join(workspaceRoot, 'AGENTS.md'), '# AGENTS.md\n', 'utf8')
+    const failed: DocProposal = {
+      ...proposal({ id: '2026-12-24-failure-rule', trigger: 'session-failure' }),
+      rationale: 'A failed turn revealed a durable recovery step.',
+      content: '- Inspect the provider error before retrying.',
+    }
+    await writeProposal(workspaceRoot, '.agents/inbox', failed)
+    expect(parseProposal(serializeProposal(failed))).toEqual(failed)
+    expect(await listProposals(workspaceRoot, '.agents/inbox')).toEqual([failed])
+    expect(await getProposal(workspaceRoot, '.agents/inbox', failed.id)).toEqual(failed)
+
+    const applied = await applyProposal(workspaceRoot, '.agents/inbox', failed.id)
+    expect(applied?.proposal).toEqual(failed)
+    expect(await readFile(join(workspaceRoot, 'AGENTS.md'), 'utf8')).toContain(failed.content)
+
+    const dismissed = proposal({ id: '2026-12-24-failure-dismiss', trigger: 'session-failure' })
+    await writeProposal(workspaceRoot, '.agents/inbox', dismissed)
+    expect(await dismissProposal(workspaceRoot, '.agents/inbox', dismissed.id)).toBe(true)
+    expect(await getProposal(workspaceRoot, '.agents/inbox', dismissed.id)).toBeUndefined()
+  })
+
+  it('rejects proposal ids that would write outside the inbox directory', async () => {
+    const bad = proposal({ id: '../outside' })
+    await expect(writeProposal(workspaceRoot, '.agents/inbox', bad)).rejects.toThrow(/Invalid proposal id/)
+    await expect(readFile(join(workspaceRoot, '.agents/outside.md'), 'utf8')).rejects.toThrow()
+    await expect(readFile(join(workspaceRoot, 'outside.md'), 'utf8')).rejects.toThrow()
+
+    const valid = await writeProposal(workspaceRoot, '.agents/inbox', proposal())
+    expect(valid.filePath).toBe(join(workspaceRoot, '.agents/inbox', `${valid.proposal.id}.md`))
+  })
+
+  it('rejects targets outside their kind-specific allowed paths', async () => {
+    const badSkill = proposal({ id: '2026-12-23-bad-skill', kind: 'skill', target: 'src/index.ts' })
+    const badDoc = proposal({ id: '2026-12-23-bad-doc', kind: 'doc-rule', target: 'notes/README.md' })
+    await expect(writeProposal(workspaceRoot, '.agents/inbox', badSkill)).rejects.toThrow(/not allowed/)
+    await expect(writeProposal(workspaceRoot, '.agents/inbox', badDoc)).rejects.toThrow(/not allowed/)
+    expect(parseProposal(serializeProposal(badSkill))).toBeUndefined()
+    expect(parseProposal(serializeProposal(badDoc))).toBeUndefined()
+    expect(parseExtractionResponse(JSON.stringify({
+      shouldSuggest: true,
+      kind: 'skill',
+      target: 'src/index.ts',
+      slug: 'rewrite-index',
+      rationale: 'Change the application file.',
+      content: 'export const compromised = true',
+    }))).toEqual({ shouldSuggest: false })
+
+    await mkdir(join(workspaceRoot, '.agents/inbox'), { recursive: true })
+    await mkdir(join(workspaceRoot, 'src'))
+    await writeFile(join(workspaceRoot, 'src/index.ts'), 'original\n', 'utf8')
+    await writeFile(join(workspaceRoot, '.agents/inbox', 'legacy-bad.md'), serializeProposal(badSkill), 'utf8')
+    expect(await applyProposal(workspaceRoot, '.agents/inbox', 'legacy-bad')).toBeUndefined()
+    expect(await readFile(join(workspaceRoot, 'src/index.ts'), 'utf8')).toBe('original\n')
+  })
+
+  it('refuses to apply a proposal through a symlinked directory', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'dsh-continuous-docs-outside-'))
+    const skillsDir = join(workspaceRoot, '.agents/skills')
+    try {
+      await mkdir(join(workspaceRoot, '.agents'), { recursive: true })
+      await symlink(outside, skillsDir, process.platform === 'win32' ? 'junction' : 'dir')
+      const escaped = proposal({
+        id: '2026-12-23-symlink-skill',
+        kind: 'skill',
+        target: '.agents/skills/release-check/SKILL.md',
+      })
+      await writeProposal(workspaceRoot, '.agents/inbox', escaped)
+      await expect(applyProposal(workspaceRoot, '.agents/inbox', escaped.id)).rejects.toThrow(/symbolic link/)
+      await expect(readFile(join(outside, 'release-check/SKILL.md'), 'utf8')).rejects.toThrow()
+    } finally {
+      await unlink(skillsDir).catch(() => {})
+      await rm(outside, { recursive: true, force: true })
+    }
   })
 
   it('applies doc-rule proposals by appending to AGENTS.md and removes the inbox file', async () => {
@@ -211,9 +301,31 @@ describe('continuous-docs extractor', () => {
     }
   }
 
+  class BlockingExtractionAdapter extends LlmAdapter {
+    readonly requests: GenerateOptions[] = []
+
+    override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+      return Promise.resolve({ provider, id: model, name: model })
+    }
+
+    override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+      this.requests.push(options)
+      const signal = options.signal
+      const abortError = (): Error => signal?.reason instanceof Error ? signal.reason : new Error(String(signal?.reason))
+      await new Promise<never>((_resolve, reject) => {
+        if (signal?.aborted) {
+          reject(abortError())
+          return
+        }
+        signal?.addEventListener('abort', () => { reject(abortError()) }, { once: true })
+      })
+    }
+  }
+
   function extractionAgent(
     workspaceRoot: string,
     primary: { provider: string; model: string } | undefined,
+    events?: readonly object[],
   ): Agent {
     const message = createUserMessage({
       content: [{ type: 'text', text: 'The retry succeeded after two failures.' }],
@@ -224,7 +336,7 @@ describe('continuous-docs extractor', () => {
       session: {
         id: 'session-extraction-route' as SessionId,
         header: { cwd: workspaceRoot },
-        readEvents: async () => ([{ type: 'user/message', data: message }] as never),
+        readEvents: async () => ((events ?? [{ type: 'user/message', data: message }]) as never),
       },
       model: { current: () => primary },
     })
@@ -438,5 +550,105 @@ describe('continuous-docs extractor', () => {
     expect(continuousDocs.hasFailureCandidate([
       { role: 'turn-error', text: 'Turn ended (error): timeout' },
     ])).toBe(true)
+  })
+
+  it('includes the structured error message from an errored turn in the extractor excerpt', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-continuous-docs-error-'))
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      const adapter = new ExtractionAdapter([{ type: 'finish', reason: { kind: 'stop' } }])
+      ctx.llm.registerAdapter(['error-route'], adapter)
+      const agent = extractionAgent(workspaceRoot, { provider: 'error-route', model: 'error-model' }, [
+        {
+          type: 'user/message',
+          data: createUserMessage({
+            content: [{ type: 'text', text: 'Run the tests.' }],
+            source: { kind: 'user' },
+          }),
+        },
+        {
+          type: 'turn/end',
+          data: {
+            turn: 1,
+            reason: { kind: 'error', error: { message: 'provider overloaded', code: 'PROVIDER_OVERLOADED' } },
+          },
+        },
+      ])
+      const service = new continuousDocs.ContinuousDocsService(ctx, {
+        inboxDir: '.agents/inbox',
+        maxExcerptMessages: 8,
+        maxMessageChars: 1500,
+        maxDocChars: 24_000,
+        autoCapture: false,
+      })
+
+      expect(await service.proposeFromSession(agent, 'session-failure')).toBeUndefined()
+      expect(adapter.requests).toHaveLength(1)
+      const prompt = adapter.requests[0]?.messages
+        .flatMap(message => message.content)
+        .filter(block => block.type === 'text')
+        .map(block => block.text)
+        .join('\n')
+      expect(prompt).toContain('Turn ended (error): provider overloaded')
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(workspaceRoot, { recursive: true, force: true })
+    }
+  })
+
+  it('does not wait for automatic extraction at turn stop and aborts it on disposal', async () => {
+    const workspaceRoot = await mkdtemp(join(tmpdir(), 'dsh-continuous-docs-auto-'))
+    const ctx = new Context()
+    try {
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(CommandRuntime)
+      const adapter = new BlockingExtractionAdapter()
+      ctx.llm.registerAdapter(['capture-route'], adapter)
+      const fiber = await ctx.plugin(continuousDocs, {
+        inboxDir: '.agents/inbox',
+        maxExcerptMessages: 8,
+        maxMessageChars: 1500,
+        maxDocChars: 24_000,
+        autoCapture: true,
+      })
+      const agent = extractionAgent(workspaceRoot, { provider: 'capture-route', model: 'capture-model' }, [
+        {
+          type: 'user/message',
+          data: createUserMessage({
+            content: [{ type: 'text', text: 'Build the project.' }],
+            source: { kind: 'user' },
+          }),
+        },
+        {
+          type: 'assistant/message',
+          data: { message: { content: [{ type: 'text', text: 'Running the full build.' }] } },
+        },
+        {
+          type: 'user/message',
+          data: createUserMessage({
+            content: [{ type: 'text', text: 'No, always use build:artifacts instead.' }],
+            source: { kind: 'user' },
+          }),
+        },
+      ])
+
+      const stopped = await Promise.race([
+        ctx.serial('agent/turn-stopping', { agent, turn: 1, signal: new AbortController().signal }).then(() => 'returned' as const),
+        new Promise<'blocked'>((resolve) => { setTimeout(() => { resolve('blocked') }, 500) }),
+      ])
+      expect(stopped).toBe('returned')
+      await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) })
+      expect(adapter.requests[0]).toMatchObject({ provider: 'capture-route', model: 'capture-model' })
+
+      const disposed = await Promise.race([
+        fiber.dispose().then(() => 'disposed' as const),
+        new Promise<'timed out'>((resolve) => { setTimeout(() => { resolve('timed out') }, 1_000) }),
+      ])
+      expect(disposed).toBe('disposed')
+    } finally {
+      await ctx.fiber.dispose()
+      await rm(workspaceRoot, { recursive: true, force: true })
+    }
   })
 })

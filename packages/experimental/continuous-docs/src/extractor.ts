@@ -8,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { BlockAssembler } from '@deepseek-ai/dsh-llm'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { ExtractionInput, ExtractionResult, TurnExcerptMessage } from './types.ts'
-import { sanitizeSlug } from './inbox.ts'
+import { isAllowedProposalTarget, sanitizeSlug } from './inbox.ts'
 
 const CORRECTION_HINT_PATTERN = new RegExp([
   String.raw`\b(?:no(?=\s*[,:;.!?])|nope|don'?t|do not|never|instead|wrong|mistake|actually|remember`,
@@ -90,6 +90,7 @@ export function parseExtractionResponse(raw: string): ExtractionResult {
 
   if (kind !== 'doc-rule' && kind !== 'skill') return { shouldSuggest: false }
   if (typeof target !== 'string' || target.trim().length === 0) return { shouldSuggest: false }
+  if (!isAllowedProposalTarget(kind, target.trim())) return { shouldSuggest: false }
   if (typeof slug !== 'string' || slug.trim().length === 0) return { shouldSuggest: false }
   if (typeof rationale !== 'string' || rationale.trim().length === 0) return { shouldSuggest: false }
   if (typeof content !== 'string' || content.trim().length === 0) return { shouldSuggest: false }
