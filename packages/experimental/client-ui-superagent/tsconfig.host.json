@@ -10,8 +10,11 @@
   ],
   "references": [
     { "path": "../../../vendor/cordis" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/session" },
     { "path": "../../core/system-prompt" },
     { "path": "../../core/tools" },
-    { "path": "../../interaction/commands" }
+    { "path": "../../interaction/commands" },
+    { "path": "../../llm/llm" }
   ]
 }

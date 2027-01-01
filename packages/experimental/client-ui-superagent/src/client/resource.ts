@@ -62,7 +62,7 @@ export function superagentResourceProvider(
       }
       if (signal.aborted) return
       try {
-        const ref = await sessions.retain(id, { source: 'superagent', facets: ['conversation'] })
+        const ref = await sessions.retain(id, { source: 'superagent', facets: { conversation: true } })
         if (signal.aborted) {
           ref.release()
           return

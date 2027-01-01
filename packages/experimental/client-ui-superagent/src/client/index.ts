@@ -6,13 +6,15 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
+import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-ui-commands/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { IconQueueOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
+import type { SidebarRightPlacement } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { en, NS, zh } from './locales.ts'
 import { SuperagentGuideArtwork, SuperagentGuideEntry, type SuperagentGuideInjected } from './guide.tsx'
 import { parseSuperagentAddress, SUPERAGENT_ADDRESS, superagentAddress, superagentResourceProvider } from './resource.ts'
@@ -26,8 +28,33 @@ export const name = 'client-ui-superagent'
 
 /** Required Client services. */
 export const inject = [
-  'slots', 'locale', 'sessions', 'resources', 'sidebarRight', 'sidebarRightTabs', 'commandUi',
+  'slots', 'locale', 'sessions', 'workspaces', 'resources', 'sidebarRight', 'sidebarRightTabs', 'commandUi',
 ]
+
+const SUPERAGENT_STORAGE_KEY = 'dsh.superagent.sessionId'
+
+function readStoredSuperagentId(ctx: Context): SessionId | undefined {
+  let raw: string | null = null
+  try {
+    raw = globalThis.localStorage?.getItem(SUPERAGENT_STORAGE_KEY) ?? null
+  } catch {
+    return undefined
+  }
+  if (!raw) return undefined
+  const id = raw as SessionId
+  const archived = ctx.workspaces.list.getSnapshot().archivedSessionIds
+  if (archived.includes(id)) return undefined
+  const known = ctx.sessions.list.getSnapshot().byId[id]
+  return known !== undefined ? id : undefined
+}
+
+function writeStoredSuperagentId(id: SessionId): void {
+  try {
+    globalThis.localStorage?.setItem(SUPERAGENT_STORAGE_KEY, id)
+  } catch {
+    // Ignore storage quota or privacy-mode errors; the session remains usable for this page lifetime.
+  }
+}
 
 /**
  * Mount the docked Superagent right-Sidebar tab, its resource provider, and `/superagent` command.
@@ -37,6 +64,41 @@ export function apply(ctx: Context): void {
   const id = '@deepseek-ai/dsh-client-ui-superagent'
   ctx.effect(() => ctx.locale.register(NS, { en, zh }), 'superagent: dictionaries')
   const t = ctx.locale.bind(NS)
+
+  let pendingEnsure: Promise<SessionId> | undefined
+  let cachedId: SessionId | undefined
+
+  const ensureSuperagentSession = (ownerSessionId: SessionId): Promise<SessionId> => {
+    const existing = cachedId ?? readStoredSuperagentId(ctx)
+    if (existing !== undefined && !ctx.workspaces.list.getSnapshot().archivedSessionIds.includes(existing)) {
+      cachedId = existing
+      return Promise.resolve(existing)
+    }
+    if (pendingEnsure !== undefined) return pendingEnsure
+    const owner = ctx.sessions.list.getSnapshot().byId[ownerSessionId]
+    const workspaceId = owner?.workspaceId
+    pendingEnsure = ctx.sessions.create(
+      workspaceId === undefined ? {} : { workspaceId },
+    ).then((createdId) => {
+      cachedId = createdId
+      writeStoredSuperagentId(createdId)
+      return createdId
+    }).finally(() => {
+      pendingEnsure = undefined
+    })
+    return pendingEnsure
+  }
+
+  const openSuperagent = (ownerSessionId: SessionId, placement?: SidebarRightPlacement): void => {
+    void ensureSuperagentSession(ownerSessionId).then((superagentId) => {
+      ctx.sidebarRight.openResourceIn(ownerSessionId, superagentAddress(superagentId), {
+        kind: 'superagent',
+        ...placement,
+      })
+    }).catch((error: unknown) => {
+      ctx.logger.error('Failed to open Superagent session: %s', String(error))
+    })
+  }
 
   ctx.effect(() => ctx.resources.register(superagentResourceProvider(ctx.sessions)), 'superagent: resource provider')
 
@@ -60,10 +122,7 @@ export function apply(ctx: Context): void {
     key: id,
     inject: (): SuperagentGuideInjected => ({
       openFromGuide: (sessionId, placement) => {
-        ctx.sidebarRight.open(sessionId, {
-          contentId: superagentAddress(sessionId),
-          kind: 'superagent',
-        }, placement)
+        openSuperagent(sessionId, placement)
       },
     }),
   }, SuperagentGuideEntry)), 'superagent: Start page entry')
@@ -88,10 +147,7 @@ export function apply(ctx: Context): void {
     ui: {
       kind: 'action',
       run: (session) => {
-        ctx.sidebarRight.open(session.sessionId, {
-          contentId: superagentAddress(session.sessionId),
-          kind: 'superagent',
-        })
+        openSuperagent(session.sessionId)
       },
     },
   }), 'superagent: /superagent command')
