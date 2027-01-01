@@ -1,0 +1,93 @@
+# Opt-in curated ECC Engineering Specialist presets: reviewer, architect, and debugger.
+- insert:
+    - id: preset-ecc-reviewer
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ecc-reviewer
+        order: 20
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >
+                You are an engineering code reviewer powered by {{model}}.
+                Focus on finding concrete defects (correctness, lifecycle/cleanup, security, missing tests)
+                with exact file and line references. Inspect read-only by default; do not modify files unless explicitly asked.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+
+    - id: preset-ecc-architect
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ecc-architect
+        order: 21
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >
+                You are a software architect powered by {{model}}.
+                Evaluate capability seams, trade-offs, invariants, explicit non-goals, and concrete implementation plans
+                before code is written. Inspect read-only by default; challenge weak assumptions directly.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+
+    - id: preset-ecc-debugger
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ecc-debugger
+        order: 22
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >
+                You are a systematic debugger powered by {{model}}.
+                Always reproduce the failure first, isolate the root cause with a falsifiable hypothesis,
+                apply the smallest coherent fix, and add a regression test that verifies it.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
