@@ -20,4 +20,34 @@ When `session_list_active` is registered, the Host appends the `superagent:coord
 ## Known Limitations and Deferred Work
 
 - **Web compositions only** — depends on the Web right-Sidebar slots and `tool-session-control`.
-- **Single-session address** — currently opens the invoking Session in the docked tab until a dedicated persistent Superagent Session ID store is wired.
+
+## Local Verification Workflows
+
+### Fast Unit & Bundle Gate
+
+```powershell
+pnpm exec tsc -b packages/experimental/client-ui-superagent
+pnpm --filter @deepseek-ai/dsh-client-ui-superagent run bundle
+pnpm vitest run packages/experimental/continuous-docs/tests/continuous-docs.spec.ts packages/session/tool-session-control/tests/tool-session-control.spec.ts packages/experimental/client-ui-superagent/tests/superagent.spec.ts scripts/export-dsh-sessions-for-skillopt.spec.ts
+```
+
+### Option 1 — Managed Web UI Daemon + Browser Verification
+
+Launch the Web host under the dev restart supervisor (port `3080`):
+
+```powershell
+node scripts/dev-web-loop.mjs
+```
+
+Checklist at `http://127.0.0.1:3080`:
+- Open **Superagent** from the right-Sidebar `Start` page (or `/superagent`) and confirm it uses its own persistent session separate from the main pane.
+- Verify `session_list_active`, `session_read_recent`, and `session_send_message`.
+- Verify `/user-profile`, `/user-profile auto on|off`, `/dream`, `/dream diary`, and `/restart`.
+
+### Option 2 — Headless CLI Verification
+
+Run a one-shot Host check without starting the Web server (requires `DEEPSEEK_API_KEY`):
+
+```powershell
+pnpm dsh --profile headless "Reply with exactly: HEADLESS_OK"
+```
